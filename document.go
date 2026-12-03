@@ -45,8 +45,8 @@ type Document struct {
 	rep       repairState
 	closed    bool
 	strictErr error
-	pageTab   pageTable  // the page tree, flattened on first use
-	model     modelCache // lazily read catalog data (labels, names, outlines)
+	pageTab   pageTable    // the page tree, flattened on first use
+	model     modelCache   // lazily read catalog data (labels, names, outlines)
 	create    *createState // content creation: shared streams and work to finish before a save
 }
 

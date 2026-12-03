@@ -427,16 +427,21 @@ func (w *DocumentWriter) BeginStructureElement(typ string, o StructureOptions) (
 	return e, nil
 }
 
-// BeginStructureElementUnder begins an element under an explicit parent,
-// without making it the innermost: for content that continues on later pages,
-// where several branches stay open, such as the cells of a table row that
-// splits. Children are listed in the order they were begun. End it with
-// EndStructureElementFor.
+// BeginStructureElementUnder begins an element under an explicit parent, for
+// content that continues on later pages, where several branches stay open,
+// such as the cells of a table row that splits. Children are listed in the
+// order they were begun. Like any begun element it becomes the innermost;
+// end a specific one with EndStructureElementFor.
 func (w *DocumentWriter) BeginStructureElementUnder(parent *StructNode, typ string, o StructureOptions) (*StructNode, error) {
 	if parent == nil || parent.w != w {
 		return nil, argErr("the parent belongs to another writer")
 	}
-	return w.beginStruct(parent, typ, o)
+	e, err := w.beginStruct(parent, typ, o)
+	if err != nil {
+		return nil, err
+	}
+	w.structW.stack = append(w.structW.stack, e)
+	return e, nil
 }
 
 func (w *DocumentWriter) beginStruct(parent *StructNode, typ string, o StructureOptions) (*StructNode, error) {
@@ -466,8 +471,7 @@ func (w *DocumentWriter) beginStruct(parent *StructNode, typ string, o Structure
 	return e, nil
 }
 
-// CurrentStructureElement is the innermost open element made with
-// BeginStructureElement, or nil.
+// CurrentStructureElement is the element begun last that has not ended, or nil.
 func (w *DocumentWriter) CurrentStructureElement() *StructNode {
 	if n := len(w.structW.stack); n > 0 {
 		return w.structW.stack[n-1]

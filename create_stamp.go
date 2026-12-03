@@ -161,7 +161,7 @@ func (d *Document) placeStamp(form *FormXObject, w, h, x0, y0 float64, pages []i
 		// The page shows its content turned clockwise by /Rotate; turning the stamp
 		// the other way by the same angle makes it read upright.
 		pc.Rotate(o.Rotation + float64(pg.Rotate()))
-		pc.Translate(-(x0 + w/2), -(y0 + h/2))
+		pc.Translate(-(x0 + contentHalf(w)), -(y0 + contentHalf(h)))
 		pc.DrawForm(form)
 		pc.Restore()
 		if err := pc.Commit(); err != nil {
@@ -174,5 +174,5 @@ func (d *Document) placeStamp(form *FormXObject, w, h, x0, y0 float64, pages []i
 // pageCentre is the centre of the page's crop box in default user space.
 func pageCentre(p *Page) (x, y float64) {
 	r := p.CropBox()
-	return (r.Left + r.Right) / 2, (r.Bottom + r.Top) / 2
+	return contentHalf(r.Left + r.Right), contentHalf(r.Bottom + r.Top)
 }

@@ -107,15 +107,14 @@ type DocumentWriter struct {
 
 	reserved map[int]bool // reserved forms not yet filled
 
-	outline  []bookmark
-	dests    []namedDest
-	labels   []labelRange
-	structW  structState
-	nextSP   int
-	parent   map[int]Object // StructParents key to element (annotations) or array (pages)
-	spOrder  []int
-	roleMap  [][2]string
-	pageBase int
+	outline []bookmark
+	dests   []namedDest
+	labels  []labelRange
+	structW structState
+	nextSP  int
+	parent  map[int]Object // StructParents key to element (annotations) or array (pages)
+	spOrder []int
+	roleMap [][2]string
 }
 
 type infoPair struct{ key, value string }
@@ -269,6 +268,9 @@ func (h writerHost) hostOwner() any { return h.w }
 func (h writerHost) hostAddObject(o Object) (Ref, error) { return h.w.emit(o) }
 
 func (h writerHost) hostNote(msg string) {
+	if len(h.w.diags) >= maxDiagnostics {
+		return
+	}
 	h.w.diags = append(h.w.diags, Diagnostic{Severity: DiagWarning, Object: -1, Offset: -1, Message: msg})
 }
 
@@ -655,4 +657,3 @@ func (w *DocumentWriter) writeXRef() error {
 	w.raw(buf)
 	return w.err
 }
-

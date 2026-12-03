@@ -23,7 +23,6 @@ type StreamPage struct {
 	boxColors []boxColorInfo
 	annots    []Ref
 	spKey     int // StructParents key, or -1
-	mcids     []Object
 	hasPg     bool
 	committed bool
 }
@@ -103,7 +102,7 @@ func (m PrinterMarks) MinimumSlug() float64 {
 	if longest == 0 {
 		return 0
 	}
-	return m.Offset + longest + m.LineWidth/2
+	return m.Offset + longest + contentHalf(m.LineWidth)
 }
 
 // PrintSetup describes the geometry of a print page: bleed and slug on each
@@ -252,12 +251,12 @@ func (p *StreamPage) drawMarks(m PrinterMarks) {
 	if m.Registration {
 		c := m.Circle
 		cr := float64(c * 1.5)
-		mx, my := (trim.Left+trim.Right)/2, (trim.Bottom+trim.Top)/2
-		for _, ctr := range [][2]float64{{bleed.Left - off - cr/2, my}, {bleed.Right + off + cr/2, my}, {mx, bleed.Bottom - off - cr/2}, {mx, bleed.Top + off + cr/2}} {
-			p.Ellipse(ctr[0]-c/2, ctr[1]-c/2, c, c)
+		mx, my := contentHalf(trim.Left+trim.Right), contentHalf(trim.Bottom+trim.Top)
+		for _, ctr := range [][2]float64{{bleed.Left - off - contentHalf(cr), my}, {bleed.Right + off + contentHalf(cr), my}, {mx, bleed.Bottom - off - contentHalf(cr)}, {mx, bleed.Top + off + contentHalf(cr)}} {
+			p.Ellipse(ctr[0]-contentHalf(c), ctr[1]-contentHalf(c), c, c)
 			p.Stroke()
-			line(ctr[0]-cr/2, ctr[1], ctr[0]+cr/2, ctr[1])
-			line(ctr[0], ctr[1]-cr/2, ctr[0], ctr[1]+cr/2)
+			line(ctr[0]-contentHalf(cr), ctr[1], ctr[0]+contentHalf(cr), ctr[1])
+			line(ctr[0], ctr[1]-contentHalf(cr), ctr[0], ctr[1]+contentHalf(cr))
 		}
 	}
 	p.EndMarkedContent()

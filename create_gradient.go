@@ -19,7 +19,9 @@ func GrayColor(g float64) GradientColor { return GradientColor{space: 1, v: [4]f
 func RGBColor(r, g, b float64) GradientColor { return GradientColor{space: 3, v: [4]float64{r, g, b}} }
 
 // CMYKColor is a DeviceCMYK colour.
-func CMYKColor(c, m, y, k float64) GradientColor { return GradientColor{space: 4, v: [4]float64{c, m, y, k}} }
+func CMYKColor(c, m, y, k float64) GradientColor {
+	return GradientColor{space: 4, v: [4]float64{c, m, y, k}}
+}
 
 func (c GradientColor) spaceName() Name {
 	switch c.space {

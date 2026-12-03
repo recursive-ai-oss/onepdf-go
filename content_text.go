@@ -209,7 +209,7 @@ func (b *ContentBuilder) DrawTextAligned(text string, x, y, width float64, align
 	x0 := x
 	switch align {
 	case AlignCenter:
-		x0 = x + (width-w)/2
+		x0 = x + contentHalf(width-w)
 	case AlignRight:
 		x0 = x + width - w
 	}
@@ -263,69 +263,55 @@ func (b *ContentBuilder) wrap(text string, width float64) []wrapLine {
 }
 
 func (b *ContentBuilder) wrapParagraph(lines []wrapLine, para string, base int, width float64, adv func(rune) float64) []wrapLine {
+	charW := func(r rune) float64 {
+		if r < 32 || r == 0x7f {
+			return 0
+		}
+		return adv(r)
+	}
 	measure := func(s string) float64 {
 		var w float64
 		for _, r := range s {
-			if r >= 32 && r != 0x7f {
-				w += adv(r)
-			}
+			w += charW(r)
 		}
 		return w
 	}
 	space := adv(' ')
-	var cur string
-	curStart, curW, have := base, 0.0, false
-	emit := func() {
-		lines = append(lines, wrapLine{text: cur, start: curStart})
-		cur, curW, have = "", 0, false
-	}
+	// A line is a slice of the paragraph, from its first word to its last: the
+	// words are separated by single spaces, so no text is copied.
+	emit := func(s, e int) { lines = append(lines, wrapLine{text: para[s:e], start: base + s}) }
+	lineStart, lineEnd, curW := -1, 0, 0.0
 	for i := 0; i <= len(para); {
 		j := i
 		for j < len(para) && para[j] != ' ' {
 			j++
 		}
-		word := para[i:j]
-		ww := measure(word)
+		ww := measure(para[i:j])
 		switch {
-		case !have:
-			cur, curStart, curW, have = word, base+i, ww, true
+		case lineStart < 0:
+			lineStart, lineEnd, curW = i, j, ww
 		case curW+space+ww <= width:
-			cur += " " + word
-			curW += space + ww
+			lineEnd, curW = j, curW+space+ww
 		default:
-			emit()
-			cur, curStart, curW, have = word, base+i, ww, true
+			emit(lineStart, lineEnd)
+			lineStart, lineEnd, curW = i, j, ww
 		}
-		// A word wider than a whole line breaks between characters.
-		for curW > width {
-			rs := []rune(cur)
-			if len(rs) < 2 {
-				break
-			}
-			w, k := 0.0, 0
-			for k < len(rs) {
-				a := 0.0
-				if rs[k] >= 32 && rs[k] != 0x7f {
-					a = adv(rs[k])
-				}
-				if w+a > width && k > 0 {
-					break
+		if curW > width {
+			// A word wider than a whole line breaks between characters, in one pass.
+			w, seg := 0.0, lineStart
+			for k, r := range para[lineStart:lineEnd] {
+				a := charW(r)
+				if w+a > width && lineStart+k > seg {
+					emit(seg, lineStart+k)
+					seg, w = lineStart+k, 0
 				}
 				w += a
-				k++
 			}
-			if k == len(rs) {
-				break
-			}
-			head := string(rs[:k])
-			lines = append(lines, wrapLine{text: head, start: curStart})
-			curStart += len(head)
-			cur = string(rs[k:])
-			curW = measure(cur)
+			lineStart, curW = seg, w
 		}
 		i = j + 1
 	}
-	emit()
+	emit(lineStart, lineEnd)
 	lines[len(lines)-1].para = true
 	return lines
 }
@@ -378,7 +364,7 @@ func (b *ContentBuilder) DrawTextBox(text string, x, y, width, height float64, a
 		x0, extra := x, 0.0
 		switch align {
 		case AlignCenter:
-			x0 = x + (width-w)/2
+			x0 = x + contentHalf(width-w)
 		case AlignRight:
 			x0 = x + width - w
 		case AlignJustify:

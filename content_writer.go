@@ -81,3 +81,8 @@ func contentFinite(v ...float64) bool {
 	}
 	return true
 }
+
+// contentHalf is v/2. The explicit conversion stops the compiler fusing the
+// halving into a following addition (a fused multiply-add rounds once, so the
+// result would differ between architectures).
+func contentHalf(v float64) float64 { return float64(v * 0.5) }

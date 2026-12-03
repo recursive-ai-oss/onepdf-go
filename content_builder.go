@@ -94,6 +94,10 @@ func (b *ContentBuilder) Err() error { return b.err }
 // builder takes no more calls.
 func (b *ContentBuilder) IsClosed() bool { return b.done }
 
+// Close discards what was drawn and closes the builder; the target is left as
+// it was. It does nothing after Commit. A closed builder takes no more calls.
+func (b *ContentBuilder) Close() { b.done = true }
+
 // Document returns the document the builder draws into, or nil for a
 // streaming writer's builder.
 func (b *ContentBuilder) Document() *Document {
@@ -214,7 +218,7 @@ func (b *ContentBuilder) Ellipse(x, y, width, height float64) {
 	if !b.okNums(x, y, width, height) {
 		return
 	}
-	rx, ry := width/2, height/2
+	rx, ry := contentHalf(width), contentHalf(height)
 	cx, cy := x+rx, y+ry
 	kx, ky := float64(rx*ellipseK), float64(ry*ellipseK)
 	b.w.nums(cx+rx, cy)

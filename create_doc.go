@@ -230,9 +230,6 @@ func (d *Document) BeginContent(pageIndex int, placement ContentPlacement) (*Pag
 	return &PageContent{ContentBuilder: newContentBuilder(h), d: d, page: p, placement: placement, host: h}, nil
 }
 
-// Close discards what was drawn and closes the builder. It does nothing after Commit.
-func (c *PageContent) Close() { c.done = true }
-
 // Commit writes the drawn content onto the page and closes the builder. Open
 // Save levels and marked-content sequences are closed first. It returns the
 // first error a call recorded, in which case nothing is written; a second
@@ -560,9 +557,6 @@ func (d *Document) BeginForm(bbox Rect) (*FormContent, error) {
 func (f *FormContent) SetTransparencyGroup(isolated, knockout bool) {
 	f.group, f.isolated, f.knockout = true, isolated, knockout
 }
-
-// Close discards the form.
-func (f *FormContent) Close() { f.done = true }
 
 // formStream builds the form's stream from what was drawn.
 func (f *FormContent) formStream() *Stream {

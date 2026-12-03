@@ -380,7 +380,7 @@ func alignOffset(a HAlign, rtl bool, room, w float64) float64 {
 		return 0
 	}
 	switch a {
-	case HNone, HStart:
+	case HStart:
 		if rtl {
 			return room - w
 		}

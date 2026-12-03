@@ -117,11 +117,15 @@ type tableState struct {
 	ftr    []rowBox
 	hdrH   float64
 	ftrH   float64
-	ready  bool
-	tTable *Tag
-	tHead  *Tag
-	tBody  *Tag
-	tFoot  *Tag
+	// The header and footer rows as they are in a piece that continues the
+	// table, where ShowOnce content is hidden and SkipOnce content shown.
+	hdrR, ftrR   []rowBox
+	hdrHR, ftrHR float64
+	ready        bool
+	tTable       *Tag
+	tHead        *Tag
+	tBody        *Tag
+	tFoot        *Tag
 }
 
 type rowBox struct {
@@ -796,43 +800,60 @@ func (ctx *Context) pop()                      { ctx.path = ctx.path[:len(ctx.pa
 func tablePiece(ctx *Context, c Constraint, st *tableState, next int, rowCont []Element) Result {
 	t := st.t
 	first := next == 0 && rowCont == nil
-	// Header and footer rows are laid out once.
+	// Header and footer rows are laid out twice, once as they are in the
+	// piece that starts the table and once as they repeat.
 	if !st.ready {
 		st.ready = true
-		if st.nh > 0 {
-			st.hdr, _, _, _ = st.layoutRows(ctx, 0, st.nh-1, Inf, nil, false)
-			for _, b := range st.hdr {
-				st.hdrH += b.h
+		rep := ctx.repeat
+		for pass := 0; pass < 2; pass++ {
+			ctx.repeat = pass == 1 || rep
+			var hdr, ftr []rowBox
+			var hh, fh float64
+			if st.nh > 0 {
+				hdr, _, _, _ = st.layoutRows(ctx, 0, st.nh-1, Inf, nil, false)
+				for _, b := range hdr {
+					hh += b.h
+				}
+			}
+			if st.nf > 0 {
+				ftr, _, _, _ = st.layoutRows(ctx, st.nh+st.nb, st.nh+st.nb+st.nf-1, Inf, nil, false)
+				for _, b := range ftr {
+					fh += b.h
+				}
+			}
+			if pass == 0 {
+				st.hdr, st.ftr, st.hdrH, st.ftrH = hdr, ftr, hh, fh
+			} else {
+				st.hdrR, st.ftrR, st.hdrHR, st.ftrHR = hdr, ftr, hh, fh
 			}
 		}
-		if st.nf > 0 {
-			st.ftr, _, _, _ = st.layoutRows(ctx, st.nh+st.nb, st.nh+st.nb+st.nf-1, Inf, nil, false)
-			for _, b := range st.ftr {
-				st.ftrH += b.h
-			}
-		}
+		ctx.repeat = rep
 		if ctx.Err() != nil {
 			return Result{Status: NoFit}
 		}
 	}
+	hdr, ftr, hdrH, ftrH := st.hdr, st.ftr, st.hdrH, st.ftrH
+	if !first {
+		hdr, ftr, hdrH, ftrH = st.hdrR, st.ftrR, st.hdrHR, st.ftrHR
+	}
 	bottom := c.H
 	if finite(c.H) {
-		bottom = c.H - st.ftrH
-		if st.hdrH+st.ftrH > c.H+fitEps {
+		bottom = c.H - ftrH
+		if hdrH+ftrH > c.H+fitEps {
 			if c.AtTop {
-				ctx.Overflow(c, st.tableW, st.hdrH+st.ftrH)
+				ctx.Overflow(c, st.tableW, hdrH+ftrH)
 			}
 			return Result{Status: NoFit}
 		}
 	}
-	y := st.hdrH
+	y := hdrH
 	type placedRow struct {
 		rb rowBox
 		y  float64
 	}
 	var placed []placedRow
 	yy := 0.0
-	for _, b := range st.hdr {
+	for _, b := range hdr {
 		placed = append(placed, placedRow{b, yy})
 		yy += b.h
 	}
@@ -927,7 +948,7 @@ func tablePiece(ctx *Context, c Constraint, st *tableState, next int, rowCont []
 	}
 	// Footer.
 	footFirst := len(placed)
-	for _, b := range st.ftr {
+	for _, b := range ftr {
 		placed = append(placed, placedRow{b, y})
 		y += b.h
 	}
@@ -963,6 +984,10 @@ func tablePiece(ctx *Context, c Constraint, st *tableState, next int, rowCont []
 	add(0, bodyStart, st.tHead, !first, "THead")
 	add(bodyStart, footFirst, st.tBody, false, "TBody")
 	add(footFirst, len(placed), st.tFoot, status != Complete, "TFoot")
+	if st.rtl && finite(c.W) && st.tableW < c.W {
+		// Right to left: a table narrower than the room starts at the right edge.
+		node.X += c.W - st.tableW
+	}
 	res := Result{Status: status, W: st.tableW, H: y, Node: node, Next: cont}
 	if finite(c.W) && st.tableW < c.W && st.hasRelative() {
 		res.W = c.W

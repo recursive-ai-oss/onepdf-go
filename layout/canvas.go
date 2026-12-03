@@ -256,6 +256,10 @@ type Tag struct {
 type Link struct {
 	URI    string
 	Anchor string
+	// Contents is the text the annotation stands for (/Contents), which
+	// assistive technology reads for a link. The engine fills it with the
+	// text a styled span's link covers; it is empty for a linked element.
+	Contents string
 }
 
 // CanvasBase implements [Canvas] with calls that do nothing. Embed it in a

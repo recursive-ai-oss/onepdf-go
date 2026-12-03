@@ -2,6 +2,7 @@ package layout
 
 import (
 	"sort"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -177,7 +178,13 @@ func (sp *Shaped) layoutFrom(width float64, from int) *ParagraphLayout {
 			}
 			l := Line{h: h, a: a, t: t, Hyphen: o.hyph, Overflows: over, ParagraphEnd: n == hl.i1, Top: top}
 			if t > a {
-				l.Start, l.End = int(sp.items[a].start), int(sp.items[t-1].end)
+				// Items of a right-to-left run are in display order, so the
+				// text range is the extent of all of them.
+				l.Start, l.End = int(sp.items[a].start), int(sp.items[a].end)
+				for k := a + 1; k < t; k++ {
+					l.Start = min(l.Start, int(sp.items[k].start))
+					l.End = max(l.End, int(sp.items[k].end))
+				}
 			} else {
 				l.Start = int(sp.items[a].start)
 				l.End = l.Start
@@ -269,7 +276,7 @@ func (sp *Shaped) box(l *Line) {
 		}
 		a, d := faceBox(it.face, it.size)
 		if st.LineHeight > 0 {
-			extra := (float64(st.LineHeight*st.Size) - (a + d)) / 2
+			extra := (float64(st.LineHeight*it.size) - (a + d)) / 2
 			a, d = a+float64(extra), d+float64(extra)
 		} else {
 			a += it.raise
@@ -295,7 +302,7 @@ func (sp *Shaped) box(l *Line) {
 		st := &sp.styles[it.span]
 		a, d := faceBox(it.face, it.size)
 		if st.LineHeight > 0 {
-			extra := (float64(st.LineHeight*st.Size) - (a + d)) / 2
+			extra := (float64(st.LineHeight*it.size) - (a + d)) / 2
 			a, d = a+float64(extra), d+float64(extra)
 		}
 		add(a, d)
@@ -502,6 +509,10 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 		if cur == nil {
 			return
 		}
+		if len(cur.gr.Glyphs) == 0 {
+			cur = nil
+			return
+		}
 		if cur.gr.RTL {
 			// Clusters were gathered in display order.
 			cl := cur.gr.Clusters
@@ -517,6 +528,7 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 		st      *TextStyle
 		it      *item
 		linkKey *Link
+		text    string
 	}
 	var decor []seg
 	var links []seg
@@ -525,17 +537,24 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 			s := &(*list)[n-1]
 			if key(s) && absf(s.x1-x0) < 1e-6 {
 				s.x1 = x1
+				if lk != nil && it.flags&itemInline == 0 {
+					s.text += sp.text[it.start:it.end]
+				}
 				return
 			}
 		}
-		*list = append(*list, seg{x0, x1, st, it, lk})
+		txt := ""
+		if lk != nil && it.flags&itemInline == 0 {
+			txt = sp.text[it.start:it.end]
+		}
+		*list = append(*list, seg{x0, x1, st, it, lk, txt})
 	}
 	for di := range order {
 		d := &order[di]
 		it := d.it
 		st := &sp.styles[it.span]
 		rtl := d.level&1 == 1
-		same := cur != nil && cur.first.it.face == it.face && cur.gr.Size == it.size && cur.gr.RTL == rtl &&
+		same := cur != nil && cur.first.it.span == it.span && cur.first.it.face == it.face && cur.gr.Size == it.size && cur.gr.RTL == rtl &&
 			cur.gr.Hyphen == d.hyph && cur.gr.Raise == it.raise && *sp.styles[cur.first.it.span].Color == *st.Color
 		if same && !d.hyph {
 			if rtl {
@@ -654,7 +673,7 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 			if m.UnderlinePosition == 0 {
 				pos = -0.1 * s.it.size
 			}
-			c.FillRect(Rect{X: s.x0, Y: by - pos - float64(th/2), W: s.x1 - s.x0, H: th}, *s.st.Color)
+			c.FillRect(Rect{X: s.x0, Y: by - pos, W: s.x1 - s.x0, H: th}, *s.st.Color)
 		}
 		if s.st.Strike {
 			th := float64(m.StrikeoutSize) * k
@@ -666,11 +685,13 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 			if m.StrikeoutPosition == 0 {
 				pos = 0.3 * s.it.size
 			}
-			c.FillRect(Rect{X: s.x0, Y: by - pos - float64(th/2), W: s.x1 - s.x0, H: th}, *s.st.Color)
+			c.FillRect(Rect{X: s.x0, Y: by - pos, W: s.x1 - s.x0, H: th}, *s.st.Color)
 		}
 	}
 	for _, s := range links {
-		c.Link(Rect{X: s.x0, Y: lineTop, W: s.x1 - s.x0, H: l.Height}, *s.linkKey)
+		lk := *s.linkKey
+		lk.Contents = strings.TrimSpace(s.text)
+		c.Link(Rect{X: s.x0, Y: lineTop, W: s.x1 - s.x0, H: l.Height}, lk)
 	}
 }
 

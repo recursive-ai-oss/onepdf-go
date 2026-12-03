@@ -780,9 +780,9 @@ func (c *pdfCanvas) Link(r Rect, l Link) {
 	}
 	var err error
 	if l.URI != "" {
-		err = c.p.AddLink(area, l.URI, elem, "")
+		err = c.p.AddLink(area, l.URI, elem, l.Contents)
 	} else {
-		err = c.p.AddLinkToDestination(area, l.Anchor, elem, "")
+		err = c.p.AddLinkToDestination(area, l.Anchor, elem, l.Contents)
 	}
 	c.t.fail(err)
 }

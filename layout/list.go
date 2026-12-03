@@ -79,8 +79,10 @@ type List struct {
 	Style    NumberStyle
 	// Start is the first number; 0 means 1.
 	Start int
-	// Suffix follows a number; "." when empty. Use " " for none.
+	// Suffix follows a number; "." when empty. Set NoSuffix for none.
 	Suffix string
+	// NoSuffix writes numbers with nothing after them.
+	NoSuffix bool
 	// Bullet is the marker of a bulleted list; by default a bullet at depth 0
 	// and an en dash at depth 1, alternating.
 	Bullet string
@@ -128,7 +130,9 @@ func (l *List) markerText(ctx *Context, i int) string {
 	}
 	if l.Numbered {
 		suf := l.Suffix
-		if suf == "" {
+		if l.NoSuffix {
+			suf = ""
+		} else if suf == "" {
 			suf = "."
 		}
 		return FormatNumber(n, l.Style) + suf

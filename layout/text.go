@@ -25,13 +25,25 @@ type textCache struct {
 	pl *ParagraphLayout
 }
 
+// DefaultLineHeight is the line height, in ems, of a [TextBlock] whose style
+// and surrounding default style set none: 1.2, so a 10 pt line is 12 pt tall.
+// The paragraph engine on its own uses the font's own ascent, descent and line
+// gap instead.
+const DefaultLineHeight = 1.2
+
 func (t *TextBlock) shaped(ctx *Context) (*Shaped, bool) {
 	if tc := ctx.texts[t]; tc != nil {
 		return tc.sp, true
 	}
 	p := t.Paragraph
-	if p.Direction == Auto && ctx.Direction() == RTL {
-		p.Direction = RTL
+	if p.Style.LineHeight == 0 && ctx.Engine.Defaults.LineHeight == 0 {
+		p.Style.LineHeight = DefaultLineHeight
+	}
+	// The base direction of text in a document is the direction of its
+	// surroundings (left to right unless the document or an enclosing element
+	// says otherwise), not the first strong character of each line.
+	if p.Direction == Auto {
+		p.Direction = ctx.Direction()
 	}
 	sp, err := ctx.Engine.Shape(&p)
 	if err != nil {

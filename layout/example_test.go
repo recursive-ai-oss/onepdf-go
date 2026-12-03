@@ -79,7 +79,7 @@ func ExampleDocument_Render() {
 	}
 	doc := &layout.Document{
 		Fonts:        loadFonts(),
-		DefaultStyle: layout.TextStyle{Size: 10},
+		DefaultStyle: layout.TextStyle{Size: 10, LineHeight: 1},
 		Sections: []*layout.Section{{
 			Size:    layout.Size{W: 100, H: 60},
 			Margin:  layout.All(10),
@@ -111,7 +111,7 @@ func ExampleTable() {
 	for _, name := range []string{"apple", "pear", "plum", "fig"} {
 		table.Rows = append(table.Rows, &layout.TableRow{Cells: []*layout.TableCell{{Content: layout.Text("#")}, {Content: layout.Text(name)}}})
 	}
-	doc := &layout.Document{Fonts: loadFonts(), DefaultStyle: layout.TextStyle{Size: 10},
+	doc := &layout.Document{Fonts: loadFonts(), DefaultStyle: layout.TextStyle{Size: 10, LineHeight: 1},
 		Sections: []*layout.Section{{Size: layout.Size{W: 100, H: 50}, Margin: layout.All(5), Content: table}}}
 	run := doc.Start()
 	for page, err := range run.Pages() {
@@ -128,7 +128,7 @@ func ExampleTable() {
 }
 
 func ExampleOverflowError() {
-	doc := &layout.Document{Fonts: loadFonts(), DefaultStyle: layout.TextStyle{Size: 10},
+	doc := &layout.Document{Fonts: loadFonts(), DefaultStyle: layout.TextStyle{Size: 10, LineHeight: 1},
 		Sections: []*layout.Section{{Size: layout.Size{W: 100, H: 100}, Margin: layout.All(5),
 			Content: &layout.Column{Items: []layout.Element{&layout.Box{Name: "Banner", Child: layout.Spacer{W: 10, H: 500}}}}}}}
 	_, err := doc.Render(&textTarget{})

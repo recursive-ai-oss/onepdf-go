@@ -367,6 +367,10 @@ func (e *Engine) shapeLine(sp *Shaped, hs, he int, gids []int, shy []int) error 
 	for r := range e.bidi.Runs(0, len(line)) {
 		bruns = append(bruns, brun{r.Start, r.End, uint8(r.Level)})
 	}
+	// Runs come in visual order; items are kept in logical order, which line
+	// breaking, trailing-space trimming and the reordering of a drawn line
+	// (rule L2) all expect.
+	sort.SliceStable(bruns, func(i, j int) bool { return bruns[i].s < bruns[j].s })
 	for _, br := range bruns {
 		// Split at group changes of the spans.
 		a := br.s

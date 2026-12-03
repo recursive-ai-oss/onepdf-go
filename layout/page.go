@@ -213,7 +213,7 @@ func (r *Run) pages() iter.Seq2[*Page, error] {
 						return 0, false
 					}
 					if r.Node != nil {
-						n := &Node{X: ml + alignOffset(HStart, dir == RTL, cw, r.W), Y: y0, W: r.W, H: r.H, Artifact: true, ArtifactKind: kind, Children: []*Node{r.Node}, Name: name}
+						n := &Node{X: ml, Y: y0, W: r.W, H: r.H, Artifact: true, ArtifactKind: kind, Children: []*Node{r.Node}, Name: name}
 						page.roots = append(page.roots, n)
 					}
 					return r.H, true
@@ -279,7 +279,7 @@ func (r *Run) pages() iter.Seq2[*Page, error] {
 					return
 				}
 				if res.Node != nil {
-					res.Node.X += ml + alignOffset(HStart, dir == RTL, cw, res.W)
+					res.Node.X += ml
 					res.Node.Y += mt + hh
 					page.roots = append(page.roots, res.Node)
 				}

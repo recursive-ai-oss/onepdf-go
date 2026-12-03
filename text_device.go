@@ -20,6 +20,7 @@ const textMaxGlyphs = 1 << 19
 // Text inside annotation appearances and Type 3 glyph procedures is not page
 // text (a Type 3 run already carries its text).
 type textDevice struct {
+	maxGlyphs int // glyphs one page may show; 0 means no bound
 	device.Base
 
 	glyphs   []textlayout.Glyph
@@ -52,7 +53,7 @@ type spanState struct {
 }
 
 func newTextDevice() *textDevice {
-	return &textDevice{fontIDs: map[*device.Font]int{}, span: spanState{next: 1}}
+	return &textDevice{maxGlyphs: textMaxGlyphs, fontIDs: map[*device.Font]int{}, span: spanState{next: 1}}
 }
 
 // BeginPage learns the output size; the page's y axis points down in output
@@ -178,7 +179,7 @@ func (d *textDevice) ShowText(run *device.GlyphRun, st *device.State) {
 			}
 			text = "\uFFFD"
 		}
-		if len(d.glyphs) >= textMaxGlyphs {
+		if d.maxGlyphs > 0 && len(d.glyphs) >= d.maxGlyphs {
 			d.overflow = true
 			return
 		}

@@ -137,6 +137,13 @@ func (s *Stream) Decode() ([]byte, error) {
 // DecodePartial undoes filters up to the first image codec and returns the
 // data so far with the filters left to apply (empty when all were undone).
 func (s *Stream) DecodePartial() (data []byte, rest []Filter, err error) {
+	return s.decodePartial(0)
+}
+
+// decodePartial is DecodePartial with an extra output bound: when maxOut is
+// positive and below the document's limit, a stream that decodes to more
+// stops there with a limit error, before the rest is allocated.
+func (s *Stream) decodePartial(maxOut int64) (data []byte, rest []Filter, err error) {
 	raw, err := s.Raw()
 	if err != nil {
 		return nil, nil, err
@@ -152,6 +159,9 @@ func (s *Stream) DecodePartial() (data []byte, rest []Filter, err error) {
 			MaxRatio:   bound(s.doc.limits.MaxExpansionRatio),
 			RatioFloor: bound(s.doc.limits.ExpansionThreshold),
 		}
+	}
+	if maxOut > 0 && (lim.MaxOutput == 0 || maxOut < lim.MaxOutput) {
+		lim.MaxOutput = maxOut
 	}
 	data = raw
 	for i, f := range filters {

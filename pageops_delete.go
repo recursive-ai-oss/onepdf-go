@@ -112,6 +112,9 @@ func (d *Document) RemovePages(indexes ...int) error {
 			return err
 		}
 	}
+	if err := d.breakPageTreeCycles(); err != nil {
+		return err
+	}
 	r := &pageopsRepair{d: d, removed: removed, dead: dead, names: names}
 	if err := r.run(); err != nil {
 		return err
@@ -609,4 +612,52 @@ func (r *pageopsRepair) fields() error {
 	}
 	arr := NewArray(slices.Clone(keepTop)...)
 	return form.Put("Fields", arr)
+}
+
+// breakPageTreeCycles removes every /Kids entry that leads back to a node on
+// the way down from the root, a node that is its own kid included, so the
+// page tree is a tree again (ISO 32000-2 7.7.3.2: a page tree node is the
+// child of one parent). Such an entry holds no page the reader counts, so the
+// pages and their order do not change. A node reached twice without a cycle
+// is left alone. The walk uses an explicit stack.
+func (d *Document) breakPageTreeCycles() error {
+	cat := d.Catalog()
+	if cat == nil {
+		return nil
+	}
+	root, _ := cat.Get("Pages").(*Dict)
+	if root == nil {
+		return nil
+	}
+	type frame struct {
+		node *Dict
+		kids *Array
+		i    int
+	}
+	onPath := map[*Dict]bool{root: true}
+	done := map[*Dict]bool{}
+	stack := []frame{{node: root, kids: root.Array("Kids")}}
+	for len(stack) > 0 {
+		f := &stack[len(stack)-1]
+		if f.kids == nil || f.i >= f.kids.Len() {
+			onPath[f.node] = false
+			done[f.node] = true
+			stack = stack[:len(stack)-1]
+			continue
+		}
+		kid, _ := f.kids.Get(f.i).(*Dict)
+		switch {
+		case kid != nil && onPath[kid]:
+			if err := f.kids.RemoveAt(f.i); err != nil {
+				return err
+			}
+		case kid != nil && !done[kid] && (kid.Has("Kids")):
+			f.i++
+			onPath[kid] = true
+			stack = append(stack, frame{node: kid, kids: kid.Array("Kids")})
+		default:
+			f.i++
+		}
+	}
+	return nil
 }

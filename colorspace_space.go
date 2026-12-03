@@ -242,6 +242,10 @@ func (in *interp) parseTint(v *Array, n, altIdx, fnIdx int, canon string, res *D
 	if fn != nil && (fn.numIn() != n || fn.numOut() < alt.n) {
 		fn = nil
 	}
+	// The colours of a transform that can run out of operations are not
+	// reliable; paint in the space goes on, with the warning (an error in a
+	// strict document) that says so.
+	in.skipOverBudget(fn, "tint transform")
 	return &colorSpace{kind: kind, n: n, base: alt, fn: fn, final: alt.final, canon: canon}
 }
 

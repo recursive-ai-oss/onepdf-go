@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/xml"
+	"errors"
 	"io"
 	"strings"
 	"time"
@@ -63,16 +64,22 @@ func (d *Document) XMP() *XMP {
 		return nil
 	}
 	if max := d.limits.MaxMetadata; max > 0 && s.StoredLength() > max {
-		d.note(DiagError, s.Ref().Number, -1, "metadata stream is larger than MaxMetadata; ignored")
+		d.note(DiagWarning, s.Ref().Number, -1, "metadata stream is larger than MaxMetadata; ignored")
 		return nil
 	}
-	data, err := s.Decode()
-	if err != nil && len(data) == 0 {
+	// The decoder stops at MaxMetadata, so a small compressed packet cannot
+	// grow past the bound before it is checked.
+	data, rest, err := s.decodePartial(d.limits.MaxMetadata)
+	if errors.Is(err, ErrLimit) {
+		d.note(DiagWarning, s.Ref().Number, -1, "metadata is larger than MaxMetadata; ignored")
+		return nil
+	}
+	if (err != nil && len(data) == 0) || len(rest) > 0 {
 		d.note(DiagWarning, s.Ref().Number, -1, "metadata stream cannot be decoded: %v", err)
 		return nil
 	}
 	if max := d.limits.MaxMetadata; max > 0 && int64(len(data)) > max {
-		d.note(DiagError, s.Ref().Number, -1, "metadata is larger than MaxMetadata; ignored")
+		d.note(DiagWarning, s.Ref().Number, -1, "metadata is larger than MaxMetadata; ignored")
 		return nil
 	}
 	return parseXMP(data)

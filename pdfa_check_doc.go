@@ -29,6 +29,21 @@ func (c *pdfaCheck) catalog() {
 			}
 		}
 	}
+	if p := cat.Dict("Perms"); p != nil {
+		if sig := p.Dict("DocMDP"); sig != nil {
+			if refs := sig.Array("Reference"); refs != nil {
+				for i := 0; i < refs.Len(); i++ {
+					if rd, _ := refs.Get(i).(*Dict); rd != nil {
+						for _, k := range []string{"DigestLocation", "DigestMethod", "DigestValue"} {
+							if rd.Has(k) {
+								c.add("6.1.12", "sigreference", cnum, "a signature reference dictionary has /%s next to /DocMDP", k)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
 	if cat.Has("AA") {
 		c.add("6.6.1", "aa", cnum, "the catalog has /AA (additional actions)")
 	}

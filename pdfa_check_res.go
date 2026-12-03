@@ -279,6 +279,13 @@ func (c *pdfaCheck) image(s *Stream, num int) {
 			jpx = true
 		}
 	}
+	if jpx {
+		if data, _, err := s.DecodePartial(); err == nil || len(data) > 0 {
+			for _, p := range pdfaJPXProblems(data) {
+				c.add("6.2.8.3", "jpx", num, "%s", p)
+			}
+		}
+	}
 	if b := d.Int("BitsPerComponent", 8); !jpx && !d.Bool("ImageMask", false) {
 		if b != 1 && b != 2 && b != 4 && b != 8 && b != 16 {
 			c.add("6.2.8", "bpc", num, "the image has /BitsPerComponent %d", b)
@@ -335,6 +342,7 @@ func (c *pdfaCheck) colourSpace(o Object, owner, depth int) {
 		case "Indexed", "I":
 			c.colourSpace(x.Get(1), owner, depth+1)
 		case "Separation", "DeviceN":
+			c.spot(x, fam, owner)
 			c.colourSpace(x.Get(2), owner, depth+1)
 		case "Pattern":
 			if x.Len() > 1 {

@@ -81,7 +81,11 @@ func (c *pdfaCheck) font(f *Dict, num int, alias string) {
 	}
 	if st == "TrueType" && desc != nil {
 		c.trueTypeEncoding(f, desc, num)
+		if prog {
+			c.trueTypeCMaps(f, desc, num)
+		}
 	}
+
 	c.toUnicode(f, num, st, name, cidFont)
 }
 
@@ -145,7 +149,7 @@ func (c *pdfaCheck) cidFont(f, cid, desc *Dict, num int) {
 	default:
 		c.add("6.2.11.3.1", "cidsubtype", num, "the descendant font has /Subtype /%s", st)
 	}
-	if cid.Has("CIDSystemInfo") == false {
+	if cid.Dict("CIDSystemInfo") == nil {
 		c.add("6.2.11.3.1", "cidsysteminfo", num, "the descendant font has no /CIDSystemInfo")
 	}
 	if st, _ := cid.Name("Subtype"); st == "CIDFontType2" && pdfaHasProgram(desc) {
@@ -168,12 +172,42 @@ func (c *pdfaCheck) cidFont(f, cid, desc *Dict, num int) {
 		if uc, ok := e.dict.Get("UseCMap").(Name); ok && !pdfaPredefinedCMaps[string(uc)] {
 			c.add("6.2.11.3.3", "cmap", num, "the embedded CMap refers to /%s, which is not predefined", uc)
 		}
+		c.cmapChecks(e, c.refNumOr(f.Raw("Encoding"), num))
 	case nil:
 		c.add("6.2.11.3.3", "cmap", num, "the Type 0 font has no /Encoding")
 	}
-	if !f.Has("Encoding") {
-		return
+	if e, ok := f.Get("Encoding").(Name); ok && e != "Identity-H" && e != "Identity-V" {
+		if want := pdfaCMapOrdering(string(e)); want != "" {
+			if si := cid.Dict("CIDSystemInfo"); si != nil {
+				if ord, _ := si.String("Ordering"); string(ord) != want {
+					c.add("6.2.11.3.1", "cidsysteminfo", num, "the CIDFont's CIDSystemInfo ordering %q does not match the CMap /%s (%s)", string(ord), e, want)
+				}
+			}
+		}
 	}
+}
+
+// pdfaCMapOrdering gives the character collection a predefined CMap belongs to, "" when unknown.
+func pdfaCMapOrdering(n string) string {
+	has := func(p ...string) bool {
+		for _, x := range p {
+			if len(n) >= len(x) && n[:len(x)] == x {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case has("UniJIS", "90ms", "90msp", "90pv", "83pv", "Add-RKSJ", "Ext-RKSJ", "EUC-"):
+		return "Japan1"
+	case has("GB", "UniGB"):
+		return "GB1"
+	case has("B5", "ETen", "HKscs", "CNS", "UniCNS"):
+		return "CNS1"
+	case has("KSC", "UniKS"):
+		return "Korea1"
+	}
+	return ""
 }
 
 // trueTypeEncoding checks 6.2.11.6: a non-symbolic TrueType font has WinAnsi or MacRoman encoding, a
@@ -374,6 +408,80 @@ func (c *pdfaCheck) notdef() {
 				c.add("6.2.11.8", "notdef", c.fontObj[f], "text draws glyph 0 (.notdef) of the font %s", bn)
 				break
 			}
+		}
+	}
+}
+
+// toUnicodeValues applies the last part of 6.2.11.7: a /ToUnicode map must not give a shown code the value
+// U+0000, U+FEFF or U+FFFE.
+func (c *pdfaCheck) toUnicodeValues() {
+	if c.o.Conformance == PDFAConformanceB {
+		return
+	}
+	for _, f := range c.fonts {
+		strs := c.fontStrings[f]
+		if len(strs) == 0 || !f.Has("ToUnicode") {
+			continue
+		}
+		cm := toUnicodeMap(f)
+		if cm == nil {
+			continue
+		}
+		two := false
+		if st, _ := f.Name("Subtype"); st == "Type0" {
+			two = true
+		}
+		for _, s := range strs {
+			step := 1
+			if two {
+				step = 2
+			}
+			for i := 0; i+step <= len(s); i += step {
+				code := uint32(s[i])
+				if two {
+					code = uint32(s[i])<<8 | uint32(s[i+1])
+				}
+				if u, ok := cm.Unicode(code); ok && (u == "\x00" || u == "\uFEFF" || u == "\uFFFE") {
+					bn, _ := f.Name("BaseFont")
+					c.add("6.2.11.7", "tounicodevalue", c.fontObj[f], "the /ToUnicode map of %s gives a shown code the forbidden value U+%04X", bn, []rune(u)[0])
+					return
+				}
+			}
+		}
+	}
+}
+
+// widthsShown applies 6.2.11.5 to the codes the pages show: the widths a font states must agree with its
+// program within one unit of 1/1000 em.
+func (c *pdfaCheck) widthsShown() {
+	for _, f := range c.fonts {
+		strs := c.fontStrings[f]
+		if len(strs) == 0 {
+			continue
+		}
+		st, _ := f.Name("Subtype")
+		codes := map[int]bool{}
+		for _, s := range strs {
+			if st == "Type0" {
+				if e, _ := f.Name("Encoding"); e != "Identity-H" && e != "Identity-V" {
+					codes = nil
+					break
+				}
+				for i := 0; i+1 < len(s); i += 2 {
+					codes[int(s[i])<<8|int(s[i+1])] = true
+				}
+			} else {
+				for _, b := range s {
+					codes[int(b)] = true
+				}
+			}
+		}
+		if codes == nil {
+			continue
+		}
+		bn, _ := f.Name("BaseFont")
+		if wf, ok := c.d.fontWidthFix(f, func(code int) bool { return codes[code] }); ok && wf.max > 1 {
+			c.add("6.2.11.5", "widths", c.fontObj[f], "the widths of the font %s differ from its program by up to %.0f units for codes the pages show", bn, wf.max)
 		}
 	}
 }

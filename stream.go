@@ -21,6 +21,7 @@ type Stream struct {
 	n    int64  // how many bytes are stored
 	data []byte // the stored bytes, for a stream not read from a document or one whose data was replaced
 	mem  bool   // data holds the stored bytes, whatever the source says
+	extN int64  // for a stream with an /F entry: the bytes the file stores after the keyword, which are never used as the data
 }
 
 // NewStream returns a stream with the given dictionary and stored bytes. It
@@ -70,6 +71,22 @@ func (s *Stream) Raw() ([]byte, error) {
 		return s.doc.sec.decryptStream(s.ref.Number, s.ref.Generation, s.dict, b), nil
 	}
 	return b, nil
+}
+
+// externalOwnData returns the bytes a stream with an /F entry stores in the file itself (decrypted), which
+// Raw ignores because the data is declared to live elsewhere. It is nil when there are none.
+func (s *Stream) externalOwnData() []byte {
+	if s.extN <= 0 || s.doc == nil || s.mem {
+		return nil
+	}
+	b, err := s.doc.src.window(s.off, int(s.extN))
+	if err != nil {
+		return nil
+	}
+	if s.doc.sec != nil {
+		return s.doc.sec.decryptStream(s.ref.Number, s.ref.Generation, s.dict, b)
+	}
+	return b
 }
 
 // Filter is one step of a stream's decoding.

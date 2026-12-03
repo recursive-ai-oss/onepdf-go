@@ -29,6 +29,8 @@ type pdfaCheck struct {
 	saving  bool // a save writes the /ID itself
 	seenAct map[*Dict]bool
 	actions []Object
+	sepSig  map[string]string // Separation colour names with the alternate and tint transform they were first defined with
+	refCtx  map[int][2]string // the container key and key an object was first referenced under
 
 	out   []PDFAViolation
 	kinds map[string]int
@@ -114,6 +116,8 @@ func (c *pdfaCheck) run() {
 	c.pages()
 	c.deviceColour()
 	c.notdef()
+	c.widthsShown()
+	c.toUnicodeValues()
 }
 
 func (c *pdfaCheck) fileLevel() {
@@ -186,6 +190,11 @@ func (c *pdfaCheck) refs(num int, o Object, push func(int)) {
 						c.add(pdfaMissingClause(f.parent, key), "missing", x.Number, "the object %d that /%s refers to does not exist", x.Number, key)
 					}
 					return
+				}
+				if c.refCtx != nil {
+					if _, seen := c.refCtx[x.Number]; !seen {
+						c.refCtx[x.Number] = [2]string{f.parent, key}
+					}
 				}
 				push(x.Number)
 			case *Dict, *Array:

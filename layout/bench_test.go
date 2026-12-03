@@ -2,6 +2,7 @@ package layout
 
 import (
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 )
@@ -117,3 +118,30 @@ func TestBookLaysOut(t *testing.T) {
 		t.Fatalf("%d pages", n)
 	}
 }
+
+// reportDoc is a report of heading, text and a table per section row group; rows
+// sets its length. It is written as a PDF, so the benchmark covers output too.
+func reportDoc(b testing.TB, rows int) *Document {
+	d := tableDoc(b, rows)
+	return d
+}
+
+func benchPDF(b *testing.B, d *Document) {
+	if _, err := d.WritePDF(io.Discard); err != nil {
+		b.Fatal(err)
+	}
+	pages := countPages(b, d)
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := d.WritePDF(io.Discard); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportMetric(float64(pages), "pages")
+}
+
+// BenchmarkInvoice writes a one-page document with a small table as a PDF.
+func BenchmarkInvoice(b *testing.B) { benchPDF(b, reportDoc(b, 20)) }
+
+// BenchmarkReport50 writes a table report of about 50 pages as a PDF.
+func BenchmarkReport50(b *testing.B) { benchPDF(b, reportDoc(b, 2300)) }

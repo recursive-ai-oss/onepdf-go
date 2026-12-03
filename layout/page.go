@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"context"
 	"fmt"
 	"iter"
 	"strconv"
@@ -10,13 +11,26 @@ import (
 // Size is a page size in points.
 type Size struct{ W, H float64 }
 
-// Common page sizes (portrait, in points).
+// Common page sizes (portrait, in points). ISO sizes are exact millimetre
+// conversions (1 pt = 1/72 in); the US sizes are whole inches.
 var (
-	A4     = Size{595.2756, 841.8898}
-	A5     = Size{419.5276, 595.2756}
-	Letter = Size{612, 792}
-	Legal  = Size{612, 1008}
+	A0        = mmSize(841, 1189)
+	A1        = mmSize(594, 841)
+	A2        = mmSize(420, 594)
+	A3        = mmSize(297, 420)
+	A4        = mmSize(210, 297)
+	A5        = mmSize(148, 210)
+	A6        = mmSize(105, 148)
+	B4        = mmSize(250, 353)
+	B5        = mmSize(176, 250)
+	Letter    = Size{612, 792}
+	Legal     = Size{612, 1008}
+	Tabloid   = Size{792, 1224}
+	Executive = Size{522, 756}
 )
+
+// mmSize converts millimetres to points.
+func mmSize(w, h float64) Size { return Size{float64(w * 72 / 25.4), float64(h * 72 / 25.4)} }
 
 // Section is a run of pages with one size, margin and set of repeated
 // content. Each section starts on a new page.
@@ -45,6 +59,8 @@ type Section struct {
 	StartNumber int
 	LabelPrefix string
 	Name        string
+	// Print, when set, replaces the document's print geometry for the section.
+	Print *Print
 }
 
 // Document is a list of sections laid out on pages.
@@ -56,7 +72,9 @@ type Document struct {
 	// DefaultStyle is the style all text starts from.
 	DefaultStyle TextStyle
 	Options      Options
-	Sections     []*Section
+	// Print is the print geometry of every section that sets none.
+	Print    *Print
+	Sections []*Section
 	// ResolveContents lays the document out in passes, up to four, until the
 	// bookmarks and their page labels stop changing, so a [TableOfContents]
 	// can list them. Pages are then not streamed: all are laid out before the
@@ -71,6 +89,7 @@ type Page struct {
 	roots []*Node
 	// needsTotals is true when something on the page draws the page count.
 	needsTotals bool
+	ctx         *Context
 }
 
 // NeedsTotals reports whether the page shows the document's or the
@@ -81,8 +100,21 @@ func (p *Page) NeedsTotals() bool { return p.needsTotals }
 // Draw paints the page onto c. total is the number of pages of the document
 // and sectionTotal that of the page's section (only needed when
 // [Page.NeedsTotals] is true).
-func (p *Page) Draw(c Canvas, total, sectionTotal int) {
+func (p *Page) Draw(c Canvas, total, sectionTotal int) { p.draw(c, total, sectionTotal, false) }
+
+// draw paints the page; with deferred set the counts are drawn through the
+// canvas's deferred drawings, to be filled in later.
+func (p *Page) draw(c Canvas, total, sectionTotal int, deferred bool) {
 	ds := &DrawState{Page: p.Info, Total: total, SectionTotal: sectionTotal}
+	if _, ok := c.(DeferredCanvas); ok && deferred && p.needsTotals {
+		ds.deferred = true
+	}
+	if cc, ok := c.(*contentsCollector); ok {
+		ds.toc = cc.add
+	}
+	if _, ok := c.(*contentsCollector); !ok {
+		ds.ctx = p.ctx
+	}
 	for _, n := range p.roots {
 		n.Draw(c, ds, 0, 0)
 	}
@@ -103,6 +135,10 @@ type Run struct {
 func (d *Document) Start() *Run {
 	eng := NewEngine(d.Fonts)
 	eng.Defaults = d.DefaultStyle
+	if eng.Defaults.Palette == nil && d.Options.ColorPalette != PaletteDefault {
+		p := d.Options.ColorPalette
+		eng.Defaults.Palette = &p
+	}
 	r := &Run{doc: d, ctx: NewContext(eng, d.Options), secTot: make([]int, len(d.Sections))}
 	r.ctx.resolve = d.ResolveContents
 	return r
@@ -177,6 +213,16 @@ func (r *Run) pages() iter.Seq2[*Page, error] {
 				labelStart = sec.NumberStyle != prev.NumberStyle || sec.LabelPrefix != prev.LabelPrefix
 			}
 			prev = sec
+			print := sec.Print
+			if print == nil {
+				print = d.Print
+			}
+			if print != nil {
+				if err := print.validate(); err != nil {
+					yield(nil, err)
+					return
+				}
+			}
 			var elem Element = sec.Content
 			if elem == nil {
 				elem = Spacer{}
@@ -189,13 +235,13 @@ func (r *Run) pages() iter.Seq2[*Page, error] {
 				}
 				info := PageInfo{Index: r.total, Section: si, Number: number, Width: size.W, Height: size.H, Direction: dir,
 					NumberStyle: sec.NumberStyle, LabelPrefix: sec.LabelPrefix, StartNumber: sec.StartNumber,
-					LabelStart: labelStart && secPage == 0}
-				info.Label = sec.LabelPrefix + FormatNumber(number, sec.NumberStyle)
+					LabelStart: labelStart && secPage == 0, Print: print}
+				info.Label = sec.LabelPrefix + formatPageNumber(number, sec.NumberStyle)
 				ctx.page = info
 				ctx.repeat = secPage > 0
 				ctx.totals = false
 				ctx.push("Page["+strconv.Itoa(info.Index)+"]", -1)
-				page := &Page{Info: info}
+				page := &Page{Info: info, ctx: ctx}
 				pick := func(first, even, plain Element) Element {
 					switch {
 					case secPage == 0 && first != nil:
@@ -208,7 +254,9 @@ func (r *Run) pages() iter.Seq2[*Page, error] {
 					return plain
 				}
 				place := func(name string, e Element, y0 float64, kind ArtifactKind) (float64, bool) {
+					ctx.noContents++
 					r := ctx.Layout(name, -1, e, Constraint{W: cw, H: Inf})
+					ctx.noContents--
 					if ctx.Err() != nil {
 						return 0, false
 					}
@@ -222,12 +270,22 @@ func (r *Run) pages() iter.Seq2[*Page, error] {
 					if e == nil {
 						return true
 					}
-					r := ctx.Layout(name, -1, e, Constraint{W: size.W, H: size.H, AtTop: true})
+					w, h, ox, oy := size.W, size.H, 0.0, 0.0
+					if name == "Background" && print.bleedOn() {
+						// A background runs into the bleed: it is laid out over the trim size
+						// grown by the bleed on each side.
+						w += print.Bleed.Left + print.Bleed.Right
+						h += print.Bleed.Top + print.Bleed.Bottom
+						ox, oy = -print.Bleed.Left, -print.Bleed.Top
+					}
+					ctx.noContents++
+					r := ctx.Layout(name, -1, e, Constraint{W: w, H: h, AtTop: true})
+					ctx.noContents--
 					if ctx.Err() != nil {
 						return false
 					}
 					if r.Node != nil {
-						page.roots = append(page.roots, &Node{W: r.W, H: r.H, Artifact: true, ArtifactKind: kind, Children: []*Node{r.Node}, Name: name})
+						page.roots = append(page.roots, &Node{X: ox, Y: oy, W: r.W, H: r.H, Artifact: true, ArtifactKind: kind, Children: []*Node{r.Node}, Name: name})
 					}
 					return true
 				}
@@ -242,14 +300,18 @@ func (r *Run) pages() iter.Seq2[*Page, error] {
 				// Header and footer are laid out first: their height decides
 				// the room for the content. The content node goes between
 				// them in drawing order.
+				ctx.pv, ctx.usesValues = nil, false
 				hh, ok := 0.0, true
+				hdrAt, hdrN := len(page.roots), 0
 				if h := pick(sec.FirstHeader, sec.EvenHeader, sec.Header); h != nil {
 					if hh, ok = place("Header", h, mt, ArtifactPagination); !ok {
 						fail()
 						return
 					}
+					hdrN = len(page.roots) - hdrAt
 				}
 				fh := 0.0
+				var footerNode *Node
 				if f := pick(sec.FirstFooter, sec.EvenFooter, sec.Footer); f != nil {
 					// Measure at the top to learn the height, then move.
 					nb := len(page.roots)
@@ -258,12 +320,16 @@ func (r *Run) pages() iter.Seq2[*Page, error] {
 						return
 					}
 					if len(page.roots) > nb {
-						page.roots[nb].Y = size.H - mb - fh
+						// Drawn after the content, so reading order is header, body, footer.
+						footerNode = page.roots[nb]
+						footerNode.Y = size.H - mb - fh
+						page.roots = page.roots[:nb]
 					}
 				}
 				contentH := size.H - mt - mb - hh - fh
 				if contentH <= 0 {
-					ctx.Fail(fmt.Errorf("%w: header and footer leave no room for content on a %.2f pt page", ErrInvalid, size.H))
+					ctx.Fail(&OverflowError{Path: ctx.pathString() + " > Header", AvailW: cw, AvailH: size.H - mt - mb, NeedW: cw, NeedH: hh + fh,
+						Reason: fmt.Errorf("header and footer leave no room for content on a %.2f pt page", size.H)})
 					fail()
 					return
 				}
@@ -282,6 +348,43 @@ func (r *Run) pages() iter.Seq2[*Page, error] {
 					res.Node.X += ml
 					res.Node.Y += mt + hh
 					page.roots = append(page.roots, res.Node)
+				}
+				pd, perr := ctx.state.collect(res.Node)
+				if perr != nil {
+					ctx.Fail(perr)
+					fail()
+					return
+				}
+				if ctx.usesValues {
+					// The header and footer show what the body recorded: lay them out
+					// again now that it is known, in the room already measured.
+					ctx.pv = pd
+					ctx.repeat = secPage > 0
+					if h := pick(sec.FirstHeader, sec.EvenHeader, sec.Header); h != nil {
+						tail := append([]*Node(nil), page.roots[hdrAt+hdrN:]...)
+						page.roots = page.roots[:hdrAt]
+						if _, ok := place("Header", h, mt, ArtifactPagination); !ok {
+							fail()
+							return
+						}
+						page.roots = append(page.roots, tail...)
+					}
+					if f := pick(sec.FirstFooter, sec.EvenFooter, sec.Footer); f != nil {
+						nb := len(page.roots)
+						if _, ok := place("Footer", f, 0, ArtifactPagination); !ok {
+							fail()
+							return
+						}
+						footerNode = nil
+						if len(page.roots) > nb {
+							footerNode = page.roots[nb]
+							footerNode.Y = size.H - mb - fh
+							page.roots = page.roots[:nb]
+						}
+					}
+				}
+				if footerNode != nil {
+					page.roots = append(page.roots, footerNode)
 				}
 				ctx.repeat = secPage > 0
 				if !full("Foreground", sec.Foreground, ArtifactBackground) {
@@ -321,18 +424,30 @@ func bad(f float64) bool { return f != f || f > 1e7 }
 // (and every page after them, so the order is kept); other pages are drawn as
 // soon as they are laid out. It returns the diagnostics of the run.
 func (d *Document) Render(t Target) ([]Diagnostic, error) {
+	return d.RenderContext(context.Background(), t)
+}
+
+// RenderContext is [Document.Render] that stops when ctx is done, between pages
+// and every few elements within a page, returning an error that wraps
+// ctx.Err(). Nothing is drawn for the page being laid out.
+func (d *Document) RenderContext(ctx context.Context, t Target) ([]Diagnostic, error) {
 	run := d.Start()
+	run.ctx.done = ctx
 	var pending []*Page
+	dt, deferred := t.(DeferredTarget)
 	drawPage := func(p *Page, total, sec int) error {
 		c := t.BeginPage(p.Info)
-		p.Draw(c, total, sec)
+		p.draw(c, total, sec, deferred)
 		return t.EndPage()
 	}
 	for p, err := range run.Pages() {
+		if err == nil {
+			err = ctx.Err()
+		}
 		if err != nil {
 			return run.Diagnostics(), err
 		}
-		if len(pending) > 0 || p.needsTotals {
+		if !deferred && (len(pending) > 0 || p.needsTotals) {
 			pending = append(pending, p)
 			continue
 		}
@@ -345,6 +460,16 @@ func (d *Document) Render(t Target) ([]Diagnostic, error) {
 			return run.Diagnostics(), err
 		}
 	}
+	if deferred {
+		secs := make([]int, len(d.Sections))
+		for i := range secs {
+			secs[i] = run.SectionTotal(i)
+		}
+		if err := dt.SetCounts(run.Total(), secs); err != nil {
+			return run.Diagnostics(), err
+		}
+	}
+	run.ctx.checkAnchors()
 	return run.Diagnostics(), nil
 }
 
@@ -424,25 +549,30 @@ func parseFormat(f string) ([]pnPart, error) {
 	return parts, nil
 }
 
-func (p *PageNumberText) text(parts []pnPart, info PageInfo, total, secTotal int, reserved int) string {
+// text makes the line. With all set, every placeholder is the reserved number
+// of zeros: the widest the line will be, which sizes a slot that offers no
+// width.
+func (p *PageNumberText) text(parts []pnPart, info PageInfo, total, secTotal int, reserved int, all bool) string {
 	var b strings.Builder
 	for _, pt := range parts {
-		switch pt.kind {
-		case 0:
+		switch {
+		case pt.kind == 0:
 			b.WriteString(pt.lit)
-		case 1:
-			b.WriteString(FormatNumber(info.Number, info.NumberStyle))
-		case 2:
+		case all:
+			b.WriteString(strings.Repeat("0", reserved))
+		case pt.kind == 1:
+			b.WriteString(formatPageNumber(info.Number, info.NumberStyle))
+		case pt.kind == 2:
 			if total == 0 {
 				b.WriteString(strings.Repeat("0", reserved))
 			} else {
 				b.WriteString(strconv.Itoa(total))
 			}
-		case 3:
+		case pt.kind == 3:
 			if secTotal == 0 {
 				b.WriteString(strings.Repeat("0", reserved))
 			} else {
-				b.WriteString(FormatNumber(secTotal, info.NumberStyle))
+				b.WriteString(formatPageNumber(secTotal, info.NumberStyle))
 			}
 		}
 	}
@@ -470,69 +600,26 @@ func (p *PageNumberText) Layout(ctx *Context, c Constraint) Result {
 	if align == AlignStart {
 		align = AlignEnd
 	}
-	info := ctx.page
-	mk := func(s string) *Paragraph {
-		return &Paragraph{Spans: []Span{{Text: s}}, Style: p.Style, Align: AlignStart, Direction: ctx.dirForText()}
-	}
-	sp, err := ctx.Engine.Shape(mk(p.text(parts, info, 0, 0, reserved)))
-	if err != nil {
-		ctx.Fail(err)
-		return Result{Status: NoFit}
-	}
-	pl := sp.Layout(Inf)
-	h := pl.Height
-	w := c.W
-	if !finite(w) {
-		w = sp.MaxContent()
-	}
-	if finite(c.H) && h > c.H+fitEps {
-		if c.AtTop {
-			ctx.Overflow(c, w, h)
-		}
-		return Result{Status: NoFit}
-	}
-	node := &Node{W: w, H: h, Name: "PageNumberText"}
-	if tag := ctx.newTag("P"); tag != nil && ctx.noPara == 0 {
-		node.Tag = tag
-	}
+	unbounded := !finite(c.W)
 	if counts {
 		ctx.totals = true
 	}
-	eng := ctx.Engine
-	rtl := ctx.Direction() == RTL
-	node.Paint = func(cv Canvas, d *DrawState, x, y float64) {
-		s := p.text(parts, d.Page, d.Total, d.SectionTotal, reserved)
-		sh, err := eng.Shape(mk(s))
-		if err != nil {
-			return
-		}
-		l := sh.Layout(Inf)
-		if len(l.Lines) == 0 {
-			return
-		}
-		tw := l.Lines[0].Width
-		off := 0.0
-		if tw <= w {
-			switch align {
-			case AlignCenter:
-				off = (w - tw) / 2
-			case AlignRight:
-				off = w - tw
-			case AlignEnd:
-				if !rtl {
-					off = w - tw
-				}
-			case AlignStart:
-				if rtl {
-					off = w - tw
-				}
+	info := ctx.page
+	key := ""
+	if counts {
+		key = fmt.Sprintf("pnt|%p", p)
+		for _, pt := range parts {
+			switch pt.kind {
+			case 1:
+				key += fmt.Sprintf("|page%d", info.Index)
+			case 3:
+				key += fmt.Sprintf("|sec%d", info.Section)
 			}
-		} else if rtl {
-			off = w - tw
 		}
-		l.Draw(cv, x+off, y, 0, 1)
 	}
-	return Result{Status: Complete, W: w, H: h, Node: node}
+	return ctx.oneLine(oneLine{name: "PageNumberText", style: p.Style, align: align, noteWhat: "page number text", deferKey: key,
+		measure: p.text(parts, info, 0, 0, reserved, unbounded),
+		text:    func(d *DrawState) string { return p.text(parts, d.Page, d.Total, d.SectionTotal, reserved, false) }}, c)
 }
 
 // MinMax implements [MinMaxer].

@@ -247,7 +247,11 @@ type Row struct {
 	Spacing float64
 	// Align places shorter items vertically in a row that is complete.
 	Align VAlign
-	Name  string
+	// Compact makes the row only as wide as its items and gaps instead of
+	// the width it is offered, so a box around it can align it. It has no
+	// effect when an item is relative.
+	Compact bool
+	Name    string
 
 	conts []Element // per item: what remains (nil: finished)
 	cont  bool
@@ -401,8 +405,14 @@ func (r *Row) Layout(ctx *Context, c Constraint) Result {
 		x += widths[i]
 	}
 	totalW = x
-	if finite(c.W) {
+	if finite(c.W) && !(r.Compact && weights == 0) {
 		totalW = c.W
+		if rtl && x < c.W {
+			// Right to left: the row starts at the right edge.
+			for _, ch := range node.Children {
+				ch.X += c.W - x
+			}
+		}
 	}
 	node.W = totalW
 	out := Result{Status: Complete, W: totalW, H: h, Node: node}

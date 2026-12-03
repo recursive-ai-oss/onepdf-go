@@ -95,7 +95,7 @@ func EncodeBarcode(sym Symbology, value string, level QRLevel) (*Symbol, error) 
 	case EAN8:
 		return encodeEAN8(value)
 	case Code39:
-		return encode39(value)
+		return encode39(value, false)
 	}
 	return nil, barcodeErr("unknown symbology %d", sym)
 }
@@ -143,6 +143,7 @@ const (
 	c128CodeB  = 100
 	c128CodeA  = 101
 	c128FNC1   = 102
+	c128Shift  = 98
 	c128StartA = 103
 	c128StartB = 104
 	c128StartC = 105
@@ -230,85 +231,7 @@ func encode128(value string, gs1 bool) (*Symbol, error) {
 	if len(chars) == 0 {
 		return nil, barcodeErr("empty value")
 	}
-	digitsAt := func(i int) int {
-		n := 0
-		for i+n < len(chars) && chars[i+n] >= '0' && chars[i+n] <= '9' {
-			n++
-		}
-		return n
-	}
-	var codes []int
-	cur := 0
-	i := 0
-	n0 := digitsAt(0)
-	switch {
-	case gs1:
-		cur = c128CodeC
-		codes = append(codes, c128StartC, c128FNC1)
-		if n0 < 2 {
-			codes = []int{c128StartB, c128FNC1}
-			cur = c128CodeB
-		}
-	case n0 >= 4 || (n0 == 2 && len(chars) == 2):
-		cur = c128CodeC
-		codes = append(codes, c128StartC)
-	case chars[0] < 32:
-		cur = c128CodeA
-		codes = append(codes, c128StartA)
-	default:
-		cur = c128CodeB
-		codes = append(codes, c128StartB)
-	}
-	for i < len(chars) {
-		ch := chars[i]
-		if ch == -1 {
-			codes = append(codes, c128FNC1)
-			i++
-			continue
-		}
-		n := digitsAt(i)
-		if cur == c128CodeC {
-			if n >= 2 {
-				codes = append(codes, (chars[i]-'0')*10+chars[i+1]-'0')
-				i += 2
-				continue
-			}
-			if ch < 32 {
-				cur = c128CodeA
-			} else {
-				cur = c128CodeB
-			}
-			codes = append(codes, cur)
-			continue
-		}
-		if n >= 4 {
-			if n%2 == 1 {
-				// One digit in the current set, then pairs.
-				codes = append(codes, ch-32)
-				i++
-				continue
-			}
-			cur = c128CodeC
-			codes = append(codes, c128CodeC)
-			continue
-		}
-		if cur == c128CodeB && ch < 32 {
-			cur = c128CodeA
-			codes = append(codes, c128CodeA)
-			continue
-		}
-		if cur == c128CodeA && ch >= 96 {
-			cur = c128CodeB
-			codes = append(codes, c128CodeB)
-			continue
-		}
-		if cur == c128CodeA && ch < 32 {
-			codes = append(codes, ch+64)
-		} else {
-			codes = append(codes, ch-32)
-		}
-		i++
-	}
+	codes := code128Optimal(chars, gs1)
 	sum := codes[0]
 	for k := 1; k < len(codes); k++ {
 		sum += k * codes[k]
@@ -442,7 +365,7 @@ var code39Pat = [...]string{
 	"nwnnnnwnw", "wwnnnnwnn", "nwwnnnwnn", "nwnwnwnnn", "nwnwnnnwn", "nwnnnwnwn", "nnnwnwnwn", "nwnnwnwnn",
 }
 
-func encode39(value string) (*Symbol, error) {
+func encode39(value string, check bool) (*Symbol, error) {
 	if value == "" {
 		return nil, barcodeErr("empty value")
 	}
@@ -475,7 +398,122 @@ func encode39(value string) (*Symbol, error) {
 			return nil, err
 		}
 	}
+	text := value
+	if check {
+		// The check character is the sum of the character values modulo 43.
+		sum := 0
+		for i := 0; i < len(value); i++ {
+			sum += strings.IndexByte(code39Chars, value[i])
+		}
+		c := code39Chars[sum%43]
+		_ = add(c)
+		text += string(c)
+	}
 	_ = add("*"[0])
 	row = row[:len(row)-1]
-	return &Symbol{Symbology: Code39, Modules: [][]bool{row}, Text: value}, nil
+	return &Symbol{Symbology: Code39, Modules: [][]bool{row}, Text: text}, nil
+}
+
+// code128Optimal picks the code sets, latches and shifts that give the
+// fewest symbol characters (a dynamic program over position and set; ties go
+// to the earlier set). chars holds characters 0 to 127 and -1 for FNC1. A
+// GS1-128 symbol starts with FNC1.
+func code128Optimal(chars []int, gs1 bool) []int {
+	if gs1 {
+		chars = append([]int{-1}, chars...)
+	}
+	const inf = 1 << 30
+	type cell struct {
+		cost   int
+		pi, ps int
+		codes  [2]int
+		n      int
+	}
+	n := len(chars)
+	dp := make([][3]cell, n+1)
+	for i := range dp {
+		for s := range dp[i] {
+			dp[i][s].cost = inf
+		}
+	}
+	starts := [3]int{c128StartA, c128StartB, c128StartC}
+	latch := [3]int{c128CodeA, c128CodeB, c128CodeC}
+	for s := 0; s < 3; s++ {
+		dp[0][s] = cell{cost: 1, pi: -1, codes: [2]int{starts[s]}, n: 1}
+	}
+	relax := func(i, s int, c cell) {
+		if c.cost < dp[i][s].cost {
+			dp[i][s] = c
+		}
+	}
+	for i := 0; i <= n; i++ {
+		// Latches between sets at this position, twice so a chain settles.
+		for pass := 0; pass < 2; pass++ {
+			for s := 0; s < 3; s++ {
+				if dp[i][s].cost >= inf {
+					continue
+				}
+				for t := 0; t < 3; t++ {
+					if t != s && dp[i][s].pi != -2 {
+						relax(i, t, cell{cost: dp[i][s].cost + 1, pi: i, ps: s, codes: [2]int{latch[t]}, n: 1})
+					}
+				}
+			}
+		}
+		if i == n {
+			break
+		}
+		ch := chars[i]
+		for s := 0; s < 3; s++ {
+			c := dp[i][s].cost
+			if c >= inf {
+				continue
+			}
+			switch {
+			case ch == -1:
+				relax(i+1, s, cell{cost: c + 1, pi: i, ps: s, codes: [2]int{c128FNC1}, n: 1})
+			case s == 2:
+				if ch >= '0' && ch <= '9' && i+1 < n && chars[i+1] >= '0' && chars[i+1] <= '9' {
+					relax(i+2, s, cell{cost: c + 1, pi: i, ps: s, codes: [2]int{(ch-'0')*10 + chars[i+1] - '0'}, n: 1})
+				}
+			case s == 0:
+				if ch < 32 {
+					relax(i+1, s, cell{cost: c + 1, pi: i, ps: s, codes: [2]int{ch + 64}, n: 1})
+				} else if ch < 96 {
+					relax(i+1, s, cell{cost: c + 1, pi: i, ps: s, codes: [2]int{ch - 32}, n: 1})
+				} else {
+					relax(i+1, s, cell{cost: c + 2, pi: i, ps: s, codes: [2]int{c128Shift, ch - 32}, n: 2})
+				}
+			default:
+				if ch >= 32 {
+					relax(i+1, s, cell{cost: c + 1, pi: i, ps: s, codes: [2]int{ch - 32}, n: 1})
+				} else {
+					relax(i+1, s, cell{cost: c + 2, pi: i, ps: s, codes: [2]int{c128Shift, ch + 64}, n: 2})
+				}
+			}
+		}
+	}
+	bs := 0
+	for s := 1; s < 3; s++ {
+		if dp[n][s].cost < dp[n][bs].cost {
+			bs = s
+		}
+	}
+	var rev [][2]int
+	var revN []int
+	i, s := n, bs
+	for {
+		c := dp[i][s]
+		rev = append(rev, c.codes)
+		revN = append(revN, c.n)
+		if c.pi == -1 {
+			break
+		}
+		i, s = c.pi, c.ps
+	}
+	var out []int
+	for k := len(rev) - 1; k >= 0; k-- {
+		out = append(out, rev[k][:revN[k]]...)
+	}
+	return out
 }

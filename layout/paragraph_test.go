@@ -262,9 +262,11 @@ func TestParagraphDecorationAndLinks(t *testing.T) {
 
 func TestParagraphScriptPositions(t *testing.T) {
 	e := NewEngine(monoFonts(t))
-	sup := monoStyle(10)
+	// No line height: raised text may extend the line.
+	plain := TextStyle{Size: 10, Families: []string{"Mono"}}
+	sup := plain
 	sup.Script = Superscript
-	p := Paragraph{Spans: []Span{{Text: "a", Style: monoStyle(10)}, {Text: "b", Style: sup}}}
+	p := Paragraph{Spans: []Span{{Text: "a", Style: plain}, {Text: "b", Style: sup}}}
 	rec := &recorder{}
 	pl := shapeOK(t, e, p).Layout(100)
 	pl.Draw(rec, 0, 0, 0, 1)

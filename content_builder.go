@@ -734,6 +734,10 @@ func (b *ContentBuilder) BeginArtifact(t ArtifactType, sub ArtifactSubtype, bbox
 type SpanOptions struct {
 	// ActualText is the text the span stands for (ISO 32000-2 14.9.4).
 	ActualText string
+	// NoText writes an empty /ActualText: the span stands for no text, as a
+	// further colour layer of a glyph already shown does. It is ignored when
+	// ActualText is set.
+	NoText bool
 	// Alt is alternate text.
 	Alt string
 	// Lang is a language tag such as "en-US".
@@ -761,6 +765,9 @@ func (b *ContentBuilder) BeginSpan(o SpanOptions) {
 		props = append(props, ' ')
 	}
 	add("ActualText", o.ActualText)
+	if o.NoText && o.ActualText == "" {
+		props = append(props, "/ActualText () "...)
+	}
 	add("Alt", o.Alt)
 	add("Lang", o.Lang)
 	add("E", o.Expansion)

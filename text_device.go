@@ -36,6 +36,7 @@ type textDevice struct {
 	span  spanState
 
 	skip int // depth of annotation and Type 3 content
+	slot int // glyph slots counted so far: one per glyph of every run that is read
 }
 
 type mcFrame struct {
@@ -170,6 +171,8 @@ func (d *textDevice) ShowText(run *device.GlyphRun, st *device.State) {
 		fontName = stripSubsetTag(run.Font.BaseFont)
 	}
 	mcid := d.innermostMCID()
+	first := d.slot
+	d.slot += len(run.Glyphs)
 	for i := range run.Glyphs {
 		g := &run.Glyphs[i]
 		text := g.Unicode
@@ -198,7 +201,7 @@ func (d *textDevice) ShowText(run *device.GlyphRun, st *device.State) {
 		tg := textlayout.Glyph{
 			Text: text, M: [6]float64{m.A, m.B, m.C, m.D, m.E, m.F}, Advance: adv,
 			Vertical: run.Vertical, RenderMode: int(run.Mode), Invisible: invisible,
-			Color: color, MCID: mcid, FontID: fontID, Font: fontName,
+			Color: color, MCID: mcid, FontID: fontID, Font: fontName, Source: first + i,
 		}
 		b := tg.Bounds()
 		if len(d.clips) > 0 && (clip.Empty() || !clip.Intersects(device.Rect{X0: b[0], Y0: b[1], X1: b[2], Y1: b[3]})) {

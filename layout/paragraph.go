@@ -158,6 +158,14 @@ type Shaped struct {
 	indent float64
 	jls    bool
 
+	// totals is true when a page number of the text needs the page count.
+	totals bool
+	// ds and single are set while the text is drawn: the page, and whether
+	// the whole paragraph is one line (page numbers are then as wide as their
+	// digits).
+	ds     *DrawState
+	single bool
+
 	minContent, maxContent float64
 	haveContent            bool
 }
@@ -676,6 +684,12 @@ func (e *Engine) itemsFromRun(sp *Shaped, face *FontFace, off, n, si int, level 
 			it.flags |= itemInline
 			it.g1 = it.g0
 			it.adv = sp.p.Spans[sIdx].Inline.Width
+			if n := sp.p.Spans[sIdx].Inline.Number; n != nil {
+				it.adv = float64(n.reserved()) * digitAdvance(face, size)
+				if n.Kind.needsTotals() {
+					sp.totals = true
+				}
+			}
 			sp.items = append(sp.items, it)
 			continue
 		}

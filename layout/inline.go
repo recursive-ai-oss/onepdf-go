@@ -52,6 +52,9 @@ type InlineObject struct {
 	FixedLine bool
 	// KeepWithNeighbours forbids a line break before and after the object.
 	KeepWithNeighbours bool
+	// Number, when set, makes the object a page number: it draws the number
+	// in the font of its span and the other fields are ignored.
+	Number *PageNumberSlot
 	// Note is a diagnostic recorded once when the object is shaped, for
 	// example that a picture has no alternate text.
 	Note string

@@ -229,7 +229,7 @@ func (r *Run) pages() iter.Seq2[*Page, error] {
 				info := PageInfo{Index: r.total, Section: si, Number: number, Width: size.W, Height: size.H, Direction: dir,
 					NumberStyle: sec.NumberStyle, LabelPrefix: sec.LabelPrefix, StartNumber: sec.StartNumber,
 					LabelStart: labelStart && secPage == 0, Print: print}
-				info.Label = sec.LabelPrefix + FormatNumber(number, sec.NumberStyle)
+				info.Label = sec.LabelPrefix + formatPageNumber(number, sec.NumberStyle)
 				ctx.page = info
 				ctx.repeat = secPage > 0
 				ctx.totals = false
@@ -544,7 +544,7 @@ func (p *PageNumberText) text(parts []pnPart, info PageInfo, total, secTotal int
 		case all:
 			b.WriteString(strings.Repeat("0", reserved))
 		case pt.kind == 1:
-			b.WriteString(FormatNumber(info.Number, info.NumberStyle))
+			b.WriteString(formatPageNumber(info.Number, info.NumberStyle))
 		case pt.kind == 2:
 			if total == 0 {
 				b.WriteString(strings.Repeat("0", reserved))
@@ -555,7 +555,7 @@ func (p *PageNumberText) text(parts []pnPart, info PageInfo, total, secTotal int
 			if secTotal == 0 {
 				b.WriteString(strings.Repeat("0", reserved))
 			} else {
-				b.WriteString(FormatNumber(secTotal, info.NumberStyle))
+				b.WriteString(formatPageNumber(secTotal, info.NumberStyle))
 			}
 		}
 	}
@@ -590,7 +590,7 @@ func (p *PageNumberText) Layout(ctx *Context, c Constraint) Result {
 	info := ctx.page
 	return ctx.oneLine(oneLine{name: "PageNumberText", style: p.Style, align: align, noteWhat: "page number text",
 		measure: p.text(parts, info, 0, 0, reserved, unbounded),
-		text: func(d *DrawState) string { return p.text(parts, d.Page, d.Total, d.SectionTotal, reserved, false) }}, c)
+		text:    func(d *DrawState) string { return p.text(parts, d.Page, d.Total, d.SectionTotal, reserved, false) }}, c)
 }
 
 // MinMax implements [MinMaxer].

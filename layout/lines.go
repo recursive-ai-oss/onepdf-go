@@ -503,6 +503,23 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 	}
 
 	pen := ox + l.X
+	if sp.single && sp.ds != nil {
+		// A paragraph that is one line draws its page numbers as wide as their digits, so what
+		// follows them closes up; a line aligned to the end or the centre moves by what was saved.
+		saved := 0.0
+		for _, d := range order {
+			if o := sp.p.Spans[d.it.span].Inline; d.it.flags&itemInline != 0 && o != nil && o.Number != nil {
+				_, w := numberGlyphs(d.it.face, d.it.size, o.Number.Kind.text(sp.ds), 0)
+				saved += d.it.adv - w
+			}
+		}
+		switch sp.align {
+		case AlignRight, AlignEnd:
+			pen += saved
+		case AlignCenter:
+			pen += saved / 2
+		}
+	}
 	baseY := oy + l.Top + l.Baseline
 	lineTop := oy + l.Top
 
@@ -567,6 +584,14 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 		it := d.it
 		st := &sp.styles[it.span]
 		rtl := d.level&1 == 1
+		if it.flags&itemInline != 0 && cur != nil && !cur.gr.RTL && sp.p.Spans[it.span].Inline.Number != nil {
+			// The space before a page number is room, not text: the run ends at the word.
+			if g := &cur.gr; len(g.Glyphs) > 1 && len(g.Clusters) > 0 && strings.HasSuffix(g.Text, " ") {
+				if cl := g.Clusters[len(g.Clusters)-1]; cl.GlyphEnd-cl.GlyphStart == 1 && cl.TextEnd-cl.TextStart == 1 && cl.GlyphEnd == len(g.Glyphs) {
+					g.Glyphs, g.Clusters, g.Text = g.Glyphs[:len(g.Glyphs)-1], g.Clusters[:len(g.Clusters)-1], g.Text[:len(g.Text)-1]
+				}
+			}
+		}
 		same := cur != nil && cur.first.it.span == it.span && cur.first.it.face == it.face && cur.gr.Size == it.size && cur.gr.RTL == rtl &&
 			cur.gr.Hyphen == d.hyph && cur.gr.Raise == it.raise && *sp.styles[cur.first.it.span].Color == *st.Color
 		if same && !d.hyph {
@@ -595,6 +620,24 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 		if it.flags&itemInline != 0 {
 			flush()
 			obj := sp.p.Spans[it.span].Inline
+			if obj.Number != nil {
+				room := it.adv
+				if sp.single && sp.ds != nil {
+					_, room = numberGlyphs(it.face, it.size, obj.Number.Kind.text(sp.ds), 0)
+				}
+				sp.drawNumber(c, it, st, obj.Number, pen, baseY, room)
+				pen += room
+				continue
+			}
+			if obj.Number != nil {
+				room := it.adv
+				if sp.single && sp.ds != nil {
+					_, room = numberGlyphs(it.face, it.size, obj.Number.Kind.text(sp.ds), 0)
+				}
+				sp.drawNumber(c, it, st, obj.Number, pen, baseY, room)
+				pen += room
+				continue
+			}
 			fa, fd := faceBox(it.face, it.size)
 			top := obj.top(baseY, lineTop, l.Height, fa, fd)
 			var alt *GlyphRun

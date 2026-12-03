@@ -151,7 +151,15 @@ func textPiece(ctx *Context, c Constraint, t *TextBlock, sp *Shaped, pl *Paragra
 	}
 	node := &Node{W: w, H: first.Height, Name: "Text", Tag: ctx.paraTag(t)}
 	node.Text = first.words()
-	node.Paint = func(cv Canvas, d *DrawState, x, y float64) { first.Draw(cv, x, y, 0, len(first.Lines)) }
+	if sp.totals {
+		ctx.totals = true
+	}
+	single := firstPiece && rest == nil && n == 1
+	node.Paint = func(cv Canvas, d *DrawState, x, y float64) {
+		sp.ds, sp.single = d, single
+		first.Draw(cv, x, y, 0, len(first.Lines))
+		sp.ds, sp.single = nil, false
+	}
 	if rest == nil {
 		delete(ctx.texts, t)
 		delete(ctx.tags, t)

@@ -135,7 +135,7 @@ type DrawState struct {
 	// the section; both are known when a page is drawn.
 	Total, SectionTotal int
 	art                 int
-	ctx *Context
+	ctx                 *Context
 	// toc is set while the page is drawn to collect the table of contents.
 	toc func(ContentsEntry)
 	// stack holds the transforms of the nodes being drawn, outermost first.
@@ -346,18 +346,18 @@ type Context struct {
 	diags []Diagnostic
 	page  PageInfo
 
-	texts    map[*TextBlock]*textCache
-	tags     map[any]*Tag
-	noPara   int
+	texts  map[*TextBlock]*textCache
+	tags   map[any]*Tag
+	noPara int
 	// noContents is above zero inside a header, footer, background,
 	// foreground or table cell, where headings are not listed.
 	noContents int
 	anchors    map[string]bool // anchor names drawn
 	linked     []string        // anchor names linked to, in drawing order
-	lastBM     int // level of the last bookmark laid out, for the jump note
+	lastBM     int             // level of the last bookmark laid out, for the jump note
 	bmNoted    map[*Bookmark]bool
-	headingN int    // headings placed so far, naming their anchors
-	lang     string // language of the enclosing Language element
+	headingN   int    // headings placed so far, naming their anchors
+	lang       string // language of the enclosing Language element
 
 	// pv is what the body of the page being laid out recorded; nil while
 	// the header and footer are measured, before the body is placed.

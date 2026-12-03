@@ -119,12 +119,11 @@ func TestFontEmbedderRefusals(t *testing.T) {
 	}
 	// fsType 2 in OS/2 forbids embedding.
 	bad := append([]byte(nil), data...)
-	ff, _ := OpenFontFile(bad, 0)
 	if at := bytes.Index(bad, []byte("OS/2")); at > 0 {
 		off := int(bad[at+8])<<24 | int(bad[at+9])<<16 | int(bad[at+10])<<8 | int(bad[at+11])
 		bad[off+8], bad[off+9] = 0, 2
 	}
-	ff, _ = OpenFontFile(bad, 0)
+	ff, _ := OpenFontFile(bad, 0)
 	_, err = NewFontEmbedder(ff)
 	var fe *FontEmbedError
 	if !errors.As(err, &fe) || fe.Reason != EmbedProgramForbidsEmbedding || !errors.Is(err, ErrFontEmbed) {

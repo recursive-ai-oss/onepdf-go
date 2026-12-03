@@ -279,11 +279,13 @@ func (e *FontEmbedder) UseCluster(gids []int, text string) error {
 	return nil
 }
 
-// Advance returns the advance of a glyph in thousandths of an em, 0 for a
-// glyph outside the font.
+// Advance returns the advance of a glyph in thousandths of an em, as a whole
+// number: round(units * 1000 / unitsPerEm), exactly the value Finish writes
+// to /W, so a caller that positions text with it (TJ adjustments, line
+// breaking) agrees with the font. It is 0 for a glyph outside the font.
 func (e *FontEmbedder) Advance(gid int) float64 {
-	w, _ := e.file.TryAdvanceWidth(gid)
-	return w
+	w, _ := e.file.advanceThousandths(gid)
+	return float64(w)
 }
 
 // Finish writes the font into doc and returns the reference of its Type 0
@@ -560,11 +562,11 @@ func fontNum(v float64) Object {
 func fontWArray(f *FontFile, gids []int) *Array {
 	type gw struct {
 		cid int
-		w   float64
+		w   int
 	}
 	items := make([]gw, 0, len(gids))
 	for _, g := range gids {
-		w, _ := f.TryAdvanceWidth(g)
+		w, _ := f.advanceThousandths(g)
 		items = append(items, gw{g, w})
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].cid < items[j].cid })
@@ -573,7 +575,7 @@ func fontWArray(f *FontFile, gids []int) *Array {
 		j := i
 		run := NewArray()
 		for j < len(items) && (j == i || items[j].cid == items[j-1].cid+1) {
-			run.Append(fontNum(items[j].w))
+			run.Append(Int(items[j].w))
 			j++
 		}
 		out.Append(Int(items[i].cid))

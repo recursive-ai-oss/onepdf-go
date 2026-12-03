@@ -138,9 +138,6 @@ type notdefObs struct {
 	done     map[*Stream]int // stream -> the page whose pass registered it
 	found    []notdefFound
 	annot    bool
-	pendPos  [2]int
-	pendOp   string
-	pend     *notdefFound
 	streams  []*Stream
 	rws      map[*Stream]*contentRewrite
 	problems string

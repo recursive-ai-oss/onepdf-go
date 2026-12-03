@@ -2,6 +2,7 @@ package onepdf
 
 import (
 	"fmt"
+	"math"
 
 	"recursiveai.org/go/onepdf/internal/cff"
 	"recursiveai.org/go/onepdf/internal/truetype"
@@ -283,6 +284,25 @@ func (f *FontFile) AdvanceWidth(gid int) (float64, error) {
 		return 0, argErr("glyph %d is not in the font (it has %d)", gid, f.GlyphCount())
 	}
 	return w, nil
+}
+
+// advanceThousandths is the advance of a glyph in whole thousandths of an em:
+// round(units * 1000 / unitsPerEm), halves rounded up. It is what /W holds.
+func (f *FontFile) advanceThousandths(gid int) (int, bool) {
+	if gid < 0 || gid >= f.GlyphCount() {
+		return 0, false
+	}
+	if f.tt != nil {
+		if u, ok := f.tt.AdvanceUnits(gid); ok && f.upem > 0 {
+			return (2*u*1000 + f.upem) / (2 * f.upem), true
+		}
+	}
+	if f.cff != nil {
+		if g, err := f.cff.Outline(gid); err == nil {
+			return int(math.Floor(g.Width*1000 + 0.5)), true
+		}
+	}
+	return 0, false
 }
 
 // TryAdvanceWidth is [FontFile.AdvanceWidth] without the error: it returns

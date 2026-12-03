@@ -6,5 +6,8 @@ import "sync"
 // keeps: page labels, the named destinations and the like. Each part loads on
 // first use.
 type modelCache struct {
-	mu sync.Mutex
+	mu         sync.Mutex
+	labels     *PageLabels
+	labelsDone bool
+	dests      *destTable
 }

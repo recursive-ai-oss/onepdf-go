@@ -65,6 +65,9 @@ type Page struct {
 
 	geoOnce sync.Once
 	geo     pageGeometry
+
+	annotOnce sync.Once
+	annots    []*Annotation
 }
 
 type pageGeometry struct {

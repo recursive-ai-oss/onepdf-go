@@ -31,24 +31,28 @@ type Document struct {
 	trailer  *Dict
 
 	sec securityHandler // nil unless the document is encrypted
+	ed  *editState      // nil unless the document was opened with WithEditing
 
-	mu       sync.Mutex
-	cache    map[objKey]Object
-	cacheLen int64
-	objstms  map[objKey]*objStream
-	stmLen   int64
-	diags    []Diagnostic
-	version  string
-	verOnce  sync.Once
-	pages    map[int]int // page count per revision
-	pageTab  pageTable   // the page tree, flattened on first use
-	model    modelCache  // lazily read catalog data (labels, names, outlines)
-	closed   bool
+	mu        sync.Mutex
+	cache     map[objKey]Object
+	cacheLen  int64
+	objstms   map[objKey]*objStream
+	stmLen    int64
+	diags     []Diagnostic
+	version   string
+	verOnce   sync.Once
+	pages     map[int]int // page count per revision
+	rep       repairState
+	closed    bool
+	strictErr error
+	pageTab   pageTable  // the page tree, flattened on first use
+	model     modelCache // lazily read catalog data (labels, names, outlines)
 }
 
 // Diagnostic records something unusual the reader worked around.
 type Diagnostic struct {
-	// Severity is DiagWarning for a repair that lost nothing or DiagError for data that could not be used.
+	// Severity is DiagInfo for a note that needs no action, DiagWarning for a
+	// repair of damage, or DiagError for data that could not be used.
 	Severity DiagSeverity
 	// Object is the object number concerned, or -1.
 	Object int
@@ -63,9 +67,24 @@ type DiagSeverity int
 
 // Diagnostic severities.
 const (
-	DiagWarning DiagSeverity = iota
+	// DiagInfo notes something unusual that is not damage, such as bytes before the header.
+	DiagInfo DiagSeverity = iota
+	// DiagWarning marks damage that was repaired. With WithStrict it becomes an error.
+	DiagWarning
+	// DiagError marks data that could not be used and reads as null.
 	DiagError
 )
+
+// String returns "info", "warning" or "error".
+func (s DiagSeverity) String() string {
+	switch s {
+	case DiagInfo:
+		return "info"
+	case DiagWarning:
+		return "warning"
+	}
+	return "error"
+}
 
 // maxDiagnostics bounds the list so that a hostile file cannot grow it without end.
 const maxDiagnostics = 1000
@@ -76,6 +95,38 @@ func (d *Document) note(sev DiagSeverity, obj int, off int64, format string, arg
 	if len(d.diags) < maxDiagnostics {
 		d.diags = append(d.diags, Diagnostic{Severity: sev, Object: obj, Offset: off, Message: sprintf(format, args...)})
 	}
+}
+
+// softWarn records damage met by a call that cannot return an error. In
+// strict mode the first one is kept for StrictErr.
+func (d *Document) softWarn(obj int, format string, args ...any) {
+	d.note(DiagWarning, obj, -1, format, args...)
+	if d.cfg.strict {
+		d.mu.Lock()
+		if d.strictErr == nil {
+			d.strictErr = formatErr(obj, -1, format, args...)
+		}
+		d.mu.Unlock()
+	}
+}
+
+// StrictErr returns, for a document opened WithStrict, the first damage that
+// a call without an error result (Resolve, for one) met; nil otherwise. Calls
+// that can return an error return the damage themselves.
+func (d *Document) StrictErr() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.strictErr
+}
+
+// warn records a repair of damage. In strict mode it returns the damage as an
+// error for the caller to pass on, and records nothing: the document is refused.
+func (d *Document) warn(obj int, off int64, format string, args ...any) error {
+	if d.cfg.strict {
+		return formatErr(obj, off, format, args...)
+	}
+	d.note(DiagWarning, obj, off, format, args...)
+	return nil
 }
 
 // Diagnostics returns what the reader noticed and worked around, in the order found.
@@ -175,6 +226,13 @@ func openSource(src source, cfg config) (doc *Document, err error) {
 	if err := d.setupSecurity(); err != nil {
 		return nil, err
 	}
+	if err := d.ensureCatalog(); err != nil {
+		return nil, err
+	}
+	if cfg.editing {
+		d.ed = newEditState(d)
+		editSetOwner(d.trailer, trailerOwner, d, d.newest)
+	}
 	return d, nil
 }
 
@@ -189,9 +247,13 @@ func (d *Document) readHeader() error {
 	}
 	i := bytes.Index(buf, []byte("%PDF-"))
 	if i < 0 {
-		return nil // no header; the structure may still be readable
+		// No header; the structure may still be readable.
+		return d.warn(-1, -1, "no %%PDF- header in the first 1024 bytes")
 	}
 	d.hdrOff = int64(i)
+	if i > 0 {
+		d.note(DiagInfo, -1, 0, "%d bytes before the %%PDF- header are ignored", i)
+	}
 	v := buf[i+5:]
 	if len(v) > 3 {
 		v = v[:3]
@@ -264,17 +326,31 @@ func (d *Document) Encrypted() bool { return d.trailer.Has("Encrypt") }
 func (d *Document) Resolve(o Object) Object { return d.resolveAt(o, d.newest) }
 
 func (d *Document) resolveAt(o Object, rev int) Object {
-	for hops := 0; hops < 32; hops++ {
-		r, ok := o.(Ref)
-		if !ok {
-			return o
-		}
-		if d == nil {
+	r, ok := o.(Ref)
+	if !ok {
+		return o
+	}
+	if d == nil {
+		return nil
+	}
+	// ISO 32000-2 7.3.10: a reference leads to an object, and the object may itself be a
+	// reference only in a damaged file. A chain longer than MaxRecursion, or a loop, reads as null.
+	limit := int(bound(int64(d.limits.MaxRecursion)))
+	if limit == 0 || limit > 1<<16 {
+		limit = 1 << 16
+	}
+	for hops := 0; ; hops++ {
+		if hops > limit {
+			d.softWarn(r.Number, "a chain of references is longer than the limit (%d) or loops; it reads as null", limit)
 			return nil
 		}
 		o, _ = d.loadObject(r.Number, rev, 0)
+		next, ok := o.(Ref)
+		if !ok {
+			return o
+		}
+		r = next
 	}
-	return nil
 }
 
 // Object returns object number num as the newest revision has it. A number
@@ -286,9 +362,6 @@ func (d *Document) Object(num int) (Object, error) { return d.loadObject(num, d.
 func (d *Document) Lookup(num int) (XRefEntry, bool) { return d.lookupAt(num, d.newest) }
 
 func sprintf(format string, args ...any) string {
-	if len(args) == 0 {
-		return format
-	}
 	return fmt.Sprintf(format, args...)
 }
 

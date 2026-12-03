@@ -100,7 +100,7 @@ func meanCoverage(segs []glyphSegment, lo, hi float64) float64 {
 	for _, s := range segs {
 		a, b := math.Max(s.lo, lo), math.Min(s.hi, hi)
 		if b > a {
-			sum += float64(s.cover) * (b - a)
+			sum += float64(float64(s.cover) * (b - a))
 		}
 	}
 	return sum / (hi - lo)
@@ -255,8 +255,8 @@ func (c *layoutClass) crossedColumns(r []int, unit float64) [][]int {
 	cand := lowStripes(segs, limit, narrowGutterEm*unit)
 	var ok []stripe
 	for _, s := range cand {
-		l := meanCoverage(segs, s.lo-crossedSideEm*unit, s.lo)
-		rr := meanCoverage(segs, s.hi, s.hi+crossedSideEm*unit)
+		l := meanCoverage(segs, s.lo-float64(crossedSideEm*unit), s.lo)
+		rr := meanCoverage(segs, s.hi, s.hi+float64(crossedSideEm*unit))
 		if l >= crossedSideCoverage*float64(peak) && rr >= crossedSideCoverage*float64(peak) {
 			ok = append(ok, s)
 		}

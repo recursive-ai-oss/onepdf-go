@@ -98,8 +98,10 @@ type Box struct {
 	Margin, Padding Insets
 	Border          Borders
 	Background      *Color
-	Radius          float64
-	Opacity         float64
+	// Gradient, when set, is painted over Background (which may be nil).
+	Gradient *Gradient
+	Radius   float64
+	Opacity  float64
 
 	Width, MinWidth, MaxWidth    float64
 	Height, MinHeight, MaxHeight float64
@@ -157,7 +159,7 @@ func (b *Box) MinMax(ctx *Context) (float64, float64) {
 		mn, mx = min(mn, b.MaxWidth+g.ml+g.mr), min(mx, b.MaxWidth+g.ml+g.mr)
 	}
 	if b.AspectRatio > 0 && b.Height > 0 {
-		w := b.Height*b.AspectRatio + g.ml + g.mr
+		w := float64(b.Height*b.AspectRatio) + g.ml + g.mr
 		return w, w
 	}
 	return mn, mx
@@ -167,6 +169,12 @@ func (b *Box) MinMax(ctx *Context) (float64, float64) {
 func (b *Box) Layout(ctx *Context, c Constraint) Result {
 	rtl := ctx.Direction() == RTL
 	g := b.geom(rtl)
+	if b.Gradient != nil {
+		if err := b.Gradient.Validate(); err != nil {
+			ctx.Fail(err)
+			return Result{Status: NoFit}
+		}
+	}
 	fixedH := b.Height > 0 || b.MaxHeight > 0 || b.AspectRatio > 0
 	first := !b.cont
 	if b.cont && fixedH {
@@ -311,7 +319,7 @@ func (b *Box) Layout(ctx *Context, c Constraint) Result {
 	}
 	// Decoration (artifact): background and borders at the border box.
 	bx, by := g.ml, mt
-	if g.bl.Width > 0 || g.br.Width > 0 || g.bt.Width > 0 || g.bb.Width > 0 || b.Background != nil {
+	if g.bl.Width > 0 || g.br.Width > 0 || g.bt.Width > 0 || g.bb.Width > 0 || b.Background != nil || b.Gradient != nil {
 		first, last := first, last
 		decor := &Node{X: bx, Y: by, W: bw, H: bh, Artifact: true, ArtifactKind: ArtifactLayout, Name: "Decoration"}
 		if b.Opacity > 0 && b.Opacity < 1 {
@@ -322,9 +330,10 @@ func (b *Box) Layout(ctx *Context, c Constraint) Result {
 			radius = 0
 		}
 		bg := b.Background
+		grad := b.Gradient
 		gg := g
 		decor.Paint = func(cv Canvas, d *DrawState, x, y float64) {
-			boxPaint(cv, x, y, bw, bh, &gg, bg, radius, first, last)
+			boxPaint(cv, x, y, bw, bh, &gg, bg, grad, radius, first, last)
 		}
 		node.Children = append(node.Children, decor)
 	}
@@ -337,7 +346,7 @@ func (b *Box) Layout(ctx *Context, c Constraint) Result {
 			avail := bh - top - bot
 			switch b.AlignV {
 			case VMiddle:
-				cy += (avail - r.H) / 2
+				cy += float64((avail - r.H) / 2)
 			case VBottom:
 				cy += avail - r.H
 			}
@@ -390,7 +399,7 @@ func alignOffset(a HAlign, rtl bool, room, w float64) float64 {
 func (b *Box) keepWithNext() bool { return isKeepWithNext(b.Child) }
 
 // boxPaint draws a box's background and borders.
-func boxPaint(cv Canvas, x, y, w, h float64, g *boxGeom, bg *Color, radius float64, first, last bool) {
+func boxPaint(cv Canvas, x, y, w, h float64, g *boxGeom, bg *Color, grad *Gradient, radius float64, first, last bool) {
 	if bg != nil && w > 0 && h > 0 {
 		if radius > 0 {
 			cv.FillRoundedRect(Rect{X: x, Y: y, W: w, H: h}, min(radius, min(w, h)/2), *bg)
@@ -398,20 +407,23 @@ func boxPaint(cv Canvas, x, y, w, h float64, g *boxGeom, bg *Color, radius float
 			cv.FillRect(Rect{X: x, Y: y, W: w, H: h}, *bg)
 		}
 	}
+	if grad != nil && w > 0 && h > 0 {
+		cv.FillGradient(Rect{X: x, Y: y, W: w, H: h}, min(radius, min(w, h)/2), grad)
+	}
 	if radius > 0 && g.bt.Width > 0 && g.bt == g.bb && g.bt == g.bl && g.bt == g.br {
 		cv.StrokeRoundedRect(Rect{X: x, Y: y, W: w, H: h}, min(radius, min(w, h)/2), g.bt.Width, g.bt.Color)
 		return
 	}
 	if s := g.bt; s.Width > 0 && first {
-		cv.Line(x, y+s.Width/2, x+w, y+s.Width/2, s.Width, s.Color, s.Style)
+		cv.Line(x, y+float64(s.Width/2), x+w, y+float64(s.Width/2), s.Width, s.Color, s.Style)
 	}
 	if s := g.bb; s.Width > 0 && last {
-		cv.Line(x, y+h-s.Width/2, x+w, y+h-s.Width/2, s.Width, s.Color, s.Style)
+		cv.Line(x, y+h-float64(s.Width/2), x+w, y+h-float64(s.Width/2), s.Width, s.Color, s.Style)
 	}
 	if s := g.bl; s.Width > 0 {
-		cv.Line(x+s.Width/2, y, x+s.Width/2, y+h, s.Width, s.Color, s.Style)
+		cv.Line(x+float64(s.Width/2), y, x+float64(s.Width/2), y+h, s.Width, s.Color, s.Style)
 	}
 	if s := g.br; s.Width > 0 {
-		cv.Line(x+w-s.Width/2, y, x+w-s.Width/2, y+h, s.Width, s.Color, s.Style)
+		cv.Line(x+w-float64(s.Width/2), y, x+w-float64(s.Width/2), y+h, s.Width, s.Color, s.Style)
 	}
 }

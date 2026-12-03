@@ -1,4 +1,4 @@
-// Package sign lists and verifies the digital signatures in a PDF document.
+// Package sign lists, verifies and writes the digital signatures in a PDF document.
 //
 // Signatures (ISO 32000-2 12.8) are found through the document's AcroForm
 // signature fields. Signatures lists them without checking anything; Verify
@@ -29,6 +29,28 @@
 // conjunction that matters. A check that cannot run (an unsupported
 // algorithm, no signer certificate) is CheckNotChecked with a warning, never
 // a panic. Weak algorithms and unchecked revocation are warnings.
+//
+// # Signing
+//
+// Sign adds a signature as an incremental update (ISO 32000-2 7.5.6), so the
+// original bytes stay an exact prefix and earlier signatures stay valid. The
+// profile is PAdES baseline (ETSI.CAdES.detached) or adbe.pkcs7.detached;
+// WithTimestamp adds a signature time-stamp (B-T). A Credential holds a
+// certificate and a crypto.Signer, or an ExternalSigner callback for keys that
+// live elsewhere. AddDocumentTimestamp adds an RFC 3161 document time-stamp.
+// Time-stamp authorities are reached only through the callback you supply.
+//
+// AddPlaceholder, Fill and ComputeDigest split signing in two: the file is
+// written with a hole of zero digits in /Contents and a correct /ByteRange, the
+// digest of everything outside the hole goes to whatever builds the CMS, and
+// Fill writes the result into the hole without moving a byte.
+//
+// Signing is refused, never half done: nothing is written to the destination
+// unless the whole signature succeeded, and every refusal is a *SigningError
+// with a Reason. A document certified at level 1 refuses further signatures
+// unless WithAllowBreakingCertification says otherwise; a document time-stamp
+// is allowed at every level. The /Contents string of a signature is never
+// encrypted, even in an encrypted document.
 //
 // # Hostile files
 //

@@ -1,0 +1,663 @@
+package onepdf
+
+import (
+	"sort"
+)
+
+// bookmark is one outline entry added with AddBookmark.
+type bookmark struct {
+	title string
+	level int
+	page  int
+	top   float64
+	elem  *StructNode
+}
+
+// namedDest is a destination in the document's name tree.
+type namedDest struct {
+	name string
+	page int
+	top  float64
+	elem *StructNode
+}
+
+// labelRange is a range of page labels.
+type labelRange struct {
+	first  int
+	style  LabelStyle
+	prefix string
+	start  int
+}
+
+// destArray is the destination [page /XYZ null top null]. A top of 0 means the
+// top of the page.
+func (w *DocumentWriter) destArray(page int, top float64) *Array {
+	if top == 0 {
+		top = w.pageObjs[page]
+	}
+	return NewArray(w.pageRefs[page], Name("XYZ"), nil, numObject(top), nil)
+}
+
+func (w *DocumentWriter) checkDest(page int, top float64) error {
+	if page < 0 || page >= len(w.pageRefs) {
+		return argErr("page %d is not a page begun so far (0..%d)", page, len(w.pageRefs)-1)
+	}
+	if !contentFinite(top) {
+		return argErr("a destination's top is not finite")
+	}
+	return nil
+}
+
+// AddBookmark adds an outline entry (ISO 32000-2 12.3.3) for the page begun at
+// pageIndex, scrolled to the y position top (0 is the top of the page).
+// Levels start at 0 and rise by at most one from the entry before; anything
+// else, a page not begun yet or a title that is empty is ErrArgument.
+func (w *DocumentWriter) AddBookmark(title string, level, pageIndex int, top float64) error {
+	if err := w.check(); err != nil {
+		return err
+	}
+	if err := w.checkDest(pageIndex, top); err != nil {
+		return err
+	}
+	prev := -1
+	if n := len(w.outline); n > 0 {
+		prev = w.outline[n-1].level
+	}
+	if level < 0 || level > prev+1 {
+		return argErr("a bookmark's level is 0 to %d here", prev+1)
+	}
+	w.outline = append(w.outline, bookmark{title: title, level: level, page: pageIndex, top: top})
+	return nil
+}
+
+// SetBookmarkElement ties the bookmark at index to a structure element
+// (/SE, ISO 32000-2 12.3.3).
+func (w *DocumentWriter) SetBookmarkElement(index int, e *StructNode) error {
+	if err := w.check(); err != nil {
+		return err
+	}
+	if index < 0 || index >= len(w.outline) {
+		return argErr("bookmark %d does not exist", index)
+	}
+	if e == nil || e.w != w {
+		return argErr("the structure element belongs to another writer")
+	}
+	w.outline[index].elem = e
+	return nil
+}
+
+// AddNamedDestination adds a destination to the name tree (ISO 32000-2
+// 12.3.2.3), which links can name. A name used twice is ErrArgument.
+func (w *DocumentWriter) AddNamedDestination(name string, pageIndex int, top float64) error {
+	if err := w.check(); err != nil {
+		return err
+	}
+	if name == "" {
+		return argErr("a destination name cannot be empty")
+	}
+	if err := w.checkDest(pageIndex, top); err != nil {
+		return err
+	}
+	for _, d := range w.dests {
+		if d.name == name {
+			return argErr("the destination %q exists", name)
+		}
+	}
+	w.dests = append(w.dests, namedDest{name: name, page: pageIndex, top: top})
+	return nil
+}
+
+// SetDestinationElement ties the named destination to a structure element.
+func (w *DocumentWriter) SetDestinationElement(name string, e *StructNode) error {
+	if err := w.check(); err != nil {
+		return err
+	}
+	if e == nil || e.w != w {
+		return argErr("the structure element belongs to another writer")
+	}
+	for i := range w.dests {
+		if w.dests[i].name == name {
+			w.dests[i].elem = e
+			return nil
+		}
+	}
+	return argErr("no destination named %q", name)
+}
+
+// AddPageLabelRange starts a range of page labels (ISO 32000-2 12.4.2) at a
+// page begun already: its labels are prefix plus the number, counting from
+// start (1 when start is below 1) in the style. Ranges come in page order; a
+// document whose first range is not at page 0 gets plain decimal labels
+// before it.
+func (w *DocumentWriter) AddPageLabelRange(pageIndex int, style LabelStyle, prefix string, start int) error {
+	if err := w.check(); err != nil {
+		return err
+	}
+	if pageIndex < 0 || pageIndex >= len(w.pageRefs) {
+		return argErr("page %d is not a page begun so far", pageIndex)
+	}
+	if n := len(w.labels); n > 0 && pageIndex <= w.labels[n-1].first {
+		return argErr("page label ranges come in page order")
+	}
+	switch style {
+	case LabelNone, LabelDecimal, LabelUpperRoman, LabelLowerRoman, LabelUpperAlpha, LabelLowerAlpha:
+	default:
+		return argErr("unknown page label style %q", rune(style))
+	}
+	if start < 1 {
+		start = 1
+	}
+	w.labels = append(w.labels, labelRange{first: pageIndex, style: style, prefix: prefix, start: start})
+	return nil
+}
+
+func (w *DocumentWriter) finishLabels(cat *Dict) {
+	if len(w.labels) == 0 {
+		return
+	}
+	nums := NewArray()
+	if w.labels[0].first > 0 {
+		nums.Append(Int(0))
+		d := NewDict()
+		d.Set("S", Name("D"))
+		nums.Append(d)
+	}
+	for _, r := range w.labels {
+		nums.Append(Int(r.first))
+		d := NewDict()
+		if r.style != LabelNone {
+			d.Set("S", Name(string(rune(r.style))))
+		}
+		if r.prefix != "" {
+			d.Set("P", TextString(r.prefix))
+		}
+		if r.start != 1 {
+			d.Set("St", Int(r.start))
+		}
+		nums.Append(d)
+	}
+	pl := NewDict()
+	pl.Set("Nums", nums)
+	cat.Set("PageLabels", pl)
+}
+
+func (w *DocumentWriter) finishDests(cat *Dict) error {
+	if len(w.dests) == 0 {
+		return nil
+	}
+	ds := append([]namedDest(nil), w.dests...)
+	sort.Slice(ds, func(i, j int) bool { return ds[i].name < ds[j].name })
+	names := NewArray()
+	for _, d := range ds {
+		names.Append(String(d.name))
+		arr := w.destArray(d.page, d.top)
+		if d.elem != nil {
+			v := NewDict()
+			v.Set("D", arr)
+			v.Set("SE", d.elem.ref)
+			names.Append(v)
+		} else {
+			names.Append(arr)
+		}
+	}
+	dd := NewDict()
+	dd.Set("Names", names)
+	nm := NewDict()
+	nm.Set("Dests", dd)
+	cat.Set("Names", nm)
+	return nil
+}
+
+func (w *DocumentWriter) finishOutline(cat *Dict) error {
+	n := len(w.outline)
+	if n == 0 {
+		return nil
+	}
+	root, err := w.alloc()
+	if err != nil {
+		return err
+	}
+	refs := make([]Ref, n)
+	for i := range refs {
+		if refs[i], err = w.alloc(); err != nil {
+			return err
+		}
+	}
+	parent := make([]int, n) // index of the parent, or -1
+	first := make([]int, n)
+	last := make([]int, n)
+	prev := make([]int, n)
+	next := make([]int, n)
+	desc := make([]int, n)
+	for i := range first {
+		first[i], last[i], prev[i], next[i] = -1, -1, -1, -1
+	}
+	rootFirst, rootLast := -1, -1
+	stack := []int{}
+	for i, b := range w.outline {
+		stack = stack[:b.level]
+		p := -1
+		if len(stack) > 0 {
+			p = stack[len(stack)-1]
+		}
+		parent[i] = p
+		var lastSibling *int
+		if p < 0 {
+			lastSibling = &rootLast
+		} else {
+			lastSibling = &last[p]
+		}
+		if *lastSibling >= 0 {
+			next[*lastSibling] = i
+			prev[i] = *lastSibling
+		} else if p < 0 {
+			rootFirst = i
+		} else {
+			first[p] = i
+		}
+		*lastSibling = i
+		for _, a := range stack {
+			desc[a]++
+		}
+		stack = append(stack, i)
+	}
+	ref := func(i int) Object {
+		if i < 0 {
+			return nil
+		}
+		return refs[i]
+	}
+	for i, b := range w.outline {
+		d := NewDict()
+		d.Set("Title", TextString(b.title))
+		if parent[i] < 0 {
+			d.Set("Parent", root)
+		} else {
+			d.Set("Parent", refs[parent[i]])
+		}
+		if prev[i] >= 0 {
+			d.Set("Prev", ref(prev[i]))
+		}
+		if next[i] >= 0 {
+			d.Set("Next", ref(next[i]))
+		}
+		if first[i] >= 0 {
+			d.Set("First", ref(first[i]))
+			d.Set("Last", ref(last[i]))
+			d.Set("Count", Int(desc[i]))
+		}
+		d.Set("Dest", w.destArray(b.page, b.top))
+		if b.elem != nil {
+			d.Set("SE", b.elem.ref)
+		}
+		if err := w.writeObject(refs[i], d); err != nil {
+			return err
+		}
+	}
+	rd := NewDict()
+	rd.Set("Type", Name("Outlines"))
+	rd.Set("First", ref(rootFirst))
+	rd.Set("Last", ref(rootLast))
+	total := 0
+	for i := range w.outline {
+		if parent[i] < 0 {
+			total += 1 + desc[i]
+		}
+	}
+	rd.Set("Count", Int(total))
+	if err := w.writeObject(root, rd); err != nil {
+		return err
+	}
+	cat.Set("Outlines", root)
+	return nil
+}
+
+// ---- tagged structure -----------------------------------------------------------------------------------
+
+// StructureOptions are the optional entries of a structure element. Empty
+// fields are left out.
+type StructureOptions struct {
+	// ID is the element's /ID, unique in the document.
+	ID string
+	// Title is /T, a human-readable title.
+	Title string
+	// ActualText is the text the element stands for.
+	ActualText string
+	// Alt is alternate text, for a figure.
+	Alt string
+	// Lang is a language tag for the element's content.
+	Lang string
+	// Expansion expands an abbreviation (/E).
+	Expansion string
+	// Attributes is an attribute object (/A), such as TableHeaderAttributes.
+	Attributes *Dict
+}
+
+func structAttrs(owner string, kv ...any) *Dict {
+	d := NewDict()
+	d.Set("O", Name(owner))
+	for i := 0; i+1 < len(kv); i += 2 {
+		d.Set(kv[i].(string), kv[i+1].(Object))
+	}
+	return d
+}
+
+// TableHeaderAttributes is the attribute object of a TH cell: its scope
+// ("Row", "Column" or "Both") and spans (ISO 32000-2 14.8.5.7).
+func TableHeaderAttributes(scope string, colSpan, rowSpan int) *Dict {
+	d := structAttrs("Table", "Scope", Name(scope))
+	spans(d, colSpan, rowSpan)
+	return d
+}
+
+// TableAttributes is the attribute object of a TD cell: its spans.
+func TableAttributes(colSpan, rowSpan int) *Dict {
+	d := structAttrs("Table")
+	spans(d, colSpan, rowSpan)
+	return d
+}
+
+// ListAttributes is the attribute object of a list: its numbering, such as
+// "Decimal", "Disc" or "None" (ISO 32000-2 14.8.5.4).
+func ListAttributes(numbering string) *Dict {
+	return structAttrs("List", "ListNumbering", Name(numbering))
+}
+
+func spans(d *Dict, col, row int) {
+	if col > 1 {
+		d.Set("ColSpan", Int(col))
+	}
+	if row > 1 {
+		d.Set("RowSpan", Int(row))
+	}
+}
+
+// StructNode is a node of the structure tree a DocumentWriter writes. It
+// is written when it ends, so memory follows the nesting depth, not the size
+// of the document.
+type StructNode struct {
+	w      *DocumentWriter
+	ref    Ref
+	typ    string
+	parent *StructNode
+	opts   StructureOptions
+	kids   []Object
+	pg     Ref // the first page the element has content on
+	ended  bool
+}
+
+// Type is the element's structure type, such as "P" or "Table".
+func (e *StructNode) Type() string { return e.typ }
+
+type structState struct {
+	root      Ref
+	started   bool
+	stack     []*StructNode
+	top       []Object
+	openCount int
+}
+
+func (w *DocumentWriter) structStart() error {
+	if w.structW.started {
+		return nil
+	}
+	r, err := w.alloc()
+	if err != nil {
+		return err
+	}
+	w.structW.root, w.structW.started = r, true
+	return nil
+}
+
+// BeginStructureElement begins a structure element under the innermost open
+// element (or at the top of the tree). The first one makes the file tagged
+// (ISO 32000-2 14.7, 14.8): /MarkInfo, /StructTreeRoot, /ParentTree and, on
+// pages with tagged content, /StructParents and /Tabs /S. End it with
+// EndStructureElement.
+func (w *DocumentWriter) BeginStructureElement(typ string, o StructureOptions) (*StructNode, error) {
+	var parent *StructNode
+	if n := len(w.structW.stack); n > 0 {
+		parent = w.structW.stack[n-1]
+	}
+	e, err := w.beginStruct(parent, typ, o)
+	if err != nil {
+		return nil, err
+	}
+	w.structW.stack = append(w.structW.stack, e)
+	return e, nil
+}
+
+// BeginStructureElementUnder begins an element under an explicit parent, for
+// content that continues on later pages, where several branches stay open,
+// such as the cells of a table row that splits. Children are listed in the
+// order they were begun. Like any begun element it becomes the innermost;
+// end a specific one with EndStructureElementFor.
+func (w *DocumentWriter) BeginStructureElementUnder(parent *StructNode, typ string, o StructureOptions) (*StructNode, error) {
+	if parent == nil || parent.w != w {
+		return nil, argErr("the parent belongs to another writer")
+	}
+	e, err := w.beginStruct(parent, typ, o)
+	if err != nil {
+		return nil, err
+	}
+	w.structW.stack = append(w.structW.stack, e)
+	return e, nil
+}
+
+func (w *DocumentWriter) beginStruct(parent *StructNode, typ string, o StructureOptions) (*StructNode, error) {
+	if err := w.check(); err != nil {
+		return nil, err
+	}
+	if typ == "" {
+		return nil, argErr("a structure element needs a type")
+	}
+	if parent != nil && parent.ended {
+		return nil, editErr("the parent element has ended")
+	}
+	if err := w.structStart(); err != nil {
+		return nil, err
+	}
+	ref, err := w.alloc()
+	if err != nil {
+		return nil, err
+	}
+	e := &StructNode{w: w, ref: ref, typ: typ, parent: parent, opts: o}
+	if parent != nil {
+		parent.kids = append(parent.kids, ref)
+	} else {
+		w.structW.top = append(w.structW.top, ref)
+	}
+	w.structW.openCount++
+	return e, nil
+}
+
+// CurrentStructureElement is the element begun last that has not ended, or nil.
+func (w *DocumentWriter) CurrentStructureElement() *StructNode {
+	if n := len(w.structW.stack); n > 0 {
+		return w.structW.stack[n-1]
+	}
+	return nil
+}
+
+// EndStructureElement ends the innermost open element and writes it. With none
+// open it is ErrNotEditable.
+func (w *DocumentWriter) EndStructureElement() error {
+	if err := w.check(); err != nil {
+		return err
+	}
+	n := len(w.structW.stack)
+	if n == 0 {
+		return editErr("EndStructureElement without an open element")
+	}
+	e := w.structW.stack[n-1]
+	w.structW.stack = w.structW.stack[:n-1]
+	return w.writeStruct(e)
+}
+
+// EndStructureElementFor ends a specific element, after its own children, and
+// writes it.
+func (w *DocumentWriter) EndStructureElementFor(e *StructNode) error {
+	if err := w.check(); err != nil {
+		return err
+	}
+	if e == nil || e.w != w {
+		return argErr("the structure element belongs to another writer")
+	}
+	if e.ended {
+		return editErr("the structure element has already ended")
+	}
+	for i, x := range w.structW.stack {
+		if x == e {
+			w.structW.stack = append(w.structW.stack[:i], w.structW.stack[i+1:]...)
+			break
+		}
+	}
+	return w.writeStruct(e)
+}
+
+func (w *DocumentWriter) writeStruct(e *StructNode) error {
+	e.ended = true
+	w.structW.openCount--
+	d := NewDict()
+	d.Set("Type", Name("StructElem"))
+	d.Set("S", Name(e.typ))
+	if e.parent != nil {
+		d.Set("P", e.parent.ref)
+	} else {
+		d.Set("P", w.structW.root)
+	}
+	if !e.pg.IsZero() {
+		d.Set("Pg", e.pg)
+	}
+	set := func(k, v string) {
+		if v != "" {
+			d.Set(k, TextString(v))
+		}
+	}
+	set("ID", e.opts.ID)
+	set("T", e.opts.Title)
+	set("Alt", e.opts.Alt)
+	set("ActualText", e.opts.ActualText)
+	set("Lang", e.opts.Lang)
+	set("E", e.opts.Expansion)
+	if e.opts.Attributes != nil {
+		d.Set("A", e.opts.Attributes)
+	}
+	switch len(e.kids) {
+	case 0:
+	case 1:
+		d.Set("K", e.kids[0])
+	default:
+		k := NewArray()
+		for _, c := range e.kids {
+			k.Append(c)
+		}
+		d.Set("K", k)
+	}
+	return w.writeObject(e.ref, d)
+}
+
+// MapRole maps a custom structure type to a standard one (/RoleMap, ISO
+// 32000-2 14.7.4.2).
+func (w *DocumentWriter) MapRole(custom, standard string) error {
+	if err := w.check(); err != nil {
+		return err
+	}
+	if custom == "" || standard == "" {
+		return argErr("a role mapping needs both names")
+	}
+	for i := range w.roleMap {
+		if w.roleMap[i][0] == custom {
+			w.roleMap[i][1] = standard
+			return nil
+		}
+	}
+	w.roleMap = append(w.roleMap, [2]string{custom, standard})
+	return nil
+}
+
+// BeginTaggedContent begins a marked-content sequence for the element on this
+// page and returns its identifier (/MCID); end it with EndMarkedContent. The
+// tag is the element's type when empty. An element can take content from
+// several pages. An element that has ended is ErrNotEditable.
+func (p *StreamPage) BeginTaggedContent(e *StructNode, tag string) (int, error) {
+	if !p.ok() {
+		return 0, p.err
+	}
+	if e == nil || e.w != p.w {
+		return 0, argErr("the structure element belongs to another writer")
+	}
+	if e.ended {
+		return 0, editErr("the structure element has ended")
+	}
+	if tag == "" {
+		tag = e.typ
+	}
+	if p.spKey < 0 {
+		p.spKey = p.w.nextStructParent()
+		p.w.parent[p.spKey] = NewArray()
+	}
+	arr := p.w.parent[p.spKey].(*Array)
+	mcid := arr.Len()
+	arr.Append(e.ref)
+	p.hasPg = true
+	if e.pg.IsZero() {
+		e.pg = p.ref
+		e.kids = append(e.kids, Int(mcid))
+	} else if e.pg == p.ref {
+		e.kids = append(e.kids, Int(mcid))
+	} else {
+		m := NewDict()
+		m.Set("Type", Name("MCR"))
+		m.Set("Pg", p.ref)
+		m.Set("MCID", Int(mcid))
+		e.kids = append(e.kids, m)
+	}
+	p.BeginMarkedContentID(tag, mcid)
+	return mcid, p.err
+}
+
+func (w *DocumentWriter) finishStructure(cat *Dict) error {
+	if !w.structW.started {
+		return nil
+	}
+	root := NewDict()
+	root.Set("Type", Name("StructTreeRoot"))
+	switch len(w.structW.top) {
+	case 0:
+	case 1:
+		root.Set("K", w.structW.top[0])
+	default:
+		k := NewArray()
+		for _, c := range w.structW.top {
+			k.Append(c)
+		}
+		root.Set("K", k)
+	}
+	keys := append([]int(nil), w.spOrder...)
+	sort.Ints(keys)
+	nums := NewArray()
+	for _, k := range keys {
+		nums.Append(Int(k))
+		nums.Append(w.parent[k])
+	}
+	pt := NewDict()
+	pt.Set("Nums", nums)
+	root.Set("ParentTree", pt)
+	root.Set("ParentTreeNextKey", Int(w.nextSP))
+	if len(w.roleMap) > 0 {
+		rm := NewDict()
+		for _, p := range w.roleMap {
+			rm.Set(p[0], Name(p[1]))
+		}
+		root.Set("RoleMap", rm)
+	}
+	if err := w.writeObject(w.structW.root, root); err != nil {
+		return err
+	}
+	cat.Set("StructTreeRoot", w.structW.root)
+	mi := NewDict()
+	mi.Set("Marked", Bool(true))
+	cat.Set("MarkInfo", mi)
+	return nil
+}

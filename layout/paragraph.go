@@ -98,6 +98,7 @@ type glyphRec struct {
 const (
 	itemHang    = 1 << iota // trailing whitespace hangs
 	itemStretch             // U+0020, U+00A0, U+3000
+	itemInline              // an inline object stands here
 )
 
 type item struct {
@@ -186,6 +187,11 @@ func normalise(spans []Span) (text []byte, ends []int, shy []int) {
 	ends = make([]int, len(spans))
 	for si := range spans {
 		s := spans[si].Text
+		if spans[si].Inline != nil {
+			text = utf8.AppendRune(text, 0xFFFC)
+			ends[si] = len(text)
+			continue
+		}
 		for i := 0; i < len(s); {
 			r, w := utf8.DecodeRuneInString(s[i:])
 			if r == utf8.RuneError && w == 1 {
@@ -250,6 +256,13 @@ func (e *Engine) Shape(p *Paragraph) (*Shaped, error) {
 	}
 	if total > 4*MaxParagraphChars {
 		return nil, fmt.Errorf("%w: paragraph of %d bytes", ErrLimit, total)
+	}
+	for i := range p.Spans {
+		if o := p.Spans[i].Inline; o != nil {
+			if err := o.validate(); err != nil {
+				return nil, err
+			}
+		}
 	}
 	textB, ends, shy := normalise(p.Spans)
 	if utf8.RuneCount(textB) > MaxParagraphChars {
@@ -614,6 +627,13 @@ func (e *Engine) itemsFromRun(sp *Shaped, face *FontFace, off, n, si int, level 
 		size := st.Size * scale
 		it := item{start: int32(start), end: int32(off + ce), g0: int32(len(sp.glyphs)), face: face, span: int32(sIdx), level: level, size: size, raise: raise}
 		r, _ := utf8.DecodeRuneInString(sp.text[start:])
+		if r == 0xFFFC && sIdx < len(sp.p.Spans) && sp.p.Spans[sIdx].Inline != nil {
+			it.flags |= itemInline
+			it.g1 = it.g0
+			it.adv = sp.p.Spans[sIdx].Inline.Width
+			sp.items = append(sp.items, it)
+			continue
+		}
 		if isHangSpace(r) {
 			it.flags |= itemHang
 		}
@@ -704,4 +724,14 @@ func (sp *Shaped) hyphenFor(face *FontFace, size float64) hyphGlyph {
 func (sp *Shaped) hyphenWidth(idx int) float64 {
 	it := &sp.items[idx-1]
 	return sp.hyphenFor(it.face, it.size).adv
+}
+
+// warnOnce adds a warning to the paragraph unless it is there already.
+func (sp *Shaped) warnOnce(msg string) {
+	for _, w := range sp.Warnings {
+		if w == msg {
+			return
+		}
+	}
+	sp.Warnings = append(sp.Warnings, msg)
 }

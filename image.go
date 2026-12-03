@@ -401,7 +401,8 @@ func (s *Stream) decodeImage(opt ImageOptions, asMask bool) (*Image, error) {
 		}
 		if mi.Kind == ImageDecoded && mi.Space.Components == 1 {
 			img.Alpha = &ImagePlane{Width: mi.Width, Height: mi.Height, Pix: mi.Samples}
-			if m := d.Array("Matte"); m != nil && m.Len() >= comps && !sp.Indexed() {
+			// /Matte is an entry of the soft-mask dictionary (ISO 32000-2 Table 146).
+			if m := sm.dict.Array("Matte"); m != nil && m.Len() >= comps && !sp.Indexed() {
 				if mi.Width == w && mi.Height == h {
 					matte := make([]float64, comps)
 					for i := range matte {

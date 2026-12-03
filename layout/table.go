@@ -770,7 +770,7 @@ func (st *tableState) layoutRows(ctx *Context, r0, r1 int, H float64, conts []El
 		if cr.r.Status == Complete {
 			switch g.cell.VAlign {
 			case VMiddle:
-				dy += (avail - cr.r.H) / 2
+				dy += float64((avail - cr.r.H) / 2)
 			case VBottom:
 				dy += avail - cr.r.H
 			}
@@ -1042,9 +1042,9 @@ func (st *tableState) paint(cv Canvas, x, y0 float64, rows []int, ry, rh []float
 				ly := yy
 				switch {
 				case i == 0:
-					ly += runSide.Width / 2
+					ly += float64(runSide.Width / 2)
 				case i == n:
-					ly -= runSide.Width / 2
+					ly -= float64(runSide.Width / 2)
 				}
 				cv.Line(x+xa, ly, x+xb, ly, runSide.Width, runSide.Color, runSide.Style)
 			}
@@ -1114,9 +1114,9 @@ func (st *tableState) paint(cv Canvas, x, y0 float64, rows []int, ry, rh []float
 			}
 			switch {
 			case k == 0 && !st.rtl, k == nc && st.rtl:
-				lx += s.Width / 2
+				lx += float64(s.Width / 2)
 			case k == nc && !st.rtl, k == 0 && st.rtl:
-				lx -= s.Width / 2
+				lx -= float64(s.Width / 2)
 			}
 			cv.Line(x+lx, y0+ry[i], x+lx, y0+ry[i]+rh[i], s.Width, s.Color, s.Style)
 		}

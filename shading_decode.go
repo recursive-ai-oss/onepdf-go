@@ -47,7 +47,7 @@ func (in *interp) paintShading(s *stream, name string) {
 	}
 	obj := sd.Get(name)
 	sh := in.shading(obj, s.res)
-	if sh == nil || in.hidden > 0 {
+	if sh == nil || in.hidden > 0 || !in.spendCall() {
 		return
 	}
 	in.dev.PaintShading(sh, &in.gs.st)

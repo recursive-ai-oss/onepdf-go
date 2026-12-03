@@ -11,7 +11,7 @@ import (
 // fuzzTree builds an element tree from fuzz bytes: the first bytes seed the
 // shape, the rest is hostile text.
 func fuzzTree(r *rand.Rand, text string, depth int) Element {
-	pick := r.Intn(14)
+	pick := r.Intn(24)
 	if depth <= 0 {
 		pick = 0
 	}
@@ -86,6 +86,38 @@ func fuzzTree(r *rand.Rand, text string, depth int) Element {
 		return Scale{SX: float64(r.Intn(5)) - 1, SY: float64(r.Intn(3)), Child: fuzzTree(r, text, depth-1)}
 	case 12:
 		return &Layers{Items: []Element{fuzzTree(r, text, depth-1), fuzzTree(r, text, depth-1)}, Primary: r.Intn(3)}
+	case 13:
+		mc := &MultiColumn{Count: r.Intn(5), Gap: float64(r.Intn(20)), Spacing: float64(r.Intn(4)), Sequential: r.Intn(2) == 0, RuleWidth: float64(r.Intn(2))}
+		for i := 0; i < r.Intn(4); i++ {
+			mc.Items = append(mc.Items, fuzzTree(r, text, depth-1))
+			if r.Intn(4) == 0 {
+				mc.Items = append(mc.Items, ColumnBreak{})
+			}
+		}
+		return mc
+	case 14:
+		return ShowIf{Cond: func(p PageInfo) bool { return p.Index%2 == 0 }, Child: fuzzTree(r, text, depth-1)}
+	case 15:
+		return Shrink{Child: fuzzTree(r, text, depth-1)}
+	case 16:
+		return ScaleToFit{Child: fuzzTree(r, text, depth-1), MinScale: r.Float64() * 0.5}
+	case 17:
+		return Unconstrained{Child: fuzzTree(r, text, depth-1), Space: UnconstrainedSpace(r.Intn(2))}
+	case 18:
+		return &Barcode{Symbology: Symbology(r.Intn(8)), Value: sub(), ModuleSize: float64(r.Intn(3)), HumanReadable: r.Intn(2) == 0}
+	case 19:
+		st := DefaultKnuthPlass()
+		st.Looseness = r.Intn(3) - 1
+		st.PreTolerance = r.Intn(300) - 50
+		return &TextBlock{Paragraph: Paragraph{Spans: []Span{{Text: sub()}, {Text: sub() + "-\u00ad" + sub()}}, Align: Alignment(r.Intn(6)),
+			Breaking: BreakKnuthPlass, KnuthPlass: &st, FirstLineIndent: float64(r.Intn(20))}}
+	case 20:
+		return &Bookmark{Title: sub(), Level: r.Intn(4), Child: fuzzTree(r, text, depth-1)}
+	case 21:
+		return Anchor{Name: sub(), Child: Linked{Link: Link{Anchor: sub()}, Child: fuzzTree(r, text, depth-1)}}
+	case 22:
+		g := &Gradient{Kind: GradientKind(r.Intn(2)), Angle: float64(r.Intn(360)), Stops: []GradientStop{{0, Black}, {1, Color{255, 255, 255}}}}
+		return &Box{Gradient: g, Padding: All(2), Child: fuzzTree(r, text, depth-1)}
 	default:
 		if r.Intn(2) == 0 {
 			return PageBreak{}

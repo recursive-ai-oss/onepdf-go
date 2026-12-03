@@ -57,6 +57,7 @@ type Array struct {
 	doc   *Document
 	rev   int
 	ref   Ref // set when the array is an indirect object's value
+	own   int // number of the indirect object this array lives in (-1: the trailer), when the document is editable
 	items []Object
 }
 
@@ -92,8 +93,8 @@ func (a *Array) Get(i int) Object {
 	return a.doc.resolveAt(a.Raw(i), a.rev)
 }
 
-// Append adds an element to an array being built. It must not be used on an
-// array read from a document.
+// Append adds an element to an array being built. It is for arrays being built: on one that
+// belongs to a document it skips the edit checks and the change record. Use Add there.
 func (a *Array) Append(v Object) { a.items = append(a.items, v) }
 
 // All yields every element as stored, in order.
@@ -153,6 +154,7 @@ type Dict struct {
 	doc  *Document
 	rev  int
 	ref  Ref
+	own  int // number of the indirect object this dictionary lives in (-1: the trailer), when the document is editable
 	keys []string
 	vals []Object
 	idx  map[string]int // built for larger dictionaries; read-only after parsing
@@ -212,7 +214,8 @@ func (d *Dict) Get(key string) Object {
 }
 
 // Set stores v under key on a dictionary being built, replacing an earlier
-// value. It must not be used on a dictionary read from a document.
+// value. It is for dictionaries being built: on one that belongs to a document it
+// skips the edit checks and the change record, so the change may not be saved. Use Put there.
 func (d *Dict) Set(key string, v Object) {
 	if i := d.find(key); i >= 0 {
 		d.vals[i] = v
@@ -225,7 +228,7 @@ func (d *Dict) Set(key string, v Object) {
 	}
 }
 
-// Delete removes key from a dictionary being built.
+// Delete removes key from a dictionary being built; see Set for dictionaries that belong to a document (use Remove).
 func (d *Dict) Delete(key string) {
 	i := d.find(key)
 	if i < 0 {

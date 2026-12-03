@@ -399,6 +399,10 @@ func (l *Lexer) regular(start int) Token {
 		tok.Start, tok.End = start, q
 		return tok
 	}
+	if tok, ok := damagedNumber(t); ok {
+		tok.Start, tok.End = start, q
+		return tok
+	}
 	return Token{Kind: Keyword, Start: start, End: q, Bytes: t}
 }
 
@@ -430,16 +434,14 @@ func number(t []byte) (Token, bool) {
 			return Token{}, false
 		}
 		if over {
-			if neg {
-				return Token{Kind: Int, Int: -1 << 63}, true
-			}
-			return Token{Kind: Int, Int: 1<<63 - 1}, true
+			// An integer beyond 64 bits is read as a real.
+			return Token{Kind: Real, Real: slowFloat(t)}, true
 		}
 		if neg {
 			return Token{Kind: Int, Int: -int64(m)}, true
 		}
 		if m > 1<<63-1 {
-			return Token{Kind: Int, Int: 1<<63 - 1}, true
+			return Token{Kind: Real, Real: slowFloat(t)}, true
 		}
 		return Token{Kind: Int, Int: int64(m)}, true
 	}
@@ -489,6 +491,38 @@ func number(t []byte) (Token, bool) {
 		f = -f
 	}
 	return Token{Kind: Real, Real: f}, true
+}
+
+// damagedNumber reads the number a damaged token starts with: repeated signs
+// count once (--5 is -5), and the number ends where its syntax does (1.2.3 is
+// 1.2, 5-3 is 5, 1e5 is 1, 16#FF is 16). ISO 32000-2 7.3.3 allows none of
+// these; the reading is the one the family's repair rules fix. A token with
+// no digit in front is not a number.
+func damagedNumber(t []byte) (Token, bool) {
+	i := 0
+	neg := false
+	if i < len(t) && (t[i] == '+' || t[i] == '-') {
+		neg = t[i] == '-'
+		for i < len(t) && (t[i] == '+' || t[i] == '-') {
+			i++
+		}
+	}
+	start := i
+	for i < len(t) && t[i] >= '0' && t[i] <= '9' {
+		i++
+	}
+	if i < len(t) && t[i] == '.' {
+		i++
+		for i < len(t) && t[i] >= '0' && t[i] <= '9' {
+			i++
+		}
+	}
+	norm := make([]byte, 0, i-start+1)
+	if neg {
+		norm = append(norm, '-')
+	}
+	norm = append(norm, t[start:i]...)
+	return number(norm)
 }
 
 // slowFloat reads the rare number the fast path cannot.

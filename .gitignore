@@ -11,3 +11,5 @@
 !/internal/
 !/testdata/
 !/device/
+!/tools/
+!/THIRD-PARTY-NOTICES.md

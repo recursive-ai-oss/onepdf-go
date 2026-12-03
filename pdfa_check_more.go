@@ -381,8 +381,8 @@ func (d *Document) type3Widths(f *Dict, shown func(int) bool) (widthFix, bool) {
 		if !ok {
 			continue
 		}
-		pw := wx * scale * 1000
-		if dd := math.Abs(w.Real(i, 0)*scale*1000 - pw); dd > 1 {
+		pw := float64(float64(wx*scale) * 1000)
+		if dd := math.Abs(float64(float64(w.Real(i, 0)*scale)*1000) - pw); dd > 1 {
 			fixes[i] = [2]float64{wx, dd}
 			if shown == nil || shown(first+i) {
 				maxd = math.Max(maxd, dd)

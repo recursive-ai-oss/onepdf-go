@@ -47,6 +47,7 @@ type saveConfig struct {
 	// ua is set by WithPDFUA; capVersion lowers the header of a conformance save (ISO 14289-1 6.1).
 	ua         *PDFUAOptions
 	capVersion string
+	pdfa       *PDFAOptions // set by WithPDFA; combines with ua in one conformance save
 }
 
 // WithXRefFormat sets the cross-reference format. The default is XRefAuto.
@@ -145,10 +146,8 @@ func (d *Document) Save(w io.Writer, opts ...SaveOption) error {
 func (d *Document) SaveContext(ctx context.Context, w io.Writer, opts ...SaveOption) (err error) {
 	defer recoverSave(&err)
 	cfg := newSaveConfig(opts)
-	if cfg.ua != nil {
-		if err := d.uaBeforeSave(ctx, &cfg); err != nil {
-			return err
-		}
+	if err := d.conformanceBeforeSave(ctx, &cfg); err != nil {
+		return err
 	}
 	out := newSaveOut(w)
 	if err := d.saveFull(ctx, out, cfg); err != nil {

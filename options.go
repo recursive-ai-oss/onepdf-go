@@ -11,6 +11,7 @@ type config struct {
 	limits   Limits
 	password string
 	strict   bool
+	editing  bool
 	decoders *ImageDecoders
 }
 
@@ -36,6 +37,15 @@ func WithPassword(password string) Option {
 // it. Informational notes never fail. Limits are never repaired either way.
 func WithStrict() Option {
 	return optionFunc(func(c *config) { c.strict = true })
+}
+
+// WithEditing opens the document so that it can be changed and saved: the
+// mutators of objects and of the document work, and every object the
+// document reads stays in memory so that a change cannot be lost. Without it
+// every mutator returns ErrNotEditable and the document only reads (Save and
+// SaveIncremental still work and write what was read).
+func WithEditing() Option {
+	return optionFunc(func(c *config) { c.editing = true })
 }
 
 func newConfig(opts []Option) config {

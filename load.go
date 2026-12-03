@@ -30,6 +30,12 @@ func (d *Document) loadObject(num, rev, depth int) (Object, error) {
 	if rev > d.newest || rev < 0 {
 		rev = d.newest
 	}
+	editing := d.ed != nil && rev == d.newest
+	if editing {
+		if v, decided := d.ed.lookup(d, num); decided {
+			return v, nil
+		}
+	}
 	e, ok := d.entryAt(num, rev)
 	if !ok || e.kind == 0 {
 		return nil, nil
@@ -39,6 +45,9 @@ func (d *Document) loadObject(num, rev, depth int) (Object, error) {
 	v, hit := d.cache[key]
 	d.mu.Unlock()
 	if hit {
+		if editing {
+			v = d.ed.pin(d, num, v)
+		}
 		return v, nil
 	}
 	var obj Object
@@ -51,6 +60,9 @@ func (d *Document) loadObject(num, rev, depth int) (Object, error) {
 	if err != nil {
 		d.note(DiagError, num, -1, "%v", err)
 		return nil, err
+	}
+	if editing {
+		obj = d.ed.pin(d, num, obj)
 	}
 	d.mu.Lock()
 	if d.cache == nil || d.cacheLen > cacheBudget {

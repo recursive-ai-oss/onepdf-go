@@ -21,6 +21,8 @@ type parser struct {
 	// recovered is set when an array or dictionary was closed by the end of the
 	// input or by a keyword such as endobj instead of its own delimiter.
 	recovered bool
+	// latinName is set when a name that was not valid UTF-8 was read as Latin-1.
+	latinName bool
 }
 
 type parseFrame struct {
@@ -34,7 +36,7 @@ var parserPool = sync.Pool{New: func() any { return new(parser) }}
 // reusing its stacks saves most of the allocations of reading a small object.
 func newParser(buf []byte, doc *Document, rev int) *parser {
 	p := parserPool.Get().(*parser)
-	p.doc, p.rev, p.recovered, p.maxNest = doc, rev, false, 0
+	p.doc, p.rev, p.recovered, p.maxNest, p.latinName = doc, rev, false, 0, false
 	p.lx.Reset(buf)
 	if doc != nil {
 		p.maxNest = int(bound(int64(doc.limits.MaxNesting)))
@@ -81,6 +83,15 @@ func internName(b []byte) string {
 	return string(b)
 }
 
+func isASCII(b []byte) bool {
+	for _, c := range b {
+		if c >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
 // next reads one value, with its indirect-reference form "n g R" recognised.
 // At depth 0 a keyword other than true, false and null is not a value: it is
 // returned as kw (an empty object body, a stray "endobj") with a nil object.
@@ -116,6 +127,9 @@ func (p *parser) next() (obj Object, kw string, err error) {
 		case lex.String:
 			v = String(tok.Bytes)
 		case lex.Name:
+			if !p.latinName && !isASCII(tok.Bytes) && !utf8.Valid(tok.Bytes) {
+				p.latinName = true
+			}
 			v = Name(internName(tok.Bytes))
 		case lex.Keyword:
 			switch string(tok.Bytes) {

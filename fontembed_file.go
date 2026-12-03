@@ -303,3 +303,30 @@ func (f *FontFile) TryAdvanceWidth(gid int) (float64, bool) {
 	}
 	return 0, false
 }
+
+// Ascent is the distance from the baseline to the top of the line in em, from
+// the horizontal header (OpenType hhea). A program without one, such as bare
+// CFF, gets 0.9.
+func (f *FontFile) Ascent() float64 {
+	if f.tt != nil {
+		if h := f.tt.Table("hhea"); len(h) >= 8 && f.upem > 0 {
+			return float64(int16(int(h[4])<<8|int(h[5]))) / float64(f.upem)
+		}
+	}
+	return 0.9
+}
+
+// Descent is the distance from the baseline to the bottom of the line in em,
+// zero or negative, from hhea; -0.2 when the program has none.
+func (f *FontFile) Descent() float64 {
+	if f.tt != nil {
+		if h := f.tt.Table("hhea"); len(h) >= 8 && f.upem > 0 {
+			d := float64(int16(int(h[6])<<8|int(h[7]))) / float64(f.upem)
+			if d > 0 {
+				d = -d
+			}
+			return d
+		}
+	}
+	return -0.2
+}

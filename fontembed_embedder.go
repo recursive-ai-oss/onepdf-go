@@ -222,6 +222,9 @@ type FontEmbedder struct {
 	text map[int]string // glyph to cluster text; the first text recorded for a glyph wins
 	ref  Ref
 	done bool
+
+	slots []Ref // objects written, in order, for a rewrite
+	slotN int
 }
 
 // NewFontEmbedder starts an embedder for a font. It returns a
@@ -301,30 +304,48 @@ func (e *FontEmbedder) Finish(doc *Document) (Ref, error) {
 	if doc == nil || !doc.Editable() {
 		return Ref{}, ErrNotEditable
 	}
-	gids := make([]int, 0, len(e.text)+1)
-	gids = append(gids, 0)
-	for g := range e.text {
-		if g != 0 {
-			gids = append(gids, g)
-		}
+	return e.write(docEmbedHost{doc}, Ref{})
+}
+
+// embedHost is where an embedder puts its objects: an editable document, or
+// a streaming writer. put stores an object under a number the host handed
+// out before, so a font whose glyph set grew can be written again.
+type embedHost interface {
+	embedAdd(Object) (Ref, error)
+	embedPut(Ref, Object) error
+}
+
+type docEmbedHost struct{ d *Document }
+
+func (h docEmbedHost) embedAdd(o Object) (Ref, error) { return h.d.AddObject(o) }
+func (h docEmbedHost) embedPut(r Ref, o Object) error { return h.d.SetObject(r.Number, o) }
+
+// slot stores the next object of a write: on the first write under a new
+// number, on a rewrite under the number the same slot had.
+func (e *FontEmbedder) slot(h embedHost, o Object) (Ref, error) {
+	i := e.slotN
+	e.slotN++
+	if i < len(e.slots) {
+		return e.slots[i], h.embedPut(e.slots[i], o)
 	}
-	sort.Ints(gids)
+	r, err := h.embedAdd(o)
+	if err == nil {
+		e.slots = append(e.slots, r)
+	}
+	return r, err
+}
+
+// write writes every object of the font. A non-zero at is the number the
+// Type 0 dictionary must take, because page resources already name it.
+func (e *FontEmbedder) write(h embedHost, at Ref) (Ref, error) {
+	e.slotN = 0
+	gids := e.fontGlyphList()
 	if len(gids) > 0xFFFF {
 		return Ref{}, embedErr(EmbedTooLarge, nil, "%d glyphs", len(gids))
 	}
 	f := e.file
 	subsetting := e.cfg.subset && f.AllowsSubsetting()
-	base := e.cfg.baseName
-	if base == "" {
-		base = f.PostScriptName()
-	}
-	base = fontCleanName(base)
-	if base == "" {
-		base = "Font"
-	}
-	if subsetting {
-		base = fontSubsetTag(base, gids) + "+" + base
-	}
+	base := e.fontBaseName(gids, subsetting)
 
 	// program and the CID each used glyph gets
 	var prog []byte
@@ -389,14 +410,14 @@ func (e *FontEmbedder) Finish(doc *Document) (Ref, error) {
 	if fileKey == "FontFile2" {
 		stream.Dict().Set("Length1", Int(len(prog)))
 	}
-	progRef, err := doc.AddObject(stream)
+	progRef, err := e.slot(h, stream)
 	if err != nil {
 		return Ref{}, err
 	}
 
 	desc := fontEmbedDescriptor(f, base)
 	desc.Set(fileKey, progRef)
-	descRef, err := doc.AddObject(desc)
+	descRef, err := e.slot(h, desc)
 	if err != nil {
 		return Ref{}, err
 	}
@@ -419,7 +440,7 @@ func (e *FontEmbedder) Finish(doc *Document) (Ref, error) {
 			if err := m.SetData(cidToGID, true); err != nil {
 				return Ref{}, err
 			}
-			mr, err := doc.AddObject(m)
+			mr, err := e.slot(h, m)
 			if err != nil {
 				return Ref{}, err
 			}
@@ -428,7 +449,7 @@ func (e *FontEmbedder) Finish(doc *Document) (Ref, error) {
 			cid.Set("CIDToGIDMap", Name("Identity"))
 		}
 	}
-	cidRef, err := doc.AddObject(cid)
+	cidRef, err := e.slot(h, cid)
 	if err != nil {
 		return Ref{}, err
 	}
@@ -444,18 +465,55 @@ func (e *FontEmbedder) Finish(doc *Document) (Ref, error) {
 		if err := ts.SetData(cm, true); err != nil {
 			return Ref{}, err
 		}
-		tr, err := doc.AddObject(ts)
+		tr, err := e.slot(h, ts)
 		if err != nil {
 			return Ref{}, err
 		}
 		t0.Set("ToUnicode", tr)
 	}
-	ref, err := doc.AddObject(t0)
+	var ref Ref
+	if at.IsZero() {
+		ref, err = e.slot(h, t0)
+	} else {
+		ref, err = at, h.embedPut(at, t0)
+	}
 	if err != nil {
 		return Ref{}, err
 	}
 	e.ref, e.done = ref, true
 	return ref, nil
+}
+
+// fontBaseName is the name the font carries: the caller's or the program's
+// PostScript name, behind a subset tag when the program is cut down (ISO
+// 32000-2 9.6.4).
+func (e *FontEmbedder) fontBaseName(gids []int, subsetting bool) string {
+	base := e.cfg.baseName
+	if base == "" {
+		base = e.file.PostScriptName()
+	}
+	base = fontCleanName(base)
+	if base == "" {
+		base = "Font"
+	}
+	if subsetting {
+		base = fontSubsetTag(base, gids) + "+" + base
+	}
+	return base
+}
+
+// fontGlyphList is the sorted glyphs a write includes: .notdef and every
+// glyph recorded.
+func (e *FontEmbedder) fontGlyphList() []int {
+	gids := make([]int, 0, len(e.text)+1)
+	gids = append(gids, 0)
+	for g := range e.text {
+		if g != 0 {
+			gids = append(gids, g)
+		}
+	}
+	sort.Ints(gids)
+	return gids
 }
 
 // fontCleanName keeps the characters a PDF name can carry without escapes

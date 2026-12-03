@@ -107,6 +107,8 @@ type DocumentWriter struct {
 
 	reserved map[int]bool // reserved forms not yet filled
 
+	fontFinishers []func() error // embedded fonts, written at Finish once their glyphs are known
+
 	outline []bookmark
 	dests   []namedDest
 	labels  []labelRange
@@ -454,6 +456,11 @@ func (w *DocumentWriter) Finish() error {
 	}
 	if len(w.reserved) > 0 {
 		return editErr("a reserved form was never filled")
+	}
+	for _, f := range w.fontFinishers {
+		if err := f(); err != nil {
+			return err
+		}
 	}
 	if err := w.finishBody(); err != nil {
 		return err

@@ -246,20 +246,6 @@ func textColor(c *device.Color) int32 {
 	return -1
 }
 
-// stripSubsetTag drops the six-capital-letter prefix of a subset font name
-// (ISO 32000-2 9.6.4).
-func stripSubsetTag(s string) string {
-	if len(s) > 7 && s[6] == '+' {
-		for i := 0; i < 6; i++ {
-			if s[i] < 'A' || s[i] > 'Z' {
-				return s
-			}
-		}
-		return s[7:]
-	}
-	return s
-}
-
 type markedProps struct {
 	mcid      int
 	hasMCID   bool

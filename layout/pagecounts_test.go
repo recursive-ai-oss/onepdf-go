@@ -60,7 +60,6 @@ func TestPageNumberReservedBox(t *testing.T) {
 type deferTarget struct {
 	recTarget
 	counts    [2]int
-	sections  []int
 	deferred  int
 	filledAt  int
 	pagesSeen int

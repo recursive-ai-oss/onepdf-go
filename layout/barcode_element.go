@@ -64,7 +64,6 @@ type barcodeGeom struct {
 	ms, bh     float64
 	ql, qr, qv float64 // quiet zones left, right and (QR) top and bottom, in points
 	w, h       float64 // the box without the label
-	groups     []barcodeGroup
 	noted      bool
 	guard      float64 // how much longer the guard bars of EAN and UPC are
 }
@@ -177,12 +176,12 @@ func (b *Barcode) geom(c Constraint) (barcodeGeom, error) {
 		g.noted = true
 	}
 	g.ms = ms
-	g.ql, g.qr = float64(ql)*ms, float64(qr)*ms
-	g.w = float64(sym.Width())*ms + g.ql + g.qr
+	g.ql, g.qr = float64(float64(ql)*ms), float64(float64(qr)*ms)
+	g.w = float64(float64(sym.Width())*ms) + g.ql + g.qr
 	if isQR {
-		g.qv = float64(ql) * ms
-		g.bh = float64(len(sym.Modules)) * ms
-		g.h = g.bh + 2*g.qv
+		g.qv = float64(float64(ql) * ms)
+		g.bh = float64(float64(len(sym.Modules)) * ms)
+		g.h = g.bh + float64(2*g.qv)
 		return g, nil
 	}
 	g.bh = b.Height
@@ -273,7 +272,7 @@ func (b *Barcode) Layout(ctx *Context, c Constraint) Result {
 			if ctx.Err() != nil {
 				return Result{Status: NoFit}
 			}
-			r.Node.X = g.ql + gr.m0*g.ms
+			r.Node.X = g.ql + float64(gr.m0*g.ms)
 			r.Node.Y = g.h
 			labels = append(labels, r.Node)
 			labelH = max(labelH, r.H)

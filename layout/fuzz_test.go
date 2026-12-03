@@ -11,7 +11,7 @@ import (
 // fuzzTree builds an element tree from fuzz bytes: the first bytes seed the
 // shape, the rest is hostile text.
 func fuzzTree(r *rand.Rand, text string, depth int) Element {
-	pick := r.Intn(24)
+	pick := r.Intn(28)
 	if depth <= 0 {
 		pick = 0
 	}
@@ -118,6 +118,15 @@ func fuzzTree(r *rand.Rand, text string, depth int) Element {
 	case 22:
 		g := &Gradient{Kind: GradientKind(r.Intn(2)), Angle: float64(r.Intn(360)), Stops: []GradientStop{{Pos: 0, Color: Black}, {Pos: 1, Color: Color{255, 255, 255}}}}
 		return &Box{Gradient: g, Padding: All(2), Child: fuzzTree(r, text, depth-1)}
+	case 23:
+		return &PageNumber{Kind: PageNumberKind(r.Intn(3)), ReservedDigits: r.Intn(7) - 1, Align: Alignment(r.Intn(6)), Style: TextStyle{Size: float64(r.Intn(20))}}
+	case 24:
+		return &TocEntry{Title: sub(), Level: r.Intn(7) - 1, Child: fuzzTree(r, text, depth-1)}
+	case 25:
+		return DynamicText{Make: func(p PageInfo) string { return sub() + "x" }, Sample: sub(), Align: Alignment(r.Intn(6))}
+	case 26:
+		return &TextBlock{Paragraph: Paragraph{Spans: []Span{{Text: sub()}, {Inline: &InlineObject{Number: &PageNumberSlot{Kind: PageNumberKind(r.Intn(3)), ReservedDigits: r.Intn(6) - 1}}},
+			{Text: sub()}, {Inline: &InlineObject{Width: float64(r.Intn(30)), Height: float64(r.Intn(30)), Alt: sub(), AltAsText: true}}}, Align: Alignment(r.Intn(6))}}
 	default:
 		if r.Intn(2) == 0 {
 			return PageBreak{}
@@ -192,6 +201,24 @@ func FuzzLayout(f *testing.F) {
 		}
 		if err1 != nil && !errors.Is(err1, ErrOverflow) && !errors.Is(err1, ErrLimit) && !errors.Is(err1, ErrInvalid) && !errors.Is(err1, ErrNoProgress) && !errors.Is(err1, ErrFontNotRegistered) {
 			t.Fatalf("unclassified error %v", err1)
+		}
+	})
+}
+
+// FuzzImageSize reads the header of a hostile image: it must not panic and
+// must answer the same twice.
+func FuzzImageSize(f *testing.F) {
+	f.Add([]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x10\x00\x00\x00\x08\x08\x02\x00\x00\x00"))
+	f.Add([]byte("\xff\xd8\xff\xc0\x00\x11\x08\x00\x10\x00\x20\x03\x01\x11\x00\x02\x11\x01\x03\x11\x01"))
+	f.Add([]byte("\xff\xd8\xff\xe0\x00\x02\xff\xff\xff"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		w1, h1, e1 := ImageSize(data)
+		w2, h2, e2 := ImageSize(data)
+		if w1 != w2 || h1 != h2 || (e1 == nil) != (e2 == nil) {
+			t.Fatal("not deterministic")
+		}
+		if e1 == nil && (w1 <= 0 || h1 <= 0 || w1 > 1<<30 || h1 > 1<<30) {
+			t.Fatalf("size %d x %d", w1, h1)
 		}
 	})
 }

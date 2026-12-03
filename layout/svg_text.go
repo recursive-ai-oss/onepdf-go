@@ -276,7 +276,7 @@ func (rd *svgRender) drawChunk(c *svgChunk, sts []svgStyle) {
 	x0 := dx
 	switch first.anchor {
 	case "middle":
-		x0 -= ln.Width / 2
+		x0 -= float64(ln.Width / 2)
 	case "end":
 		x0 -= ln.Width
 	}
@@ -340,20 +340,20 @@ func (rd *svgRender) picture(n *svgNode, st svgStyle) {
 		if slice {
 			s = max(w/float64(pw), h/float64(ph))
 		}
-		dw, dh = float64(pw)*s, float64(ph)*s
+		dw, dh = float64(float64(pw)*s), float64(float64(ph)*s)
 		switch {
 		case strings.Contains(align, "xMin"):
 		case strings.Contains(align, "xMax"):
 			dx += w - dw
 		default:
-			dx += (w - dw) / 2
+			dx += float64((w - dw) / 2)
 		}
 		switch {
 		case strings.Contains(align, "YMin"):
 		case strings.Contains(align, "YMax"):
 			dy += h - dh
 		default:
-			dy += (h - dh) / 2
+			dy += float64((h - dh) / 2)
 		}
 	}
 	m := st.m

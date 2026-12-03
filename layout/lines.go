@@ -517,7 +517,7 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 		case AlignRight, AlignEnd:
 			pen += saved
 		case AlignCenter:
-			pen += saved / 2
+			pen += float64(saved / 2)
 		}
 	}
 	baseY := oy + l.Top + l.Baseline

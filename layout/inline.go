@@ -69,8 +69,9 @@ func (o *InlineObject) extent(asc, desc float64) (above, below float64, ok bool)
 	case InlineTop, InlineBottom:
 		return 0, 0, false
 	case InlineMiddle:
-		m := (asc - desc) / 2
-		return o.Height/2 + m, max(o.Height/2-m, 0), true
+		m := float64((asc - desc) / 2)
+		half := float64(o.Height / 2)
+		return half + m, max(half-m, 0), true
 	case InlineTextTop:
 		return asc, max(o.Height-asc, 0), true
 	case InlineTextBottom:
@@ -89,7 +90,7 @@ func (o *InlineObject) top(baseY, lineTop, lineH, asc, desc float64) float64 {
 	case InlineBottom:
 		return lineTop + lineH - o.Height
 	case InlineMiddle:
-		return baseY - (asc-desc)/2 - o.Height/2
+		return baseY - float64((asc-desc)/2) - float64(o.Height/2)
 	case InlineTextTop:
 		return baseY - asc
 	case InlineTextBottom:

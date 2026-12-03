@@ -2,7 +2,6 @@ package onepdf
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 
@@ -224,8 +223,6 @@ func (p *Page) InterpretToList(opts ...InterpretOption) (*displaylist.List, erro
 	err := p.Interpret(rec, opts...)
 	return rec.List(), err
 }
-
-var errInterpStop = errors.New("onepdf: interpretation stopped")
 
 // pageBoxRect returns the effective box (ISO 32000-2 14.11.2, Table 31):
 // media box default Letter, crop box defaults to the media box, the print

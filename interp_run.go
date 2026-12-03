@@ -14,13 +14,11 @@ type gstate struct {
 	st               device.State
 	fillCS, strokeCS *colorSpace
 
-	font         *fontEntry
-	size         float64
-	tc, tw, th   float64 // character spacing, word spacing, horizontal scale (a factor)
-	tl, rise     float64
-	mode         device.RenderMode
-	fillPatName  string
-	strokePatNam string
+	font       *fontEntry
+	size       float64
+	tc, tw, th float64 // character spacing, word spacing, horizontal scale (a factor)
+	tl, rise   float64
+	mode       device.RenderMode
 }
 
 type frame struct {
@@ -198,7 +196,6 @@ type stream struct {
 	uncolored bool // colour operators are ignored (uncoloured tiling cell, Type 3 d1 glyph)
 	ops       []operand
 	compat    int
-	inline    bool
 }
 
 // runStream executes one content stream. res are its resources. uncolored

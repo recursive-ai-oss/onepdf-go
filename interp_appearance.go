@@ -72,7 +72,7 @@ func (b *appBuilder) color(c []float64, stroke bool) {
 		return
 	}
 	if stroke {
-		op = strings.ToUpper(op)
+		op = map[string]string{"g": "G", "rg": "RG", "k": "K"}[op]
 	}
 	for _, v := range c {
 		b.sb.WriteString(b.num(clampF(v, 0, 1)) + " ")
@@ -231,14 +231,14 @@ func (in *interp) markupAppearance(d *Dict, sub string, rect device.Rect) (*Stre
 		}
 		b.sb.WriteString(b.num(w) + " w\n")
 		b.dash(d)
-		x0, y0, x1, y1 := rect.X0+rd[0]+w/2, rect.Y0+rd[1]+w/2, rect.X1-rd[2]-w/2, rect.Y1-rd[3]-w/2
+		x0, y0, x1, y1 := rect.X0+rd[0]+float64(w/2), rect.Y0+rd[1]+float64(w/2), rect.X1-rd[2]-float64(w/2), rect.Y1-rd[3]-float64(w/2)
 		if x1 <= x0 || y1 <= y0 {
 			return nil, rect
 		}
 		if sub == "Square" {
 			b.rect(x0, y0, x1-x0, y1-y0)
 		} else {
-			b.circle((x0+x1)/2, (y0+y1)/2, (x1-x0)/2, (y1-y0)/2)
+			b.circle(float64((x0+x1)/2), float64((y0+y1)/2), float64((x1-x0)/2), float64((y1-y0)/2))
 		}
 		b.paintOp(len(ic) > 0, w > 0)
 	case "Line":
@@ -272,7 +272,8 @@ func (in *interp) markupAppearance(d *Dict, sub string, rect device.Rect) (*Stre
 			}
 			for _, e := range [][2]float64{{x1, y1}, {x2, y2}} {
 				b.move(e[0]+float64(nx*llo*sgn), e[1]+float64(ny*llo*sgn))
-				b.line(e[0]+float64(nx*(ll+lle*sgn)), e[1]+float64(ny*(ll+lle*sgn)))
+				ext := ll + float64(lle*sgn)
+				b.line(e[0]+float64(nx*ext), e[1]+float64(ny*ext))
 				b.sb.WriteString("S\n")
 			}
 			x1, y1, x2, y2 = x1+float64(nx*ll), y1+float64(ny*ll), x2+float64(nx*ll), y2+float64(ny*ll)
@@ -402,8 +403,8 @@ func (in *interp) markupAppearance(d *Dict, sub string, rect device.Rect) (*Stre
 				b.line(lrx, lry+1)
 				b.sb.WriteString("S\n")
 			case "StrikeOut":
-				b.move((ulx+llx)/2, (uly+lly)/2)
-				b.line((urx+lrx)/2, (ury+lry)/2)
+				b.move(float64((ulx+llx)/2), float64((uly+lly)/2))
+				b.line(float64((urx+lrx)/2), float64((ury+lry)/2))
 				b.sb.WriteString("S\n")
 			default:
 				b.move(llx, lly)
@@ -526,7 +527,8 @@ func (b *appBuilder) lineEnding(style string, x, y, dx, dy, size float64, filled
 		if style[0] == 'R' {
 			s = -1
 		}
-		bx, by := x+float64(ux*size*2*s), y+float64(uy*size*2*s)
+		k := float64(size * 2 * s)
+		bx, by := x+float64(ux*k), y+float64(uy*k)
 		b.move(bx+float64(px*size*0.6), by+float64(py*size*0.6))
 		b.line(x, y)
 		b.line(bx-float64(px*size*0.6), by-float64(py*size*0.6))
@@ -591,7 +593,7 @@ func parseNumber(s string) (float64, bool) {
 				div *= 10
 				v += float64(c-'0') / div
 			} else {
-				v = v*10 + float64(c-'0')
+				v = float64(v*10) + float64(c-'0')
 			}
 		default:
 			return 0, false
@@ -770,11 +772,11 @@ func (b *appBuilder) showLines(lines [][]byte, m *textMeasure, fontName string, 
 		x := x0
 		switch q {
 		case 1:
-			x = (x0+x1)/2 - w/2
+			x = float64((x0+x1)/2) - float64(w/2)
 		case 2:
 			x = x1 - w
 		}
-		y := top - float64(i)*lead
+		y := top - float64(float64(i)*lead)
 		b.pt(x, y)
 		b.sb.WriteString(b.num(x-prevX) + " " + b.num(y-prevY) + " Td\n")
 		b.sb.WriteString(pdfString(ln) + " Tj\n")
@@ -792,7 +794,7 @@ func (in *interp) freeText(d *Dict, rect device.Rect, b *appBuilder, c []float64
 	if d.Has("BS") || d.Has("Border") {
 		if w > 0 {
 			b.sb.WriteString("0 0 0 RG\n" + b.num(w) + " w\n")
-			b.rect(rect.X0+w/2, rect.Y0+w/2, rect.Width()-w, rect.Height()-w)
+			b.rect(rect.X0+float64(w/2), rect.Y0+float64(w/2), rect.Width()-w, rect.Height()-w)
 			b.sb.WriteString("S\n")
 		}
 	}

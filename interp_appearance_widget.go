@@ -95,7 +95,7 @@ func (in *interp) widgetAppearance(p *Page, d *Dict, rect device.Rect) (*Stream,
 	if len(bg) > 0 {
 		b.color(bg, false)
 		if radio {
-			b.circle(lw/2, lh/2, lw/2, lh/2)
+			b.circle(float64(lw/2), float64(lh/2), float64(lw/2), float64(lh/2))
 		} else {
 			b.rect(0, 0, lw, lh)
 		}
@@ -106,9 +106,9 @@ func (in *interp) widgetAppearance(p *Page, d *Dict, rect device.Rect) (*Stream,
 		b.sb.WriteString(b.num(bw) + " w\n")
 		b.dash(d)
 		if radio {
-			b.circle(lw/2, lh/2, lw/2-bw/2, lh/2-bw/2)
+			b.circle(float64(lw/2), float64(lh/2), float64(lw/2)-float64(bw/2), float64(lh/2)-float64(bw/2))
 		} else {
-			b.rect(bw/2, bw/2, lw-bw, lh-bw)
+			b.rect(float64(bw/2), float64(bw/2), lw-bw, lh-bw)
 		}
 		b.sb.WriteString("S\n[] 0 d\n")
 	}
@@ -223,7 +223,7 @@ func (in *interp) widgetText(b *appBuilder, d *Dict, ft Name, ff int64, m *textM
 		sel := in.selectedRows(d, opts)
 		ti := int(in.intAttr(d, "TI"))
 		for i := ti; i < len(opts) && i >= 0; i++ {
-			top := lh - inset - float64(i-ti)*row
+			top := lh - inset - float64(float64(i-ti)*row)
 			if top < inset {
 				break
 			}
@@ -234,14 +234,14 @@ func (in *interp) widgetText(b *appBuilder, d *Dict, ft Name, ff int64, m *textM
 				b.color(col, false)
 			}
 			e, _ := latin1(opts[i].display)
-			b.showLines([][]byte{e}, m, fontName, rowSize, x0, x1, top-float64(rowSize*0.9)-float64(row-rowSize)/2, q, row)
+			b.showLines([][]byte{e}, m, fontName, rowSize, x0, x1, top-float64(rowSize*0.9)-float64((row-rowSize)/2), q, row)
 		}
 	case comb:
 		sz := size
 		if sz <= 0 {
 			sz = math.Max(4, math.Min(float64(0.75*innerH), 12))
 		}
-		cw := (lw - 2*inset) / float64(maxLen)
+		cw := lw / float64(maxLen)
 		if len(bc) > 0 {
 			b.color(bc, true)
 		} else {
@@ -249,17 +249,17 @@ func (in *interp) widgetText(b *appBuilder, d *Dict, ft Name, ff int64, m *textM
 		}
 		b.sb.WriteString("0.5 w\n")
 		for i := 1; i < maxLen; i++ {
-			x := inset + float64(i)*cw
+			x := float64(i) * cw
 			b.move(x, inset)
 			b.line(x, lh-inset)
-			b.sb.WriteString("S\n")
 		}
-		base := (lh-sz)/2 + float64(0.22*sz)
+		b.sb.WriteString("S\n")
+		base := float64((lh-sz)/2) + float64(0.22*sz)
 		b.sb.WriteString("BT\n/" + fontName + " " + b.num(sz) + " Tf\n")
 		px, py := 0.0, 0.0
 		for i := 0; i < len(enc) && i < maxLen; i++ {
 			cwid := float64(m.width(enc[i:i+1]) * sz)
-			x := inset + float64(i)*cw + (cw-cwid)/2
+			x := float64(float64(i)*cw) + float64((cw-cwid)/2)
 			b.pt(x, base)
 			b.sb.WriteString(b.num(x-px) + " " + b.num(base-py) + " Td\n" + pdfString(enc[i:i+1]) + " Tj\n")
 			px, py = x, base
@@ -286,7 +286,7 @@ func (in *interp) widgetText(b *appBuilder, d *Dict, ft Name, ff int64, m *textM
 				sz = math.Max(4, (x1-x0)/wd)
 			}
 		}
-		base := (lh-sz)/2 + float64(0.22*sz)
+		base := float64((lh-sz)/2) + float64(0.22*sz)
 		if len(enc) > 0 {
 			b.showLines([][]byte{enc}, m, fontName, sz, x0, x1, base, q, 0)
 		}
@@ -375,7 +375,7 @@ func (in *interp) widgetButton(b *appBuilder, d *Dict, mk *Dict, ff int64, m *te
 			}
 		}
 		b.color(col, false)
-		b.showLines([][]byte{enc}, m, fontName, sz, bw+1, lw-bw-1, (lh-sz)/2+float64(0.22*sz), 1, 0)
+		b.showLines([][]byte{enc}, m, fontName, sz, bw+1, lw-bw-1, float64((lh-sz)/2)+float64(0.22*sz), 1, 0)
 		return
 	}
 	on := false
@@ -395,8 +395,8 @@ func (in *interp) widgetButton(b *appBuilder, d *Dict, mk *Dict, ff int64, m *te
 		ch = caption[:1]
 	}
 	b.color(col, false)
-	cx, cy := lw/2, lh/2
-	r := math.Max(math.Min(lw, lh)/2-bw-1.5, 1)
+	cx, cy := float64(lw/2), float64(lh/2)
+	r := math.Max(float64(math.Min(lw, lh)/2)-bw-1.5, 1)
 	switch ch {
 	case "4":
 		b.move(cx-float64(r*0.7), cy)
@@ -422,13 +422,13 @@ func (in *interp) widgetButton(b *appBuilder, d *Dict, mk *Dict, ff int64, m *te
 		b.line(cx-r, cy)
 		b.sb.WriteString("h\nf\n")
 	case "n":
-		b.rect(cx-r*0.6, cy-r*0.6, r*1.2, r*1.2)
+		b.rect(cx-float64(r*0.6), cy-float64(r*0.6), float64(r*1.2), float64(r*1.2))
 		b.sb.WriteString("f\n")
 	default:
 		b.font("ZaDb", "ZapfDingbats")
 		sz := math.Max(4, float64(0.75*(lh-2*bw)))
 		zm := in.measurer("ZapfDingbats")
-		b.showLines([][]byte{[]byte(ch)}, zm, "ZaDb", sz, bw+1, lw-bw-1, (lh-sz)/2+float64(0.22*sz), 1, 0)
+		b.showLines([][]byte{[]byte(ch)}, zm, "ZaDb", sz, bw+1, lw-bw-1, float64((lh-sz)/2)+float64(0.22*sz), 1, 0)
 	}
 }
 

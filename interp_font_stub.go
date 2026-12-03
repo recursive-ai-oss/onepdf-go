@@ -24,7 +24,6 @@ type stubFont struct {
 	fm      device.Matrix
 	procs   *Dict
 	res     *Dict
-	enc     [256]string
 }
 
 func loadStubFont(d *Document, fd *Dict) (textFont, error) {

@@ -302,7 +302,7 @@ func (in *interp) finalBytes(cs *colorSpace, comps []float64) [4]byte {
 				v = (v - lo) / (hi - lo)
 			}
 		}
-		out[i] = byte(clampF(math.Floor(v*255+0.5), 0, 255))
+		out[i] = byte(clampF(math.Floor(float64(v*255)+0.5), 0, 255))
 	}
 	return out
 }

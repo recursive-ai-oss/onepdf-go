@@ -494,7 +494,7 @@ func (img *SVGImage) applyStyleSheets() error {
 		}
 		all = append(all, n)
 		if n.name == "style" {
-			if t := strings.ToLower(strings.TrimSpace(n.attrs["type"])); t != "" && t != "text/css" {
+			if t := asciiLower(strings.TrimSpace(n.attrs["type"])); t != "" && t != "text/css" {
 				continue
 			}
 			var sb strings.Builder

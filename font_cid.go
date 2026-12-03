@@ -104,7 +104,7 @@ func loadCIDFont(d *Document, font *Dict) (textFont, error) {
 			req.Serif, req.FixedPitch, req.Symbolic = fl&2 != 0, fl&1 != 0, fl&4 != 0
 			req.Italic = fl&64 != 0
 		}
-		if p := findSubstitute(req); p != nil {
+		if p := findSubstitute(d, req); p != nil {
 			f.prog, f.subst = p, true
 		}
 	}

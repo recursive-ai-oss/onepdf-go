@@ -69,7 +69,7 @@ func loadSimpleFont(d *Document, font *Dict, subtype string) (textFont, error) {
 			Italic: flags&64 != 0 || containsFold(f.base, "italic") || containsFold(f.base, "oblique"),
 			Serif:  flags&2 != 0, FixedPitch: flags&1 != 0, Symbolic: flags&4 != 0,
 		}
-		if p := findSubstitute(req); p != nil {
+		if p := findSubstitute(d, req); p != nil {
 			f.prog, f.subst = p, true
 		}
 	}
@@ -317,20 +317,7 @@ func uniName(r int) string {
 }
 
 func (f *simpleFont) substByUnicode(r int) (int, glyphOutline, bool) {
-	tt := f.prog.tt
-	if tt == nil {
-		return -1, glyphOutline{}, false
-	}
-	c := tt.UnicodeCMap()
-	if c == nil {
-		return -1, glyphOutline{}, false
-	}
-	gid := c.Lookup(uint32(r))
-	if gid == 0 {
-		return -1, glyphOutline{}, false
-	}
-	g, ok := f.prog.outlineByGID(gid)
-	return gid, g, ok
+	return f.prog.byUnicode(r)
 }
 
 // ttGID selects the glyph of an embedded TrueType font by the rules of

@@ -46,7 +46,10 @@ type interpConfig struct {
 	generate   bool
 	outlines   bool
 	ocOverride func(group *Dict) (visible, decided bool)
-	rawBase    bool // the output space is default user space itself: no flip, rotation or scale (redaction)
+	// fontShown, when set, hears every code shown (internal: font embedding
+	// finds the codes a document uses).
+	fontShown func(font *Dict, code uint32, run *device.GlyphRun)
+	rawBase   bool // the output space is default user space itself: no flip, rotation or scale (redaction)
 }
 
 // InterpretOption configures Interpret.

@@ -9,6 +9,7 @@ package truetype
 
 import (
 	"errors"
+	"sort"
 
 	"recursiveai.org/go/onepdf/device"
 	"recursiveai.org/go/onepdf/internal/cff"
@@ -82,16 +83,59 @@ func be32(b []byte, o int) int {
 }
 
 // Parse reads an sfnt (or the first font of a collection).
-func Parse(data []byte) (*Font, error) {
-	if len(data) < 12 {
+func Parse(data []byte) (*Font, error) { return ParseFace(data, 0) }
+
+// NumFaces returns the number of fonts in a collection, 1 for a plain sfnt.
+func NumFaces(data []byte) int {
+	if len(data) >= 16 && string(data[:4]) == "ttcf" {
+		return min(be32(data, 8), 1024)
+	}
+	return 1
+}
+
+// Table returns the raw bytes of a table, nil when the font has none. The
+// slice aliases the font data.
+func (f *Font) Table(tag string) []byte { return f.tab(tag) }
+
+// Tags returns the tags of the font's tables in alphabetical order.
+func (f *Font) Tags() []string {
+	out := make([]string, 0, len(f.tables))
+	for t := range f.tables {
+		out = append(out, t)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// GlyphData returns the raw glyf record of a glyph, nil for an empty or
+// out-of-range glyph. The slice aliases the font data.
+func (f *Font) GlyphData(gid int) []byte {
+	if gid < 0 || gid >= f.NumGlyphs {
+		return nil
+	}
+	return f.glyphData(gid)
+}
+
+// NumHMetrics returns the number of full entries in the hmtx table.
+func (f *Font) NumHMetrics() int { return f.numHMetrics }
+
+// ParseFace reads font number face of a collection; a plain sfnt has only
+// face 0.
+func ParseFace(data []byte, face int) (*Font, error) {
+	if len(data) < 12 || face < 0 {
 		return nil, ErrFormat
 	}
 	base := 0
 	if string(data[:4]) == "ttcf" {
-		base = be32(data, 12)
+		if face >= NumFaces(data) || 12+face*4+4 > len(data) {
+			return nil, ErrFormat
+		}
+		base = be32(data, 12+face*4)
 		if base <= 0 || base+12 > len(data) {
 			return nil, ErrFormat
 		}
+	} else if face != 0 {
+		return nil, ErrFormat
 	}
 	switch string(data[base : base+4]) {
 	case "\x00\x01\x00\x00", "true", "OTTO", "typ1":

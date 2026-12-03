@@ -1,7 +1,5 @@
 package truetype
 
-import ()
-
 // CMap is one subtable of the cmap table (OpenType cmap).
 type CMap struct {
 	PlatformID, EncodingID int
@@ -231,10 +229,24 @@ func (c *CMap) ReverseUnicode(maxGlyph int) map[int]uint32 {
 
 func (f *Font) readPost() {
 	t := f.tab("post")
-	if len(t) < 34 {
+	if len(t) < 32 {
 		return
 	}
-	if be32(t, 0) != 0x00020000 {
+	switch be32(t, 0) {
+	case 0x00010000:
+		n := min(f.NumGlyphs, len(macGlyphNames))
+		f.setGlyphNames(func(g int) string {
+			if g < n {
+				return macGlyphNames[g]
+			}
+			return ""
+		}, n)
+		return
+	case 0x00020000:
+	default:
+		return
+	}
+	if len(t) < 34 {
 		return
 	}
 	n := be16(t, 32)
@@ -251,21 +263,27 @@ func (f *Font) readPost() {
 		custom = append(custom, string(t[p:p+l]))
 		p += l
 	}
+	f.setGlyphNames(func(g int) string {
+		idx := be16(t, 34+g*2)
+		switch {
+		case idx >= 258 && idx-258 < len(custom):
+			return custom[idx-258]
+		case idx < 258:
+			return macGlyphNames[idx]
+		}
+		return ""
+	}, n)
+}
+
+func (f *Font) setGlyphNames(name func(g int) string, n int) {
 	f.glyphNames = make([]string, n)
 	f.nameToGID = make(map[string]int, n)
 	for g := 0; g < n; g++ {
-		idx := be16(t, 34+g*2)
-		var name string
-		switch {
-		case idx >= 258 && idx-258 < len(custom):
-			name = custom[idx-258]
-		case idx >= 3 && idx < len(macGlyphNames):
-			name = macGlyphNames[idx]
-		}
-		f.glyphNames[g] = name
-		if name != "" {
-			if _, dup := f.nameToGID[name]; !dup {
-				f.nameToGID[name] = g
+		nm := name(g)
+		f.glyphNames[g] = nm
+		if nm != "" {
+			if _, dup := f.nameToGID[nm]; !dup {
+				f.nameToGID[nm] = g
 			}
 		}
 	}

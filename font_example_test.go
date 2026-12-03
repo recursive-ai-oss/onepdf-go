@@ -12,8 +12,11 @@ import (
 // the widths the file states.
 type lendFont struct{ program []byte }
 
-func (p lendFont) FindFont(req onepdf.FontRequest) ([]byte, bool) {
-	return p.program, req.Standard14 != ""
+func (p lendFont) FindFont(req onepdf.FontRequest) (*onepdf.Substitute, bool) {
+	if req.Standard14 == "" {
+		return nil, false
+	}
+	return &onepdf.Substitute{Name: "lent", Data: p.program}, true
 }
 
 func ExampleRegisterFontProvider() {

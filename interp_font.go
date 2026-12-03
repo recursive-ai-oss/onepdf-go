@@ -38,6 +38,7 @@ type fontEntry struct {
 	dev   *device.Font
 	dict  *Dict
 	type3 bool
+	res   string // the resource name the font was selected by
 }
 
 // fontFor loads the font dictionary fd, once per dictionary and resource name.
@@ -55,7 +56,7 @@ func (in *interp) fontFor(fd *Dict, resName string) *fontEntry {
 		in.warn("font %q could not be loaded: %v", resName, err)
 		return nil
 	}
-	fe := &fontEntry{tf: tf, dict: fd}
+	fe := &fontEntry{tf: tf, dict: fd, res: resName}
 	fe.dev = &device.Font{Name: resName}
 	if n, ok := fd.Name("BaseFont"); ok {
 		fe.dev.BaseFont = string(n)

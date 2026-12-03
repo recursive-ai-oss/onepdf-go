@@ -1,0 +1,168 @@
+package onepdf
+
+import (
+	"fmt"
+	"sync"
+)
+
+// embeddedFont is a font program a content builder draws with: a Type 0 font
+// with Identity-H whose two-byte codes are glyph indexes of the program. The
+// program is cut down to the glyphs drawn when the document is saved (or the
+// writer finishes), so the font dictionary's number is reserved when the font
+// is added and the objects are written later.
+type embeddedFont struct {
+	owner any
+	ref   Ref
+	file  *FontFile
+
+	mu    sync.Mutex
+	emb   *FontEmbedder
+	dirty bool
+}
+
+func newEmbeddedFont(owner any, file *FontFile, opts []EmbedOption) (*embeddedFont, error) {
+	if file != nil && file.kind == FontCFF {
+		// A bare CFF program has no character map to draw text through.
+		return nil, fmt.Errorf("%w: a bare CFF program cannot be drawn with; use an OpenType font", ErrFormat)
+	}
+	emb, err := NewFontEmbedder(file, opts...)
+	if err != nil {
+		return nil, err
+	}
+	f := &embeddedFont{owner: owner, file: file, emb: emb, dirty: true}
+	// .notdef is always in the program.
+	emb.text[0] = ""
+	return f, nil
+}
+
+// AddFont embeds a font program for drawing: the document keeps the program
+// whole or, by default, only the glyphs the builders draw, cut down when the
+// document is saved. Text is not shaped; characters map to glyphs through the
+// program's Unicode cmap, and a glyph run (ContentBuilder.DrawGlyphRun) names
+// glyphs directly. The font is written as a Type 0 font with Identity-H,
+// /W and /ToUnicode.
+//
+// The options are those of NewFontEmbedder: WithSubsetting, WithBaseFontName
+// and WithIgnoreEmbeddingRestrictions. A program whose fsType forbids
+// embedding is refused with a FontEmbedError (reason
+// EmbedProgramForbidsEmbedding) unless the last option is given. The document
+// needs WithEditing. A bare CFF program has no character map and is ErrFormat.
+func (d *Document) AddFont(file *FontFile, opts ...EmbedOption) (CreatedFont, error) {
+	if err := d.editCheck(d.newest); err != nil {
+		return nil, err
+	}
+	f, err := newEmbeddedFont(d, file, opts)
+	if err != nil {
+		return nil, err
+	}
+	if f.ref, err = d.AddObject(NewDict()); err != nil {
+		return nil, err
+	}
+	d.createFinisher(func() error { return f.write(docEmbedHost{d}) })
+	return f, nil
+}
+
+// AddFont embeds a font program for drawing; see Document.AddFont. The font
+// is written when Finish is called, after the last page.
+func (w *DocumentWriter) AddFont(file *FontFile, opts ...EmbedOption) (CreatedFont, error) {
+	if err := w.check(); err != nil {
+		return nil, err
+	}
+	f, err := newEmbeddedFont(w, file, opts)
+	if err != nil {
+		return nil, err
+	}
+	if f.ref, err = w.alloc(); err != nil {
+		return nil, err
+	}
+	w.fontFinishers = append(w.fontFinishers, func() error { return f.write(writerEmbedHost{w}) })
+	return f, nil
+}
+
+type writerEmbedHost struct{ w *DocumentWriter }
+
+func (h writerEmbedHost) embedAdd(o Object) (Ref, error) { return h.w.emit(o) }
+func (h writerEmbedHost) embedPut(r Ref, o Object) error { return h.w.writeObject(r, o) }
+
+// write puts the font's objects into the host when the glyphs drawn since the
+// last write changed.
+func (f *embeddedFont) write(h embedHost) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.dirty {
+		return nil
+	}
+	if _, err := f.emb.write(h, f.ref); err != nil {
+		return err
+	}
+	f.dirty = false
+	return nil
+}
+
+func (f *embeddedFont) BaseFontName() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.emb.fontBaseName(f.emb.fontGlyphList(), f.emb.cfg.subset && f.file.AllowsSubsetting())
+}
+
+func (f *embeddedFont) Ascent() float64  { return f.file.Ascent() }
+func (f *embeddedFont) Descent() float64 { return f.file.Descent() }
+func (f *embeddedFont) fontOwner() any   { return f.owner }
+func (f *embeddedFont) fontRef() Ref     { return f.ref }
+
+// glyphFor is the glyph that shows r, 0 (.notdef) when the program has none.
+func (f *embeddedFont) glyphFor(r rune) int {
+	return f.file.GlyphForUnicode(int(r))
+}
+
+func (f *embeddedFont) MeasureText(text string, size float64) float64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var sum float64
+	for _, r := range text {
+		if r < 32 || r == 0x7f {
+			continue
+		}
+		sum += f.emb.Advance(f.glyphFor(r))
+	}
+	return sum / 1000 * size
+}
+
+func (f *embeddedFont) encodeRune(r rune, note func(string)) ([]byte, float64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	g := f.glyphFor(r)
+	if g == 0 && note != nil {
+		note(fmt.Sprintf("character U+%04X has no glyph in %s; drawn as .notdef", r, f.file.PostScriptName()))
+	}
+	if g != 0 {
+		f.use(g, string(r))
+	} else {
+		f.use(0, "")
+	}
+	return []byte{byte(g >> 8), byte(g)}, f.emb.Advance(g) / 1000
+}
+
+// use records a glyph shown; the font is rewritten at the next save if it is new.
+func (f *embeddedFont) use(g int, text string) (mapped bool) {
+	old, seen := f.emb.text[g]
+	if !seen || (old == "" && text != "") {
+		f.emb.text[g] = text
+		f.dirty = true
+	}
+	return text != "" && f.emb.text[g] == text
+}
+
+func (f *embeddedFont) encodeGlyph(gid int, text string) ([]byte, bool, error) {
+	if gid < 0 || gid >= f.file.GlyphCount() {
+		return nil, false, argErr("glyph %d is not in the font (it has %d)", gid, f.file.GlyphCount())
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	mapped := f.use(gid, text)
+	return []byte{byte(gid >> 8), byte(gid)}, mapped, nil
+}
+
+// isSpace is false: word spacing applies to a single-byte code 32 only (ISO
+// 32000-2 9.3.3), and these codes have two bytes.
+func (f *embeddedFont) isSpace([]byte) bool { return false }

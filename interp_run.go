@@ -58,6 +58,7 @@ type interp struct {
 	gs        gstate
 	stack     []frame
 	clipDepth int
+	ocNames   []string       // names of the optional content groups around the operator, kept while an observer watches
 	obs       interpObserver // watches the operators and what they draw; nil outside redaction
 	src       streamSrc      // what the next runStream call executes, set by its caller for obs
 	ops       int

@@ -162,6 +162,9 @@ func (in *interp) showString(s *stream, b []byte) {
 			n = 1
 		}
 		i += n
+		if in.cfg.fontShown != nil {
+			in.cfg.fontShown(fe.dict, code, run)
+		}
 		w0, w1 := tf.advance(code)
 		gl := tf.glyph(code)
 		gl.Code = code

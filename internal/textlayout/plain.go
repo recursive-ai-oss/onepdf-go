@@ -185,9 +185,8 @@ func (c *layoutClass) gridText(o *Options) string {
 	for li := range c.lines {
 		ln := &c.lines[li]
 		fr := frag{items: ln.items}
-		var ws []visWord
 		// Words of the whole line, with their start along the line.
-		ws = c.fragWords(&fr, false)
+		ws := c.fragWords(&fr, false)
 		if len(ws) == 0 {
 			continue
 		}

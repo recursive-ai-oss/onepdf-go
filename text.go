@@ -166,18 +166,20 @@ type TextBlock struct {
 	Lines  []TextLine
 }
 
-func rectFrom(b [4]float64) device.Rect { return device.Rect{X0: b[0], Y0: b[1], X1: b[2], Y1: b[3]} }
+func textRectFrom(b [4]float64) device.Rect {
+	return device.Rect{X0: b[0], Y0: b[1], X1: b[2], Y1: b[3]}
+}
 
 func blockFrom(b *textlayout.Block) TextBlock {
-	out := TextBlock{Role: TextRole(b.Role), Table: b.Table, Bounds: rectFrom(b.Bounds)}
+	out := TextBlock{Role: TextRole(b.Role), Table: b.Table, Bounds: textRectFrom(b.Bounds)}
 	out.Lines = make([]TextLine, len(b.Lines))
 	for i := range b.Lines {
 		l := &b.Lines[i]
-		tl := TextLine{RTL: l.RTL, Vertical: l.Vertical, Bounds: rectFrom(l.Bounds), CellStarts: l.Cells, text: l.Text()}
+		tl := TextLine{RTL: l.RTL, Vertical: l.Vertical, Bounds: textRectFrom(l.Bounds), CellStarts: l.Cells, text: l.Text()}
 		tl.Words = make([]TextWord, len(l.Words))
 		for j := range l.Words {
 			w := &l.Words[j]
-			tl.Words[j] = TextWord{Text: w.Text, Bounds: rectFrom(w.Bounds), Visible: w.Visible, Glyphs: w.Glyphs}
+			tl.Words[j] = TextWord{Text: w.Text, Bounds: textRectFrom(w.Bounds), Visible: w.Visible, Glyphs: w.Glyphs}
 		}
 		out.Lines[i] = tl
 	}

@@ -83,6 +83,10 @@ func (e *Engine) chainFor(st *TextStyle) (*chainEntry, error) {
 	for i, f := range faces {
 		fs[i] = f.Font
 	}
+	if faces[0].Standard != "" {
+		faces = faces[:1] // a standard font takes no fallback
+		fs = fs[:1]
+	}
 	ce := &chainEntry{faces: faces, chain: onefont.NewFallbackChain(fs...)}
 	e.chains[key] = ce
 	return ce, nil
@@ -281,6 +285,11 @@ func (e *Engine) Shape(p *Paragraph) (*Shaped, error) {
 	keys := map[string]int{}
 	for i := range p.Spans {
 		st := base.merge(&p.Spans[i].Style)
+		if st.Palette != nil {
+			if err := st.Palette.validate(); err != nil {
+				return nil, err
+			}
+		}
 		st.finish()
 		sp.styles[i] = st
 		k := groupKey(&st)
@@ -500,6 +509,18 @@ func featureList(st *TextStyle, extra string) []onefont.Feature {
 	return fs
 }
 
+// standardOff switches off the features a standard font does not have:
+// kerning and ligatures.
+func standardOff() []onefont.Feature {
+	var fs []onefont.Feature
+	for _, t := range []string{"kern", "liga", "clig", "calt"} {
+		if tag, err := onefont.ParseTag(t); err == nil {
+			fs = append(fs, onefont.Feature{Tag: tag, Value: 0})
+		}
+	}
+	return fs
+}
+
 func padTag(s string) string {
 	for len(s) < 4 {
 		s += " "
@@ -576,7 +597,9 @@ func (e *Engine) shapePiece(sp *Shaped, hs, a, b, si int, level uint8) error {
 				}
 			}
 		default:
-			if len(st.Features) > 0 {
+			if face.Standard != "" {
+				opts = append(opts, onefont.WithFeatures(append(standardOff(), featureList(st, "")...)...))
+			} else if len(st.Features) > 0 {
 				opts = append(opts, onefont.WithFeatures(featureList(st, "")...))
 			}
 			if err := e.shaper.Shape(&e.run, sub, face.Font, opts...); err != nil {

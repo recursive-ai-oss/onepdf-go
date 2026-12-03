@@ -481,6 +481,9 @@ func (w *DocumentWriter) finishBody() error {
 	if err := w.flushLeaf(); err != nil {
 		return err
 	}
+	if err := w.cfg.prefs.check(len(w.pageRefs)); err != nil {
+		return err
+	}
 	cat := NewDict()
 	cat.Set("Type", Name("Catalog"))
 	cat.Set("Pages", w.root)
@@ -527,6 +530,31 @@ func (w *DocumentWriter) finishBody() error {
 	return w.writeXRef()
 }
 
+// check refuses preferences the file cannot hold: fewer than one copy, an unknown name, or print page ranges
+// that are empty, outside the pages, descending or overlapping (ISO 32000-2 Table 147).
+func (p ViewerPreferences) check(pages int) error {
+	if p.NumCopies.Valid && p.NumCopies.Value < 1 {
+		return argErr("NumCopies must be at least 1, got %d", p.NumCopies.Value)
+	}
+	if s := p.PrintScaling; s.Valid && s.Value != PrintScalingNone && s.Value != PrintScalingAppDefault {
+		return argErr("unknown PrintScaling %q", s.Value)
+	}
+	if s := p.Duplex; s.Valid && s.Value != DuplexSimplex && s.Value != DuplexFlipShortEdge && s.Value != DuplexFlipLongEdge {
+		return argErr("unknown Duplex %q", s.Value)
+	}
+	prev := 0
+	for _, r := range p.PrintPageRange {
+		if r[0] < 1 || r[1] < r[0] || r[1] > pages {
+			return argErr("print page range %d-%d is empty or outside the %d pages", r[0], r[1], pages)
+		}
+		if r[0] <= prev {
+			return argErr("print page ranges must ascend and not overlap")
+		}
+		prev = r[1]
+	}
+	return nil
+}
+
 func (p ViewerPreferences) dict(displayTitle bool) *Dict {
 	d := NewDict()
 	bo := func(k string, v Opt[bool]) {
@@ -553,6 +581,14 @@ func (p ViewerPreferences) dict(displayTitle bool) *Dict {
 	}
 	if p.NumCopies.Valid && p.NumCopies.Value > 0 {
 		d.Set("NumCopies", Int(p.NumCopies.Value))
+	}
+	if len(p.PrintPageRange) > 0 {
+		a := NewArray()
+		for _, r := range p.PrintPageRange {
+			a.Append(Int(r[0]))
+			a.Append(Int(r[1]))
+		}
+		d.Set("PrintPageRange", a)
 	}
 	for _, e := range []struct {
 		k string

@@ -92,15 +92,15 @@ func ExampleDocument_Render() {
 	}
 	// Output:
 	// page 1 (1)
-	//   "1/2" at y=48
 	//   "one" at y=18
 	//   "two" at y=28
 	//   "three" at y=38
+	//   "1/2" at y=48
 	// page 2 (2)
-	//   "2/2" at y=48
 	//   "four" at y=18
 	//   "five" at y=28
 	//   "six" at y=38
+	//   "2/2" at y=48
 }
 
 func ExampleTable() {

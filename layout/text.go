@@ -1,6 +1,9 @@
 package layout
 
-import "sort"
+import (
+	"fmt"
+	"sort"
+)
 
 // TextBlock is the paragraph element: styled inline text that fills the width
 // it is offered and splits over pages between lines, by the widow and orphan
@@ -142,6 +145,7 @@ func textPiece(ctx *Context, c Constraint, t *TextBlock, sp *Shaped, pl *Paragra
 		first, rest = pl.Split(k)
 	}
 	node := &Node{W: w, H: first.Height, Name: "Text", Tag: ctx.paraTag(t)}
+	node.Text = first.words()
 	node.Paint = func(cv Canvas, d *DrawState, x, y float64) { first.Draw(cv, x, y, 0, len(first.Lines)) }
 	if rest == nil {
 		delete(ctx.texts, t)
@@ -352,7 +356,10 @@ func (t Tagged) Layout(ctx *Context, c Constraint) Result {
 	tag := t.tag
 	if tag == nil {
 		if tag = ctx.newTag(t.Role); tag != nil {
-			tag.Alt, tag.Lang = t.Alt, t.Lang
+			tag.Alt = t.Alt
+			if t.Lang != "" {
+				tag.Lang = t.Lang
+			}
 		}
 	}
 	ctx.noPara++
@@ -370,6 +377,75 @@ func (t Tagged) Layout(ctx *Context, c Constraint) Result {
 // MinMax implements [MinMaxer].
 func (t Tagged) MinMax(ctx *Context) (float64, float64) { return ctx.minMax("Tagged", -1, t.Child) }
 func (t Tagged) keepWithNext() bool                     { return isKeepWithNext(t.Child) }
+
+// Language sets the language, a BCP 47 tag, of the structure elements made
+// inside it. It adds no element of its own; the tag is left out of an element
+// when it equals the document language.
+type Language struct {
+	Tag   string
+	Child Element
+}
+
+// Layout implements [Element].
+func (l Language) Layout(ctx *Context, c Constraint) Result {
+	prev := ctx.lang
+	ctx.lang = l.Tag
+	r := ctx.Layout("Language", -1, l.Child, c)
+	ctx.lang = prev
+	if r.Next != nil {
+		r.Next = Language{l.Tag, r.Next}
+	}
+	return r
+}
+
+// MinMax implements [MinMaxer].
+func (l Language) MinMax(ctx *Context) (float64, float64) { return ctx.minMax("Language", -1, l.Child) }
+func (l Language) keepWithNext() bool                     { return isKeepWithNext(l.Child) }
+
+// StructureGroups are the grouping types [Group] takes (ISO 32000-2 14.8.4.3).
+// Aside, FENote and Title exist in PDF 2.0 only, so a PDF/UA-1 save refuses
+// them.
+var StructureGroups = []string{"Div", "Part", "Sect", "BlockQuote", "Aside", "FENote", "Title"}
+
+// Group wraps its child in a grouping structure element of the given Type.
+// The paragraphs, lists and tables inside keep their own elements and become
+// the group's children. An unknown Type is an error wrapping [ErrInvalid].
+type Group struct {
+	Type  string
+	Child Element
+
+	tag *Tag
+}
+
+// Layout implements [Element].
+func (g Group) Layout(ctx *Context, c Constraint) Result {
+	tag := g.tag
+	if tag == nil {
+		if !containsStr(StructureGroups, g.Type) {
+			ctx.Fail(fmt.Errorf("%w: unknown structure group %q", ErrInvalid, g.Type))
+			return Result{Status: NoFit}
+		}
+		tag = ctx.newTag(g.Type)
+	}
+	if g.Type == "Title" {
+		ctx.noPara++ // the title's own text is its content
+	}
+	r := ctx.Layout("Group", -1, g.Child, c)
+	if g.Type == "Title" {
+		ctx.noPara--
+	}
+	if r.Node != nil && tag != nil {
+		r.Node = &Node{W: r.W, H: r.H, Tag: tag, Children: []*Node{r.Node}, Name: "Group"}
+	}
+	if r.Next != nil {
+		r.Next = Group{g.Type, r.Next, tag}
+	}
+	return r
+}
+
+// MinMax implements [MinMaxer].
+func (g Group) MinMax(ctx *Context) (float64, float64) { return ctx.minMax("Group", -1, g.Child) }
+func (g Group) keepWithNext() bool                     { return isKeepWithNext(g.Child) }
 
 func containsStr(l []string, s string) bool {
 	for _, x := range l {

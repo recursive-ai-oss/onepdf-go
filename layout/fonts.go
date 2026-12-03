@@ -33,15 +33,26 @@ type OverflowError struct {
 	Path           string
 	AvailW, AvailH float64
 	NeedW, NeedH   float64
+	// Reason, when set, says why the element could not be placed other than
+	// being too big, for example that it cannot split over pages.
+	Reason error
 }
 
 func (e *OverflowError) Error() string {
+	if e.Reason != nil {
+		return fmt.Sprintf("layout: %s does not fit: %v", e.Path, e.Reason)
+	}
 	return fmt.Sprintf("layout: %s does not fit: offered %.2f x %.2f pt, needs %.2f x %.2f pt",
 		e.Path, e.AvailW, e.AvailH, e.NeedW, e.NeedH)
 }
 
 // Unwrap lets errors.Is(err, ErrOverflow) match.
-func (e *OverflowError) Unwrap() error { return ErrOverflow }
+func (e *OverflowError) Unwrap() []error {
+	if e.Reason != nil {
+		return []error{ErrOverflow, e.Reason}
+	}
+	return []error{ErrOverflow}
+}
 
 // FontFace is a registered font: the parsed face plus the properties styles
 // select by.
@@ -56,6 +67,12 @@ type FontFace struct {
 	Font  *onefont.Face
 	Data  []byte
 	Index int
+
+	// Standard is the PDF base font name ("Helvetica-Bold") of a face added by
+	// [Fonts.AddStandard]; empty for every other face. Text in a standard face
+	// is unshaped: no kerning, no ligatures, no fallback, and a PDF writer
+	// shows it with the standard font instead of embedding one.
+	Standard string
 
 	id int
 
@@ -140,6 +157,19 @@ func (f *Fonts) Add(data []byte, spec FontSpec) (*FontFace, error) {
 	}
 	f.faces = append(f.faces, ff)
 	return ff, nil
+}
+
+// AddStandard registers one of the PDF standard fonts under family, with the
+// weight and italic flag of measure, the face whose advances it takes: use a
+// metric-compatible face (Liberation Sans for Helvetica, Serif for Times,
+// Mono for Courier). baseFont is the standard name, such as "Times-Roman".
+// Text in the face is unshaped and a PDF writer does not embed it.
+func (f *Fonts) AddStandard(family, baseFont string, measure *FontFace) *FontFace {
+	ff := *measure
+	ff.Family, ff.Standard, ff.id = family, baseFont, len(f.faces)
+	ff.colr = colorState{}
+	f.faces = append(f.faces, &ff)
+	return &ff
 }
 
 // Faces returns the registered faces in registration order.

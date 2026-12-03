@@ -10,13 +10,26 @@ import (
 // Size is a page size in points.
 type Size struct{ W, H float64 }
 
-// Common page sizes (portrait, in points).
+// Common page sizes (portrait, in points). ISO sizes are exact millimetre
+// conversions (1 pt = 1/72 in); the US sizes are whole inches.
 var (
-	A4     = Size{595.2756, 841.8898}
-	A5     = Size{419.5276, 595.2756}
-	Letter = Size{612, 792}
-	Legal  = Size{612, 1008}
+	A0        = mmSize(841, 1189)
+	A1        = mmSize(594, 841)
+	A2        = mmSize(420, 594)
+	A3        = mmSize(297, 420)
+	A4        = mmSize(210, 297)
+	A5        = mmSize(148, 210)
+	A6        = mmSize(105, 148)
+	B4        = mmSize(250, 353)
+	B5        = mmSize(176, 250)
+	Letter    = Size{612, 792}
+	Legal     = Size{612, 1008}
+	Tabloid   = Size{792, 1224}
+	Executive = Size{522, 756}
 )
+
+// mmSize converts millimetres to points.
+func mmSize(w, h float64) Size { return Size{float64(w * 72 / 25.4), float64(h * 72 / 25.4)} }
 
 // Section is a run of pages with one size, margin and set of repeated
 // content. Each section starts on a new page.
@@ -103,6 +116,10 @@ type Run struct {
 func (d *Document) Start() *Run {
 	eng := NewEngine(d.Fonts)
 	eng.Defaults = d.DefaultStyle
+	if eng.Defaults.Palette == nil && d.Options.ColorPalette != PaletteDefault {
+		p := d.Options.ColorPalette
+		eng.Defaults.Palette = &p
+	}
 	r := &Run{doc: d, ctx: NewContext(eng, d.Options), secTot: make([]int, len(d.Sections))}
 	r.ctx.resolve = d.ResolveContents
 	return r
@@ -250,6 +267,7 @@ func (r *Run) pages() iter.Seq2[*Page, error] {
 					}
 				}
 				fh := 0.0
+				var footerNode *Node
 				if f := pick(sec.FirstFooter, sec.EvenFooter, sec.Footer); f != nil {
 					// Measure at the top to learn the height, then move.
 					nb := len(page.roots)
@@ -258,12 +276,16 @@ func (r *Run) pages() iter.Seq2[*Page, error] {
 						return
 					}
 					if len(page.roots) > nb {
-						page.roots[nb].Y = size.H - mb - fh
+						// Drawn after the content, so reading order is header, body, footer.
+						footerNode = page.roots[nb]
+						footerNode.Y = size.H - mb - fh
+						page.roots = page.roots[:nb]
 					}
 				}
 				contentH := size.H - mt - mb - hh - fh
 				if contentH <= 0 {
-					ctx.Fail(fmt.Errorf("%w: header and footer leave no room for content on a %.2f pt page", ErrInvalid, size.H))
+					ctx.Fail(&OverflowError{Path: ctx.pathString() + " > Header", AvailW: cw, AvailH: size.H - mt - mb, NeedW: cw, NeedH: hh + fh,
+						Reason: fmt.Errorf("header and footer leave no room for content on a %.2f pt page", size.H)})
 					fail()
 					return
 				}
@@ -282,6 +304,9 @@ func (r *Run) pages() iter.Seq2[*Page, error] {
 					res.Node.X += ml
 					res.Node.Y += mt + hh
 					page.roots = append(page.roots, res.Node)
+				}
+				if footerNode != nil {
+					page.roots = append(page.roots, footerNode)
 				}
 				ctx.repeat = secPage > 0
 				if !full("Foreground", sec.Foreground, ArtifactBackground) {

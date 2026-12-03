@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"unicode/utf8"
 
 	"recursiveai.org/go/onepdf"
@@ -17,6 +18,7 @@ type pdfConfig struct {
 	title, author, subject, keywords, creator string
 	language                                  string
 	tagged                                    bool
+	prefs                                     *onepdf.ViewerPreferences
 	writer                                    []onepdf.WriterOption
 }
 
@@ -48,6 +50,16 @@ func WithCreator(s string) PDFOption { return func(c *pdfConfig) { c.creator = s
 // WithLanguage sets the document language, a BCP 47 tag, written as the
 // catalog's /Lang.
 func WithLanguage(tag string) PDFOption { return func(c *pdfConfig) { c.language = tag } }
+
+// WithViewerPreferences sets the catalog's viewer preferences. Preferences
+// given through [WithWriterOptions] replace these. Print page ranges are
+// checked against the page count when the file is finished. When the
+// document has a title and the preferences do not say otherwise, the viewer
+// is asked to show the title (/DisplayDocTitle), as ISO 14289-1 7.1 requires
+// of tagged documents.
+func WithViewerPreferences(p onepdf.ViewerPreferences) PDFOption {
+	return func(c *pdfConfig) { c.prefs = &p }
+}
 
 // WithTagging turns the structure tree on or off. It is on by default: the
 // output is a tagged PDF whose structure follows the element tree, and
@@ -105,6 +117,12 @@ func pdfWriterOptions(cfg pdfConfig) []onepdf.WriterOption {
 	var o []onepdf.WriterOption
 	if cfg.language != "" {
 		o = append(o, onepdf.WithWriterLanguage(cfg.language))
+	}
+	if cfg.title != "" {
+		o = append(o, onepdf.WithWriterDisplayTitle())
+	}
+	if cfg.prefs != nil {
+		o = append(o, onepdf.WithWriterViewerPreferences(*cfg.prefs))
 	}
 	return append(o, cfg.writer...)
 }
@@ -252,6 +270,14 @@ func (t *PDFTarget) font(f *FontFace) (onepdf.CreatedFont, error) {
 	if cf, ok := t.fonts[f]; ok {
 		return cf, nil
 	}
+	if f.Standard != "" {
+		cf, err := t.w.AddStandardFont(f.Standard)
+		if err != nil {
+			return nil, err
+		}
+		t.fonts[f] = cf
+		return cf, nil
+	}
 	file, err := onepdf.OpenFontFile(f.Data, f.Index)
 	if err != nil {
 		return nil, err
@@ -310,9 +336,16 @@ func (t *PDFTarget) structNode(tag *Tag, parent *onepdf.StructNode) *onepdf.Stru
 		parent = t.root
 	}
 	o := onepdf.StructureOptions{Alt: tag.Alt, Lang: tag.Lang}
+	if o.Lang == t.cfg.language {
+		o.Lang = "" // inherited from the catalog
+	}
 	switch tag.Role {
 	case "TH":
 		o.Attributes = onepdf.TableHeaderAttributes(tag.Scope, tag.ColSpan, tag.RowSpan)
+	case "L":
+		if tag.ListNumbering != "" {
+			o.Attributes = onepdf.ListAttributes(tag.ListNumbering)
+		}
 	case "TD":
 		if tag.ColSpan > 1 || tag.RowSpan > 1 {
 			o.Attributes = onepdf.TableAttributes(tag.ColSpan, tag.RowSpan)
@@ -414,6 +447,10 @@ func (c *pdfCanvas) GlyphRun(r *GlyphRun) {
 		return
 	}
 	c.ensure()
+	if r.Font.Standard != "" {
+		c.standardRun(r, f)
+		return
+	}
 	// Cluster indexes are UTF-16 offsets into the text.
 	u16 := make([]int, len(r.Text)+1)
 	n := 0
@@ -455,6 +492,11 @@ func (c *pdfCanvas) GlyphRun(r *GlyphRun) {
 	}
 	c.p.SetFont(f, r.Size)
 	c.p.SetFillRGB(unit(r.Color.R), unit(r.Color.G), unit(r.Color.B))
+	if r.Layer {
+		// A further colour layer repeats glyphs already shown; it adds no text.
+		c.p.BeginSpan(onepdf.SpanOptions{NoText: true})
+		defer c.p.EndMarkedContent()
+	}
 	c.p.ShowGlyphRun(r.Glyphs[0].X, c.y(r.Y), gl, r.Text)
 }
 
@@ -760,6 +802,10 @@ func (c *pdfCanvas) Link(r Rect, l Link) {
 	area := onepdf.NewRect(r.X, c.y(r.Y+r.H), r.X+r.W, c.y(r.Y))
 	var elem *onepdf.StructNode
 	if c.t.tagged && len(c.art) == 0 {
+		if n := len(c.tags); n > 0 && c.tags[n-1].Role == "Link" && c.nodes[n-1] != nil {
+			// A Linked element made this Link; the annotation joins it.
+			elem = c.nodes[n-1]
+		}
 		var parent *onepdf.StructNode
 		for i := len(c.nodes) - 1; i >= 0; i-- {
 			if c.nodes[i] != nil {
@@ -770,7 +816,7 @@ func (c *pdfCanvas) Link(r Rect, l Link) {
 		if parent == nil {
 			parent = c.t.root
 		}
-		if parent != nil {
+		if parent != nil && elem == nil {
 			n, err := c.t.w.BeginStructureElementUnder(parent, "Link", onepdf.StructureOptions{})
 			if err == nil {
 				elem = n
@@ -811,4 +857,26 @@ func (c *pdfCanvas) Bookmark(title string, level int, x, y float64) {
 	}
 	c.t.prevBM++
 	c.t.bmLvl = lvl
+}
+
+// standardRun shows a run set in a standard font. The font is not embedded,
+// so the text itself is shown, at the glyph positions of the layout: as one
+// string when the font's own widths agree with them, otherwise cluster by
+// cluster.
+func (c *pdfCanvas) standardRun(r *GlyphRun, f onepdf.CreatedFont) {
+	c.p.SetFont(f, r.Size)
+	c.p.SetFillRGB(unit(r.Color.R), unit(r.Color.G), unit(r.Color.B))
+	if r.Layer || r.Text == "" {
+		return
+	}
+	last := r.Glyphs[len(r.Glyphs)-1]
+	if math.Abs(f.MeasureText(r.Text, r.Size)-(last.X+last.Advance-r.Glyphs[0].X)) < 0.02 {
+		c.p.DrawText(r.Text, r.Glyphs[0].X, c.y(r.Y))
+		return
+	}
+	for _, cl := range r.Clusters {
+		if cl.GlyphStart < len(r.Glyphs) && cl.TextStart <= cl.TextEnd && cl.TextEnd <= len(r.Text) {
+			c.p.DrawText(r.Text[cl.TextStart:cl.TextEnd], r.Glyphs[cl.GlyphStart].X, c.y(r.Y))
+		}
+	}
 }

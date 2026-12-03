@@ -244,6 +244,10 @@ type Tag struct {
 	Lang string
 	// Scope is "Column", "Row" or "" for a table header cell.
 	Scope string
+	// ListNumbering is the /ListNumbering of an "L" element: "Decimal",
+	// "UpperRoman", "LowerRoman", "UpperAlpha", "LowerAlpha", "Ordered",
+	// "Disc" or "Unordered".
+	ListNumbering string
 	// ColSpan and RowSpan are set when above 1 for table cells.
 	ColSpan, RowSpan int
 	// Parent is the tag this one nests in, when the engine knows it; the

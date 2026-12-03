@@ -10,8 +10,11 @@ import (
 // asked to.
 var errNoSplit = errors.New("layout: element cannot be split over pages")
 
-func noSplit(ctx *Context, what string) {
-	ctx.Fail(fmt.Errorf("%w: %s (%w): content inside it needs a page break at %s", ErrOverflow, what, errNoSplit, ctx.pathString()))
+// noSplit records the refusal of an element whose content asks for a page
+// break; w is the width the element was offered.
+func noSplit(ctx *Context, what string, w float64) {
+	ctx.Fail(&OverflowError{Path: ctx.pathString(), AvailW: w, AvailH: Inf, NeedW: math.NaN(), NeedH: math.NaN(),
+		Reason: fmt.Errorf("%s: content inside it needs a page break: %w", what, errNoSplit)})
 }
 
 // Rotate turns its child by Degrees clockwise. The element's box is the
@@ -39,7 +42,7 @@ func (r Rotate) Layout(ctx *Context, c Constraint) Result {
 		return res
 	}
 	if res.Status != Complete {
-		noSplit(ctx, "Rotate")
+		noSplit(ctx, "Rotate", c.W)
 		return Result{Status: NoFit}
 	}
 	cw, ch := res.W, res.H
@@ -98,7 +101,7 @@ func (s Scale) Layout(ctx *Context, c Constraint) Result {
 		return res
 	}
 	if res.Status != Complete {
-		noSplit(ctx, "Scale")
+		noSplit(ctx, "Scale", c.W)
 		return Result{Status: NoFit}
 	}
 	w, h := res.W*math.Abs(sx), res.H*math.Abs(sy)

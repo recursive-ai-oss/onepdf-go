@@ -85,6 +85,9 @@ type TextStyle struct {
 	// Link makes the text a link; one annotation rectangle is reported per
 	// line the text covers.
 	Link *Link
+	// Palette picks the colour palette of colour glyphs; nil inherits, and
+	// the document's default is [Options.ColorPalette].
+	Palette *ColorPalette
 }
 
 // merge returns base with every field the over style sets taken from it.
@@ -119,6 +122,9 @@ func (base TextStyle) merge(over *TextStyle) TextStyle {
 	}
 	if over.Language != "" {
 		out.Language = over.Language
+	}
+	if over.Palette != nil {
+		out.Palette = over.Palette
 	}
 	if len(over.Features) > 0 {
 		fs := append([]Feature(nil), base.Features...)

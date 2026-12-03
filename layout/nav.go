@@ -49,25 +49,39 @@ func nodeList(n *Node) []*Node {
 type Linked struct {
 	Link  Link
 	Child Element
+
+	tag *Tag
 }
 
-// Layout implements [Element].
+// Layout implements [Element]. In tagged output the child's text sits in one
+// Link element that also holds the annotation (ISO 32000-2 14.8.4.4.2), and
+// the annotation's /Contents is the text it covers unless the Link sets one
+// (ISO 14289-1 7.18.5).
 func (l Linked) Layout(ctx *Context, c Constraint) Result {
+	tag := l.tag
+	if tag == nil {
+		tag = ctx.newTag("Link")
+	}
+	ctx.noPara++
 	r := ctx.Layout("Linked", -1, l.Child, c)
+	ctx.noPara--
 	if r.Status == NoFit || r.skip || r.Node == nil {
 		if r.Next != nil {
-			r.Next = Linked{l.Link, r.Next}
+			r.Next = Linked{l.Link, r.Next, tag}
 		}
 		return r
 	}
 	link := l.Link
+	if link.Contents == "" {
+		link.Contents = r.Node.words()
+	}
 	w, h := r.W, r.H
-	r.Node = &Node{W: w, H: h, Children: []*Node{r.Node}, Name: "Linked",
+	r.Node = &Node{W: w, H: h, Children: []*Node{r.Node}, Name: "Linked", Tag: tag,
 		Paint: func(cv Canvas, d *DrawState, x, y float64) {
 			cv.Link(d.PageRect(Rect{X: x, Y: y, W: w, H: h}), link)
 		}}
 	if r.Next != nil {
-		r.Next = Linked{l.Link, r.Next}
+		r.Next = Linked{l.Link, r.Next, tag}
 	}
 	return r
 }

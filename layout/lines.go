@@ -499,6 +499,7 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 
 	type run struct {
 		gr      GlyphRun
+		pal     ColorPalette
 		first   *drawItem
 		lastEnd int
 		lastSt  int
@@ -569,6 +570,9 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 		if !same {
 			flush()
 			cur = &run{first: d}
+			if st.Palette != nil {
+				cur.pal = *st.Palette
+			}
 			cur.gr = GlyphRun{Font: it.face, Size: it.size, Color: *st.Color, Y: baseY - it.raise, RTL: rtl, Hyphen: d.hyph, Raise: it.raise}
 			cur.lastSt, cur.lastEnd = int(it.start), int(it.end)
 			if d.hyph {
@@ -655,7 +659,7 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 	}
 	flush()
 	for _, r := range runs {
-		for _, part := range splitColorLayers(&r.gr) {
+		for _, part := range splitColorLayersIn(&r.gr, r.pal) {
 			c.GlyphRun(part)
 		}
 	}
@@ -700,4 +704,16 @@ func absf(f float64) float64 {
 		return -f
 	}
 	return f
+}
+
+// words returns the text of every line joined by single spaces.
+func (pl *ParagraphLayout) words() string {
+	var b strings.Builder
+	for i := range pl.Lines {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(pl.Text(i))
+	}
+	return b.String()
 }

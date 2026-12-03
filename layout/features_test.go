@@ -296,11 +296,11 @@ func TestDynamicTextAndDebug(t *testing.T) {
 	if len(tg.pages) != 2 || tg.pages[0].runs[0].Text != "page 1" || tg.pages[1].runs[0].Text != "page 2" {
 		t.Fatalf("dynamic text: %d pages", len(tg.pages))
 	}
-	plain := tg.pages[0].lines
+	plain := len(tg.pages[0].paths)
 	d.Options.Debug = true
 	tg = renderDoc(t, d)
-	if tg.pages[0].lines <= plain {
-		t.Errorf("debug drew no boxes: %d lines", tg.pages[0].lines)
+	if len(tg.pages[0].paths) <= plain {
+		t.Errorf("debug drew no boxes: %d paths", len(tg.pages[0].paths))
 	}
 }
 

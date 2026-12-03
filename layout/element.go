@@ -103,6 +103,26 @@ type Node struct {
 	// origin).
 	Paint    func(c Canvas, d *DrawState, x, y float64)
 	Children []*Node
+	// Text is the words the node paints itself, for descriptions of what a
+	// link covers.
+	Text string
+}
+
+// words returns the text painted by the node and its descendants, in order,
+// separated by single spaces.
+func (n *Node) words() string {
+	var parts []string
+	var walk func(*Node)
+	walk = func(m *Node) {
+		if t := strings.TrimSpace(m.Text); t != "" {
+			parts = append(parts, t)
+		}
+		for _, ch := range m.Children {
+			walk(ch)
+		}
+	}
+	walk(n)
+	return strings.Join(parts, " ")
 }
 
 // DrawState is what painting knows about the page being drawn.
@@ -201,6 +221,9 @@ type Options struct {
 	Untagged bool
 	// MaxDiagnostics bounds the diagnostics kept; 0 means 1000.
 	MaxDiagnostics int
+	// ColorPalette is the palette of colour glyphs in text that does not
+	// choose one with [TextStyle.Palette]. The zero value is palette 0.
+	ColorPalette ColorPalette
 	// Debug draws the box and name of every placed element in red, as
 	// artifacts, over the page.
 	Debug bool
@@ -262,6 +285,7 @@ type Context struct {
 	texts     map[*TextBlock]*textCache
 	tags      map[any]*Tag
 	noPara    int
+	lang      string // language of the enclosing Language element
 	totals    bool
 	listDepth int
 	warnings  []string
@@ -423,7 +447,7 @@ func (ctx *Context) tagFor(key any, role string) *Tag {
 	if t := ctx.tags[key]; t != nil {
 		return t
 	}
-	t := &Tag{Role: role}
+	t := &Tag{Role: role, Lang: ctx.lang}
 	ctx.tags[key] = t
 	return t
 }
@@ -433,7 +457,7 @@ func (ctx *Context) newTag(role string) *Tag {
 	if ctx.opts.Untagged {
 		return nil
 	}
-	return &Tag{Role: role}
+	return &Tag{Role: role, Lang: ctx.lang}
 }
 
 func isKeepWithNext(e Element) bool {

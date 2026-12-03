@@ -147,7 +147,7 @@ func (u Unconstrained) Layout(ctx *Context, c Constraint) Result {
 		return r
 	}
 	if r.Status != Complete {
-		noSplit(ctx, "Unconstrained")
+		noSplit(ctx, "Unconstrained", c.W)
 		return Result{Status: NoFit}
 	}
 	node := &Node{W: r.W, H: r.H, Name: "Unconstrained"}
@@ -210,7 +210,7 @@ func (s ScaleToFit) Layout(ctx *Context, c Constraint) Result {
 		return natural
 	}
 	if natural.Status != Complete {
-		noSplit(ctx, "ScaleToFit")
+		noSplit(ctx, "ScaleToFit", c.W)
 		return Result{Status: NoFit}
 	}
 	tooWide := finite(c.W) && natural.W > c.W+fitEps

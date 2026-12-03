@@ -57,11 +57,16 @@ func (ctx *Context) addDebug(r *Result, name string, e Element) {
 	w, h := r.W, r.H
 	r.Node.Children = append(r.Node.Children, &Node{W: w, H: h, Artifact: true, ArtifactKind: ArtifactLayout, Name: "Debug",
 		Paint: func(cv Canvas, d *DrawState, x, y float64) {
-			const lw = 0.25
-			cv.Line(x, y, x+w, y, lw, debugRed, Solid)
-			cv.Line(x+w, y, x+w, y+h, lw, debugRed, Solid)
-			cv.Line(x+w, y+h, x, y+h, lw, debugRed, Solid)
-			cv.Line(x, y+h, x, y, lw, debugRed, Solid)
+			// One closed rectangle, stroked: a viewer draws four joined edges
+			// with no gaps at the corners.
+			var p Path
+			p.MoveTo(x, y)
+			p.LineTo(x+w, y)
+			p.LineTo(x+w, y+h)
+			p.LineTo(x, y+h)
+			p.Close()
+			red := debugRed
+			cv.DrawPath(&p, &PathStyle{Stroke: &red, Width: 0.25})
 			if lbl.pl != nil {
 				lbl.pl.Draw(cv, x+1, y, 0, len(lbl.pl.Lines))
 			}

@@ -115,6 +115,10 @@ func descriptorProgram(d *Document, desc *Dict, name string) *fontProgram {
 			d.note(DiagWarning, int(s.Ref().Number), -1, "font %s: unreadable %s: %v", name, key, err)
 			continue
 		}
+		if prog.tt != nil {
+			obj := int(s.Ref().Number)
+			prog.tt.Warn = func(msg string) { d.note(DiagWarning, obj, -1, "font %s: %s", name, msg) }
+		}
 		return prog
 	}
 	return nil

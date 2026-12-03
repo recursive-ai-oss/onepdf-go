@@ -37,12 +37,13 @@ type saveOptionFunc func(*saveConfig)
 func (f saveOptionFunc) applySave(c *saveConfig) { f(c) }
 
 type saveConfig struct {
-	xref       XRefFormat
-	objStreams bool
-	compress   bool
-	minVersion string
-	id         []byte
-	crypto     saveCrypto
+	xref        XRefFormat
+	objStreams  bool
+	compress    bool
+	minVersion  string
+	id          []byte
+	encAction   encAction
+	encSettings encryptSettings
 }
 
 // WithXRefFormat sets the cross-reference format. The default is XRefAuto.
@@ -89,9 +90,6 @@ func newSaveConfig(opts []SaveOption) saveConfig {
 	}
 	return c
 }
-
-// saveCrypto is the seam for encryption on write.
-type saveCrypto interface{}
 
 // saveOut counts and hashes what is written, and remembers the first error.
 type saveOut struct {
@@ -228,11 +226,22 @@ type saver struct {
 	pack    objPack
 	root    int // the catalog's new number
 
+	wc     *writeCrypto // encryption of what is written, nil for plain output
+	encNum int          // the new number of the /Encrypt dictionary, which is never encrypted or packed
+
 	// gens holds the generation numbers to write in an incremental update; a full save writes 0 everywhere.
 	gens map[int]int
 }
 
 func (s *saver) gen(num int) int { return s.gens[num] }
+
+// stringCipher returns the string transform for object num: none for plain output and for the /Encrypt dictionary.
+func (s *saver) stringCipher(num int) func(String) String {
+	if s.wc == nil || num == s.encNum {
+		return nil
+	}
+	return s.wc.encString(num, s.gen(num))
+}
 
 type saveItem struct {
 	old   int
@@ -246,7 +255,6 @@ type objPack struct {
 	nums  []int
 	offs  []int
 	body  []byte
-	first int
 }
 
 const (
@@ -308,15 +316,41 @@ func (d *Document) saveFull(ctx context.Context, out *saveOut, cfg saveConfig) e
 			version = cfg.minVersion
 		}
 	}
+	trailer := d.trailer
+	// Encryption is decided before anything is written: it fixes the version and the identifier,
+	// which the file key of the older revisions depends on.
+	var pre *idPair
+	if cfg.encAction == encSet || (cfg.encAction == encKeep && d.sec != nil) {
+		p := s.encryptedID(trailer)
+		pre = &p
+		wc, err := d.newWriteCrypto(cfg, []byte(p.ids[0]))
+		if err != nil {
+			return err
+		}
+		s.wc = wc
+		if wc != nil && cfg.encAction == encSet {
+			need := "1.6"
+			if wc.r >= 6 {
+				need = "2.0"
+			}
+			if versionLess(version, need) {
+				version = need
+			}
+		}
+	}
 	out.Write(writer.Header(version))
 
-	trailer := d.trailer
 	rootRef, ok := s.place(trailer.Raw("Root"))
 	if !ok {
 		return formatErr(-1, -1, "the document has no catalog to write")
 	}
 	s.root = rootRef.Number
 	infoRef, hasInfo := s.place(trailer.Raw("Info"))
+	var encRef Ref
+	if s.wc != nil && s.wc.dict != nil {
+		encRef, _ = s.place(s.wc.dict)
+		s.encNum = encRef.Number
+	}
 
 	for qi := 0; qi < len(s.queue); qi++ {
 		if err := ctx.Err(); err != nil {
@@ -345,14 +379,22 @@ func (d *Document) saveFull(ctx context.Context, out *saveOut, cfg saveConfig) e
 	}
 
 	// The file identifier (14.4).
-	id := s.fileID(trailer)
+	p := s.fileID(trailer)
+	if pre != nil {
+		p = *pre
+	}
 
 	tr := NewDict()
 	tr.Set("Root", rootRef)
 	if hasInfo {
 		tr.Set("Info", infoRef)
 	}
-	tr.Set("ID", NewArray(String(id[0]), String(id[1])))
+	if encRef.Number > 0 {
+		tr.Set("Encrypt", encRef)
+	}
+	if !p.omit {
+		tr.Set("ID", NewArray(String(p.ids[0]), String(p.ids[1])))
+	}
 
 	if useXS {
 		return s.finishStream(tr)
@@ -368,20 +410,59 @@ func isLimit(err error) bool {
 	return ok
 }
 
-// fileID returns the two strings of /ID.
-func (s *saver) fileID(trailer *Dict) [2]string {
-	if len(s.cfg.id) > 0 {
-		return [2]string{string(s.cfg.id), string(s.cfg.id)}
-	}
+// idPair is the file identifier to write; omit says to write none.
+type idPair struct {
+	ids  [2]string
+	omit bool
+}
+
+func trailerID(trailer *Dict) (ids [2]string, ok bool) {
 	if a := trailer.Array("ID"); a.Len() == 2 {
 		x, ok1 := a.Get(0).(String)
 		y, ok2 := a.Get(1).(String)
 		if ok1 && ok2 {
-			return [2]string{string(x), string(y)}
+			return [2]string{string(x), string(y)}, true
 		}
 	}
-	sum := s.out.h.Sum(nil)[:16]
-	return [2]string{string(sum), string(sum)}
+	return ids, false
+}
+
+// fileID returns the identifier of an unencrypted save, once the body is written: the given one,
+// the document's own, or a hash of the bytes written.
+func (s *saver) fileID(trailer *Dict) idPair {
+	if len(s.cfg.id) > 0 {
+		return idPair{ids: [2]string{string(s.cfg.id), string(s.cfg.id)}}
+	}
+	if ids, ok := trailerID(trailer); ok {
+		return idPair{ids: ids}
+	}
+	sum := string(s.out.h.Sum(nil)[:16])
+	return idPair{ids: [2]string{sum, sum}}
+}
+
+// encryptedID returns the identifier of an encrypted save, which is needed before the body: it is part
+// of the file key of revisions 2 to 4, so a kept encryption of those revisions keeps the first string.
+func (s *saver) encryptedID(trailer *Dict) idPair {
+	have, ok := trailerID(trailer)
+	given := string(s.cfg.id)
+	keepOld := s.cfg.encAction == encKeep && s.d.sec != nil && s.d.Encrypted()
+	if h, isStd := s.d.sec.(*standardHandler); keepOld && isStd && h.info.Revision < 5 {
+		switch {
+		case !ok:
+			return idPair{omit: true}
+		case given != "":
+			return idPair{ids: [2]string{have[0], given}}
+		}
+		return idPair{ids: have}
+	}
+	switch {
+	case given != "":
+		return idPair{ids: [2]string{given, given}}
+	case ok:
+		return idPair{ids: have}
+	}
+	r := string(randomBytes(16))
+	return idPair{ids: [2]string{r, r}}
 }
 
 // writeObject writes object num: into the open object stream when it may live there, else as itself.
@@ -389,11 +470,11 @@ func (s *saver) writeObject(num int, obj Object) error {
 	if st, ok := obj.(*Stream); ok {
 		return s.writeStream(num, st)
 	}
-	if s.packing && num != s.root {
+	if s.packing && num != s.root && num != s.encNum {
 		return s.packMember(num, obj)
 	}
 	s.enc.buf = s.enc.buf[:0]
-	s.enc.str = nil
+	s.enc.str = s.stringCipher(num)
 	if err := s.enc.encode(obj); err != nil {
 		return err
 	}
@@ -477,8 +558,11 @@ func (s *saver) writeStream(num int, st *Stream) error {
 	}
 	// A /Crypt filter only named the decryption that was just undone (7.4.10).
 	if fs := st.Filters(); len(fs) > 0 && fs[0].Name == "Crypt" {
-		own()
-		dropFirstFilter(dict)
+		// In an encrypted output a /Crypt filter that names /Identity still says the stream is stored in the clear.
+		if name, _ := cryptFilterName(dict); s.wc == nil || name != "Identity" {
+			own()
+			dropFirstFilter(dict)
+		}
 	}
 	if s.cfg.compress && s.compressible(dict) {
 		if z := deflate.Zlib(raw); len(z) < len(raw) {
@@ -533,9 +617,12 @@ func dropFirstFilter(d *Dict) {
 // writeStreamData writes a stream object whose stored bytes are data; /Length is written direct.
 func (s *saver) writeStreamData(num int, dict *Dict, data []byte) error {
 	d2 := cloneShallow(dict)
+	if s.wc != nil {
+		data = s.wc.streamData(num, s.gen(num), d2, data)
+	}
 	d2.Set("Length", Int(len(data)))
 	s.enc.buf = s.enc.buf[:0]
-	s.enc.str = nil
+	s.enc.str = s.stringCipher(num)
 	if err := s.enc.encode(d2); err != nil {
 		return err
 	}
@@ -573,7 +660,7 @@ func (s *saver) finishTable(tr *Dict) error {
 	}
 	s.out.Write(writer.AppendTable(nil, ents))
 	s.enc.buf = s.enc.buf[:0]
-	s.enc.ref = nil
+	s.enc.ref, s.enc.str = nil, nil
 	if err := s.enc.encode(trailerDict(tr, s.next)); err != nil {
 		return err
 	}
@@ -622,7 +709,7 @@ func (s *saver) writeXRefStream(num int, startPos int64, ents []writer.StreamEnt
 	data := deflate.Zlib(rows)
 	dict.Set("Length", Int(len(data)))
 	s.enc.buf = s.enc.buf[:0]
-	s.enc.ref = nil
+	s.enc.ref, s.enc.str = nil, nil
 	if err := s.enc.encode(dict); err != nil {
 		return err
 	}

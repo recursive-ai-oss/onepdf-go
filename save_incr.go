@@ -61,6 +61,13 @@ func (d *Document) saveIncremental(ctx context.Context, out *saveOut, cfg saveCo
 	s := &saver{d: d, ctx: ctx, cfg: cfg, out: out, gens: map[int]int{}}
 	s.enc.maxDepth = int(bound(int64(d.limits.MaxNesting)))
 	s.enc.ref = func(r Ref) (Ref, bool) { return r, true }
+	// What the update adds is encrypted like the rest of the file (7.5.6, 7.6).
+	if h, ok := d.sec.(*standardHandler); ok {
+		s.wc = &writeCrypto{h: h, r: h.info.Revision}
+		if r, ok := d.trailer.Raw("Encrypt").(Ref); ok {
+			s.encNum = r.Number
+		}
+	}
 
 	var changed, freed []int
 	size0 := d.objects
@@ -182,7 +189,7 @@ func (d *Document) saveIncremental(ctx context.Context, out *saveOut, cfg saveCo
 	}
 	out.Write(writer.AppendTable(nil, tents))
 	s.enc.buf = s.enc.buf[:0]
-	s.enc.ref = nil
+	s.enc.ref, s.enc.str = nil, nil
 	if err := s.enc.encode(trailerDict(tr, size0)); err != nil {
 		return err
 	}
@@ -193,7 +200,7 @@ func (d *Document) saveIncremental(ctx context.Context, out *saveOut, cfg saveCo
 }
 
 func (d *Document) incrementalCheck(cfg saveConfig) error {
-	if cfg.crypto != nil {
+	if cfg.encAction != encKeep {
 		return argErr("an incremental save cannot add or remove encryption; use Save")
 	}
 	if d.sections[d.newest].offset < 0 {

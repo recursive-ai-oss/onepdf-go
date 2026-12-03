@@ -57,6 +57,11 @@ type Document struct {
 	DefaultStyle TextStyle
 	Options      Options
 	Sections     []*Section
+	// ResolveContents lays the document out in passes, up to four, until the
+	// bookmarks and their page labels stop changing, so a [TableOfContents]
+	// can list them. Pages are then not streamed: all are laid out before the
+	// first is yielded. Without it a TableOfContents is an error.
+	ResolveContents bool
 }
 
 // Page is one laid-out page: a tree of placed nodes ready to draw.
@@ -98,7 +103,9 @@ type Run struct {
 func (d *Document) Start() *Run {
 	eng := NewEngine(d.Fonts)
 	eng.Defaults = d.DefaultStyle
-	return &Run{doc: d, ctx: NewContext(eng, d.Options), secTot: make([]int, len(d.Sections))}
+	r := &Run{doc: d, ctx: NewContext(eng, d.Options), secTot: make([]int, len(d.Sections))}
+	r.ctx.resolve = d.ResolveContents
+	return r
 }
 
 // Diagnostics returns the notes recorded so far: layout decisions that were
@@ -123,6 +130,13 @@ func (r *Run) Warnings() []string { return r.ctx.warnings }
 // with one non-nil error: an [OverflowError] (errors.Is ErrOverflow), ErrLimit,
 // ErrFontNotRegistered or ErrInvalid.
 func (r *Run) Pages() iter.Seq2[*Page, error] {
+	if r.doc.ResolveContents {
+		return r.resolvedPages()
+	}
+	return r.pages()
+}
+
+func (r *Run) pages() iter.Seq2[*Page, error] {
 	return func(yield func(*Page, error) bool) {
 		d, ctx := r.doc, r.ctx
 		maxPages := ctx.opts.maxPages()
@@ -178,6 +192,7 @@ func (r *Run) Pages() iter.Seq2[*Page, error] {
 					LabelStart: labelStart && secPage == 0}
 				info.Label = sec.LabelPrefix + FormatNumber(number, sec.NumberStyle)
 				ctx.page = info
+				ctx.repeat = secPage > 0
 				ctx.totals = false
 				ctx.push("Page["+strconv.Itoa(info.Index)+"]", -1)
 				page := &Page{Info: info}
@@ -252,6 +267,7 @@ func (r *Run) Pages() iter.Seq2[*Page, error] {
 					fail()
 					return
 				}
+				ctx.repeat = false
 				res := ctx.Layout("Content", -1, elem, Constraint{W: cw, H: contentH, AtTop: true})
 				if ctx.Err() != nil {
 					fail()
@@ -267,6 +283,7 @@ func (r *Run) Pages() iter.Seq2[*Page, error] {
 					res.Node.Y += mt + hh
 					page.roots = append(page.roots, res.Node)
 				}
+				ctx.repeat = secPage > 0
 				if !full("Foreground", sec.Foreground, ArtifactBackground) {
 					fail()
 					return

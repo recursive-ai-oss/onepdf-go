@@ -47,6 +47,11 @@ type Result struct {
 	// is nil when nothing is drawn.
 	Node *Node
 	Next Element
+
+	// skip marks content that is hidden: it takes no room and containers add
+	// no spacing around it. skipSpace marks content drawn but reserving
+	// none.
+	skip, skipSpace bool
 }
 
 // Element is one thing in the tree. Layout answers one question: placed in
@@ -107,6 +112,33 @@ type DrawState struct {
 	// the section; both are known when a page is drawn.
 	Total, SectionTotal int
 	art                 int
+	// stack holds the transforms of the nodes being drawn, outermost first.
+	stack []Matrix
+}
+
+// PagePoint maps a point given in the coordinates a node's Paint function
+// draws in to page coordinates, through the transforms of the enclosing
+// nodes.
+func (d *DrawState) PagePoint(x, y float64) (float64, float64) {
+	for i := len(d.stack) - 1; i >= 0; i-- {
+		x, y = d.stack[i].Apply(x, y)
+	}
+	return x, y
+}
+
+// PageRect is the page-space bounding box of a rectangle drawn in a node's
+// coordinates.
+func (d *DrawState) PageRect(r Rect) Rect {
+	if len(d.stack) == 0 {
+		return r
+	}
+	x0, y0 := d.PagePoint(r.X, r.Y)
+	x1, y1 := d.PagePoint(r.X+r.W, r.Y)
+	x2, y2 := d.PagePoint(r.X, r.Y+r.H)
+	x3, y3 := d.PagePoint(r.X+r.W, r.Y+r.H)
+	minx, maxx := min(x0, x1, x2, x3), max(x0, x1, x2, x3)
+	miny, maxy := min(y0, y1, y2, y3), max(y0, y1, y2, y3)
+	return Rect{X: minx, Y: miny, W: maxx - minx, H: maxy - miny}
 }
 
 // Draw paints the node and its children with the parent's top-left corner at
@@ -130,7 +162,10 @@ func (n *Node) Draw(c Canvas, d *DrawState, ox, oy float64) {
 			c.SetOpacity(n.Alpha)
 		}
 		if n.Transform != nil {
-			c.Concat(n.Transform.Mul(Matrix{1, 0, 0, 1, ax, ay}))
+			m := n.Transform.Mul(Matrix{1, 0, 0, 1, ax, ay})
+			c.Concat(m)
+			d.stack = append(d.stack, m)
+			defer func() { d.stack = d.stack[:len(d.stack)-1] }()
 			ax, ay = 0, 0
 		}
 	}
@@ -166,6 +201,9 @@ type Options struct {
 	Untagged bool
 	// MaxDiagnostics bounds the diagnostics kept; 0 means 1000.
 	MaxDiagnostics int
+	// Debug draws the box and name of every placed element in red, as
+	// artifacts, over the page.
+	Debug bool
 }
 
 func (o Options) widows() int {
@@ -228,6 +266,17 @@ type Context struct {
 	listDepth int
 	warnings  []string
 	tableSt   map[*Table]*tableState
+	// repeat is true while laying out something that repeats on a later
+	// page of its section (header, footer, background, foreground) or
+	// repeating table rows, for every showing after the first.
+	repeat bool
+
+	// resolve is true when the document is laid out in passes; toc holds the
+	// bookmarks of the previous pass. bmNames names bookmarks without an ID.
+	resolve bool
+	toc     []ContentsEntry
+	bmNames map[*Bookmark]string
+	debug   map[string]*debugLabel
 }
 
 // NewContext returns a context for laying out elements outside a Document.
@@ -339,6 +388,9 @@ func (ctx *Context) Layout(label string, idx int, e Element, c Constraint) Resul
 	ctx.leave(n)
 	if ctx.err != nil {
 		return Result{Status: NoFit}
+	}
+	if ctx.opts.Debug && r.Node != nil && !r.skip {
+		ctx.addDebug(&r, label)
 	}
 	return r
 }

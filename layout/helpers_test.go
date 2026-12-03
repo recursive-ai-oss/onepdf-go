@@ -34,6 +34,7 @@ func (r *recorder) FillRect(rc Rect, c Color) { r.rects = append(r.rects, rc) }
 func (r *recorder) FillRoundedRect(rc Rect, rad float64, c Color) {
 	r.rects = append(r.rects, rc)
 }
+func (r *recorder) FillGradient(rc Rect, rad float64, g *Gradient)       { r.rects = append(r.rects, rc) }
 func (r *recorder) StrokeRoundedRect(rc Rect, rad, w float64, c Color)   {}
 func (r *recorder) Line(x0, y0, x1, y1, w float64, c Color, s LineStyle) { r.lines++ }
 func (r *recorder) Image(src any, rc Rect)                               { r.rects = append(r.rects, rc) }

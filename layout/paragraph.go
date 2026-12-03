@@ -705,3 +705,13 @@ func (sp *Shaped) hyphenWidth(idx int) float64 {
 	it := &sp.items[idx-1]
 	return sp.hyphenFor(it.face, it.size).adv
 }
+
+// warnOnce adds a warning to the paragraph unless it is there already.
+func (sp *Shaped) warnOnce(msg string) {
+	for _, w := range sp.Warnings {
+		if w == msg {
+			return
+		}
+	}
+	sp.Warnings = append(sp.Warnings, msg)
+}

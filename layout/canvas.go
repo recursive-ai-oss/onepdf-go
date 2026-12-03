@@ -27,6 +27,10 @@ type Canvas interface {
 	// StrokeRoundedRect strokes the outline of a rounded rectangle; the
 	// stroke lies inside r.
 	StrokeRoundedRect(r Rect, radius, width float64, c Color)
+	// FillGradient fills a rectangle with a gradient. Radius is the corner
+	// radius (0 for square corners). The gradient is valid and may be kept
+	// for the duration of the call only.
+	FillGradient(r Rect, radius float64, g *Gradient)
 	// Line strokes a straight line with a width and dash style. Butt caps.
 	Line(x0, y0, x1, y1, width float64, c Color, style LineStyle)
 	// Image draws a caller-supplied image source scaled into the rectangle.
@@ -261,6 +265,9 @@ func (CanvasBase) FillRoundedRect(Rect, float64, Color) {}
 
 // StrokeRoundedRect does nothing.
 func (CanvasBase) StrokeRoundedRect(Rect, float64, float64, Color) {}
+
+// FillGradient does nothing.
+func (CanvasBase) FillGradient(Rect, float64, *Gradient) {}
 
 // Line does nothing.
 func (CanvasBase) Line(x0, y0, x1, y1, width float64, c Color, style LineStyle) {}

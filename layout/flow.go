@@ -139,6 +139,17 @@ func (col *Column) Layout(ctx *Context, c Constraint) Result {
 			}
 			return finish(Partial, col.contFrom(i))
 		case Complete, Partial, Break:
+			if r.skip {
+				continue
+			}
+			if r.skipSpace {
+				if r.Node != nil {
+					r.Node.X += col.xOffset(c.W, r.W, rtl)
+					r.Node.Y += y + gap
+					nodes = append(nodes, r.Node)
+				}
+				continue
+			}
 			if r.Node != nil {
 				r.Node.X += col.xOffset(c.W, r.W, rtl)
 				r.Node.Y += y + gap

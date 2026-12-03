@@ -120,6 +120,13 @@ func (sp *Shaped) layoutFrom(width float64, from int) *ParagraphLayout {
 			continue
 		}
 		opPtr := hl.o0
+		var plan []int
+		if sp.p.Breaking == BreakKnuthPlass && !isInf(width) {
+			if plan = sp.kpBreak(h, a, first, width); plan == nil {
+				sp.warnOnce("Knuth-Plass breaking not possible for a paragraph; broken greedily")
+			}
+		}
+		pi := 0
 		for a < hl.i1 {
 			for opPtr < hl.o1 && int(sp.opps[opPtr].item) <= a {
 				opPtr++
@@ -130,7 +137,12 @@ func (sp *Shaped) layoutFrom(width float64, from int) *ParagraphLayout {
 			}
 			avail := width - ind
 			best := -1
-			for k := opPtr; k < hl.o1; k++ {
+			planned := pi < len(plan)
+			if planned {
+				best = plan[pi]
+				pi++
+			}
+			for k := opPtr; !planned && k < hl.o1; k++ {
 				o := sp.opps[k]
 				w := sp.contentWidth(h, a, int(o.item), o.hyph)
 				if w <= avail+fitEps {
@@ -140,6 +152,19 @@ func (sp *Shaped) layoutFrom(width float64, from int) *ParagraphLayout {
 				}
 			}
 			over := false
+			if best >= 0 {
+				o := sp.opps[best]
+				w := sp.contentWidth(h, a, int(o.item), o.hyph)
+				if sp.align == AlignJustify {
+					// Spaces may shrink by a third of their width.
+					for i := a; i < int(o.item); i++ {
+						if sp.items[i].flags&itemStretch != 0 && i < max(a, int(sp.trim[int(o.item)+h])) {
+							w -= sp.items[i].adv / 3
+						}
+					}
+				}
+				over = w > avail+fitEps
+			}
 			if best < 0 {
 				best = opPtr
 				over = true
@@ -285,7 +310,8 @@ func (sp *Shaped) place(l *Line, hl *hardLine, width float64, first bool) {
 	}
 	if sp.align == AlignJustify && !l.ParagraphEnd && !l.Overflows && !isInf(avail) {
 		extra := avail - l.Width
-		if extra > 0 {
+		// A negative extra is a line the optimal breaker squeezed.
+		if extra != 0 {
 			n := 0
 			for i := l.a; i < l.t; i++ {
 				if sp.items[i].flags&itemStretch != 0 {

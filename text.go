@@ -352,6 +352,16 @@ func newPageText(r *textlayout.Page, cfg textConfig, keep bool) *PageText {
 		for i := range r.Glyphs {
 			p.glyphs[i] = textGlyphFrom(&r.Glyphs[i])
 		}
+	} else {
+		// Word glyph indices point into the glyphs, which are not kept.
+		for i := range p.Blocks {
+			for j := range p.Blocks[i].Lines {
+				ws := p.Blocks[i].Lines[j].Words
+				for k := range ws {
+					ws[k].Glyphs = nil
+				}
+			}
+		}
 	}
 	return p
 }

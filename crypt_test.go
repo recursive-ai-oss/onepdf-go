@@ -213,6 +213,7 @@ func TestDecryptRoundTrip(t *testing.T) {
 		{"aes-128 clear metadata", encSpec{rev: 4, user: "u", owner: "o", encMeta: false, perms: -4}, CipherAES128, 128},
 		{"aes-256 r5", encSpec{rev: 5, user: "u", owner: "o", encMeta: true, perms: -4}, CipherAES256, 256},
 		{"aes-256 r5 clear metadata", encSpec{rev: 5, user: "u", owner: "o", encMeta: false, perms: -4}, CipherAES256, 256},
+		{"aes-256 r5 empty user", encSpec{rev: 5, user: "", owner: "o", encMeta: true, perms: -4}, CipherAES256, 256},
 		{"no /ID", encSpec{rev: 3, user: "u", owner: "o", encMeta: true, perms: -4, noID: true}, CipherRC4, 128},
 	}
 	for _, tc := range cases {
@@ -221,7 +222,14 @@ func TestDecryptRoundTrip(t *testing.T) {
 			if _, err := OpenBytes(data); tc.spec.user != "" && !errors.Is(err, ErrPassword) {
 				t.Fatalf("no password: got %v, want ErrPassword", err)
 			}
-			if _, err := OpenBytes(data, WithPassword("wrong")); !errors.Is(err, ErrPassword) {
+			// The empty password is always tried after the given one, so a
+			// file with an empty user password opens whatever is given.
+			doc, err := OpenBytes(data, WithPassword("wrong"))
+			if tc.spec.user == "" {
+				if err != nil || doc.Access() != AccessUser {
+					t.Fatalf("wrong password, empty user password: %v", err)
+				}
+			} else if !errors.Is(err, ErrPassword) {
 				t.Fatalf("wrong password: got %v, want ErrPassword", err)
 			}
 			for _, pw := range []struct {

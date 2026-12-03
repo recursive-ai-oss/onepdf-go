@@ -44,6 +44,8 @@ type interp struct {
 	cfg *interpConfig
 
 	maxOps, maxRec int
+	calls, glyphs  int // device calls and glyphs so far on this page
+	opFree         [][]operand
 
 	csCache  map[csKey]*colorSpace
 	fonts    map[fontKey]*fontEntry
@@ -139,9 +141,13 @@ func (in *interp) pageContent(p *Page) []byte {
 			in.warn("page content stream could not be decoded: %v", err)
 			return
 		}
-		if len(out) > 0 {
-			out = append(out, '\n')
+		if out == nil {
+			// One stream, the common case, is used as decoded (and cached); the
+			// capacity is cut so a later append copies instead of writing into it.
+			out = b[:len(b):len(b)]
+			return
 		}
+		out = append(out, '\n')
 		out = append(out, b...)
 	}
 	switch c := p.dict.Get("Contents").(type) {
@@ -205,7 +211,19 @@ type stream struct {
 // ignores colour-setting operators.
 func (in *interp) runStream(data []byte, res *Dict, uncolored bool) {
 	s := &stream{res: res, tm: device.Identity, tlm: device.Identity, qBase: len(in.stack), clipBase: in.clipDepth, uncolored: uncolored}
-	s.ops = make([]operand, 0, 16)
+	// Operand buffers are recycled: a page that draws forms millions of times
+	// would otherwise allocate one per draw.
+	if n := len(in.opFree); n > 0 {
+		s.ops, in.opFree = in.opFree[n-1][:0], in.opFree[:n-1]
+	} else {
+		s.ops = make([]operand, 0, 16)
+	}
+	defer func() {
+		clear(s.ops[:cap(s.ops)]) // drop references to objects and strings
+		if cap(s.ops) <= 1<<12 && len(in.opFree) < 64 {
+			in.opFree = append(in.opFree, s.ops[:0])
+		}
+	}()
 	p := newParser(data, in.doc, in.doc.newest)
 	defer p.release()
 	lx := &p.lx
@@ -273,9 +291,11 @@ func (in *interp) runStream(data []byte, res *Dict, uncolored bool) {
 }
 
 func (in *interp) push(s *stream, o operand) {
-	if len(s.ops) >= 1<<12 {
-		copy(s.ops, s.ops[1:])
-		s.ops = s.ops[:len(s.ops)-1]
+	// Only the last 4096 operands can matter; trim in one move per 4096 pushes
+	// so a run of millions of operands stays linear.
+	if len(s.ops) >= 2<<12 {
+		n := copy(s.ops, s.ops[len(s.ops)-1<<12:])
+		s.ops = s.ops[:n]
 	}
 	s.ops = append(s.ops, o)
 }
@@ -530,6 +550,28 @@ func (in *interp) setDash(arr *Array, phase float64) {
 	st.Dash, st.DashPhase = d, phase
 }
 
+// Per-page budgets that keep one page's output bounded: a page that asks for
+// more device calls or glyphs than real documents ever show stops with a
+// limit error after the device has received what came before.
+const (
+	interpMaxDeviceCalls = 1 << 21
+	interpMaxGlyphs      = 1 << 19
+)
+
+// spendCall counts one device call and reports whether it may be made. Past
+// the budget it stops the page.
+func (in *interp) spendCall() bool {
+	if in.err != nil {
+		return false
+	}
+	in.calls++
+	if in.calls > interpMaxDeviceCalls {
+		in.err = limitErr("device calls per page", interpMaxDeviceCalls)
+		return false
+	}
+	return true
+}
+
 // paint finishes a path: paints it, applies a pending clip, and clears it.
 func (in *interp) paint(s *stream, fill, stroke, closePath bool, rule device.FillRule) {
 	defer func() {
@@ -545,16 +587,18 @@ func (in *interp) paint(s *stream, fill, stroke, closePath bool, rule device.Fil
 	}
 	st := &in.gs.st
 	if in.hidden == 0 {
-		switch {
-		case fill && stroke:
-			device.FillStroke(in.dev, &s.path, rule, st)
-		case fill:
-			in.dev.FillPath(&s.path, rule, st)
-		case stroke:
-			in.dev.StrokePath(&s.path, st)
+		if (fill || stroke) && in.spendCall() {
+			switch {
+			case fill && stroke:
+				device.FillStroke(in.dev, &s.path, rule, st)
+			case fill:
+				in.dev.FillPath(&s.path, rule, st)
+			case stroke:
+				in.dev.StrokePath(&s.path, st)
+			}
 		}
 	}
-	if s.clip != 0 {
+	if s.clip != 0 && in.spendCall() {
 		r := device.NonZero
 		if s.clip == 2 {
 			r = device.EvenOdd

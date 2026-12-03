@@ -93,6 +93,11 @@ func (in *interp) drawForm(s *stream, stm *Stream) {
 		return
 	}
 	defer in.formLeave(stm)
+	// A form reaches the device as a note, a clip and maybe a group; counting
+	// it keeps forms that draw forms from running away.
+	if !in.spendCall() {
+		return
+	}
 	matrix := matrixOf(dict.Array("Matrix"))
 	bbox, hasBox := rectOfArray(dict.Array("BBox"))
 

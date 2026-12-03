@@ -51,9 +51,9 @@ func ExampleDocument_Page() {
 	// 1 ii {0 0 300 200} 90
 }
 
-func ExampleDocument_OutlineItems() {
+func ExampleDocument_WalkOutline() {
 	doc, _ := onepdf.OpenBytes(modelExamplePDF())
-	for depth, it := range doc.OutlineItems() {
+	for depth, it := range doc.WalkOutline() {
 		fmt.Printf("%*s%s -> page %d\n", depth*2, "", it.Title, it.Destination.Page)
 	}
 	// Output:

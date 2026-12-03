@@ -97,54 +97,66 @@ type tagCfg struct {
 }
 
 // TagOption changes what Tag and PlanTags build.
-type TagOption func(*tagCfg)
+type TagOption interface {
+	applyTag(*tagCfg)
+}
+
+type tagOpt func(*tagCfg)
+
+func (f tagOpt) applyTag(c *tagCfg) { f(c) }
 
 // WithTagTitle sets the document title written to the information dictionary.
-func WithTagTitle(s string) TagOption { return func(c *tagCfg) { c.title = s } }
+func WithTagTitle(s string) TagOption { return tagOpt(func(c *tagCfg) { c.title = s }) }
 
 // WithTagLanguage sets the document language written to the catalog.
-func WithTagLanguage(s string) TagOption { return func(c *tagCfg) { c.language = s } }
+func WithTagLanguage(s string) TagOption { return tagOpt(func(c *tagCfg) { c.language = s }) }
 
 // WithTagSplitListBlocks sets whether a block of several list items is cut into items at
 // each line that starts with a label word (default true). Off, a block is one item.
-func WithTagSplitListBlocks(on bool) TagOption { return func(c *tagCfg) { c.splitBlocks = on } }
+func WithTagSplitListBlocks(on bool) TagOption { return tagOpt(func(c *tagCfg) { c.splitBlocks = on }) }
 
 // WithTagSplitListLabels sets whether the first word of a list item becomes its Lbl when
 // it is a label (default true). Off, the label stays in the LBody.
-func WithTagSplitListLabels(on bool) TagOption { return func(c *tagCfg) { c.splitLabels = on } }
+func WithTagSplitListLabels(on bool) TagOption { return tagOpt(func(c *tagCfg) { c.splitLabels = on }) }
 
 // WithTagLinks sets whether link annotations get Link elements (default true).
-func WithTagLinks(on bool) TagOption { return func(c *tagCfg) { c.links = on } }
+func WithTagLinks(on bool) TagOption { return tagOpt(func(c *tagCfg) { c.links = on }) }
 
 // WithTagAnnotations sets whether annotations other than links and widgets get Annot
 // elements (default true).
-func WithTagAnnotations(on bool) TagOption { return func(c *tagCfg) { c.annots = on } }
+func WithTagAnnotations(on bool) TagOption { return tagOpt(func(c *tagCfg) { c.annots = on }) }
 
 // WithTagKeepHeadersAndFooters keeps running headers and footers as content, asking the
 // role function about them (default false: they become pagination artifacts).
-func WithTagKeepHeadersAndFooters(on bool) TagOption { return func(c *tagCfg) { c.keepHF = on } }
+func WithTagKeepHeadersAndFooters() TagOption {
+	return tagOpt(func(c *tagCfg) { c.keepHF = true })
+}
 
 // WithTagTableHeaderRows sets how many leading rows of a table are header cells (default 1).
-func WithTagTableHeaderRows(n int) TagOption { return func(c *tagCfg) { c.headerRows = n } }
+func WithTagTableHeaderRows(n int) TagOption { return tagOpt(func(c *tagCfg) { c.headerRows = n }) }
 
 // WithTagTableHeaderColumns sets how many leading cells of every row are header cells (default 0).
-func WithTagTableHeaderColumns(n int) TagOption { return func(c *tagCfg) { c.headerCols = n } }
+func WithTagTableHeaderColumns(n int) TagOption { return tagOpt(func(c *tagCfg) { c.headerCols = n }) }
 
 // WithTagHeaderRowScope sets the scope of header row cells (default TagScopeColumn).
-func WithTagHeaderRowScope(s TagScope) TagOption { return func(c *tagCfg) { c.rowScope = s } }
+func WithTagHeaderRowScope(s TagScope) TagOption { return tagOpt(func(c *tagCfg) { c.rowScope = s }) }
 
 // WithTagHeaderColumnScope sets the scope of header column cells (default TagScopeRow).
-func WithTagHeaderColumnScope(s TagScope) TagOption { return func(c *tagCfg) { c.colScope = s } }
+func WithTagHeaderColumnScope(s TagScope) TagOption {
+	return tagOpt(func(c *tagCfg) { c.colScope = s })
+}
 
 // WithTagFigure adds a Figure of the images and paths inside area on the page, with the
 // alternate text, placed before the first block of its page that lies lower.
 func WithTagFigure(page int, area Rect, alt string) TagOption {
-	return func(c *tagCfg) { c.figures = append(c.figures, tagFigure{page, area, alt}) }
+	return tagOpt(func(c *tagCfg) { c.figures = append(c.figures, tagFigure{page, area, alt}) })
 }
 
 // WithTagListLabel replaces the test for a list label word (default: a bullet, a number
 // such as "1." or "(2)", a letter such as "a)", a Roman numeral such as "iv.").
-func WithTagListLabel(f func(word string) bool) TagOption { return func(c *tagCfg) { c.isLabel = f } }
+func WithTagListLabel(f func(word string) bool) TagOption {
+	return tagOpt(func(c *tagCfg) { c.isLabel = f })
+}
 
 // WithTagCustomize sets a function called for every element the happy path creates
 // (including L, LI, Lbl, LBody, TR, TH, TD and Link), with the block it came from and
@@ -152,14 +164,14 @@ func WithTagListLabel(f func(word string) bool) TagOption { return func(c *tagCf
 // or ColSpan. The block is nil for an Annot element; elements made for figures do not
 // go through it.
 func WithTagCustomize(f func(e *TagElement, b *TagBlockInfo)) TagOption {
-	return func(c *tagCfg) { c.customize = f }
+	return tagOpt(func(c *tagCfg) { c.customize = f })
 }
 
 func newTagCfg(opts []TagOption) *tagCfg {
 	c := &tagCfg{splitBlocks: true, splitLabels: true, links: true, annots: true, headerRows: 1, rowScope: TagScopeColumn, colScope: TagScopeRow}
 	for _, o := range opts {
 		if o != nil {
-			o(c)
+			o.applyTag(c)
 		}
 	}
 	if c.isLabel == nil {
@@ -335,7 +347,7 @@ func (pg *tagPager) page(pt *PageText) error {
 	for bi := range pt.Blocks {
 		blk := &pt.Blocks[bi]
 		// Figures by area come before the first block that lies lower.
-		for len(figs) > 0 && blk.Bounds.Y1 < figs[0].rect.Top {
+		for len(figs) > 0 && blk.Bounds.Y1 < figs[0].rect.Y1 {
 			pg.curList, pg.table = nil, nil
 			if err := emitFig(figs[0]); err != nil {
 				return err

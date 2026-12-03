@@ -12,24 +12,28 @@ import (
 )
 
 // Kind says what a signature dictionary holds.
-type Kind string
+type Kind uint8
 
 // Kinds of signature.
 const (
 	// KindSignature is an ordinary signature (/Type /Sig).
-	KindSignature Kind = "signature"
+	KindSignature Kind = iota
 	// KindDocumentTimestamp is an RFC 3161 document time-stamp (/Type /DocTimeStamp, sub-filter ETSI.RFC3161).
-	KindDocumentTimestamp Kind = "document_timestamp"
+	KindDocumentTimestamp
 )
 
 // LockAction is the /Action of a field lock (ISO 32000-2 12.7.5.5, Table 261).
-type LockAction string
+// The zero value is LockAll.
+type LockAction uint8
 
 // Lock actions.
 const (
-	LockAll     LockAction = "all"
-	LockInclude LockAction = "include"
-	LockExclude LockAction = "exclude"
+	// LockAll locks every field of the form.
+	LockAll LockAction = iota
+	// LockInclude locks the listed fields.
+	LockInclude
+	// LockExclude locks every field except the listed ones.
+	LockExclude
 )
 
 // FieldLock says which form fields a signature locks.
@@ -53,12 +57,13 @@ type Signature struct {
 	kind      Kind
 
 	// The byte range, as far as it could be read.
-	rangeState ByteRangeStatus // set when the range cannot be used at all (missing, malformed)
-	br         []int64         // four numbers when the array was well-formed
-	contents   []byte          // the /Contents value as stored
-	contentsOK bool            // contents is a direct string
-	geometry   bool            // the ranges lie in the file and do not overlap
-	size       int64
+	rangeState  ByteRangeStatus // why the range cannot be used, when rangeFailed (missing, malformed)
+	rangeFailed bool
+	br          []int64 // four numbers when the array was well-formed
+	contents    []byte  // the /Contents value as stored
+	contentsOK  bool    // contents is a direct string
+	geometry    bool    // the ranges lie in the file and do not overlap
+	size        int64
 
 	covered int  // index of the revision whose end the range ends at, -1 if none
 	later   bool // another revision or non-blank data follows the covered end
@@ -66,8 +71,8 @@ type Signature struct {
 	fileOrd int64
 }
 
-// Field describes one signature field of the form.
-type Field struct {
+// FieldInfo describes one signature field of the form.
+type FieldInfo struct {
 	// Name is the fully qualified field name.
 	Name string
 	// Signed reports whether the field's value is a signature dictionary.
@@ -86,14 +91,14 @@ func Signatures(doc *onepdf.Document) []*Signature {
 
 // Fields returns every signature field (/FT /Sig) of the document's form in
 // field-tree order, signed or not.
-func Fields(doc *onepdf.Document) []Field {
+func Fields(doc *onepdf.Document) []FieldInfo {
 	f, _ := walkFields(doc)
 	return f
 }
 
 // walkFields reads the signature fields from the document's form (the model
 // reads the field tree with its own bounds).
-func walkFields(doc *onepdf.Document) ([]Field, []*Signature) {
+func walkFields(doc *onepdf.Document) ([]FieldInfo, []*Signature) {
 	if doc == nil {
 		return nil, nil
 	}
@@ -101,15 +106,15 @@ func walkFields(doc *onepdf.Document) ([]Field, []*Signature) {
 	if form == nil {
 		return nil, nil
 	}
-	var outFields []Field
+	var outFields []FieldInfo
 	var sigs []*Signature
 	for fl := range form.All() {
 		if fl.Kind() != onepdf.FieldSignature {
 			continue
 		}
-		f := Field{Name: fl.FullName}
+		f := FieldInfo{Name: fl.FullName()}
 		if v, ok := fl.RawValue().(*onepdf.Dict); ok {
-			s := newSignature(doc, fl.Dict, v, fl.FullName)
+			s := newSignature(doc, fl.Dict(), v, fl.FullName())
 			f.Signed, f.Signature = true, s
 			sigs = append(sigs, s)
 		}
@@ -122,7 +127,7 @@ func walkFields(doc *onepdf.Document) ([]Field, []*Signature) {
 func newSignature(doc *onepdf.Document, field, dict *onepdf.Dict, name string) *Signature {
 	s := &Signature{doc: doc, field: field, dict: dict, fieldName: name, covered: -1, fileOrd: 1 << 62}
 	if r := dict.Ref(); r.Number != 0 {
-		if e, ok := doc.Lookup(r.Number); ok && e.Kind == onepdf.EntryInUse {
+		if e, ok := doc.XRef(r.Number); ok && e.Kind == onepdf.EntryInUse {
 			s.fileOrd = e.Offset
 		}
 	}
@@ -155,52 +160,52 @@ func (s *Signature) readContents() {
 
 // readRange reads /ByteRange and works out where the range ends in the file's revisions.
 func (s *Signature) readRange() {
-	s.rangeState = ""
+	s.rangeState, s.rangeFailed = 0, false
 	raw := s.dict.Raw("ByteRange")
 	switch v := raw.(type) {
 	case nil:
-		s.rangeState = ByteRangeMissing
+		s.rangeState, s.rangeFailed = ByteRangeMissing, true
 		return
 	case onepdf.Ref:
 		// ISO 32000-2 12.8.1 needs the range to be a direct object, as an indirect one can be swapped by an update.
-		s.rangeState = ByteRangeMalformed
+		s.rangeState, s.rangeFailed = ByteRangeMalformed, true
 		return
 	case *onepdf.Array:
 		if v.Len() != 4 {
-			s.rangeState = ByteRangeMalformed
+			s.rangeState, s.rangeFailed = ByteRangeMalformed, true
 			return
 		}
 		br := make([]int64, 4)
 		for i := 0; i < 4; i++ {
 			n, ok := v.Raw(i).(onepdf.Int)
 			if !ok || n < 0 {
-				s.rangeState = ByteRangeMalformed
+				s.rangeState, s.rangeFailed = ByteRangeMalformed, true
 				return
 			}
 			br[i] = int64(n)
 		}
 		s.br = br
 	default:
-		s.rangeState = ByteRangeMalformed
+		s.rangeState, s.rangeFailed = ByteRangeMalformed, true
 		return
 	}
 	br := s.br
 	if br[0] != 0 {
-		s.rangeState = ByteRangeDoesNotStartAtZero
+		s.rangeState, s.rangeFailed = ByteRangeDoesNotStartAtZero, true
 		return
 	}
 	// Every number is compared with the file size before any sum is formed, so nothing overflows.
 	if br[1] > s.size || br[2] > s.size || br[3] > s.size {
-		s.rangeState = ByteRangeOutsideFile
+		s.rangeState, s.rangeFailed = ByteRangeOutsideFile, true
 		return
 	}
 	if br[2] < br[1]+2 {
 		// The gap must hold at least the two brackets of the hex string.
-		s.rangeState = ByteRangeOverlapOrGap
+		s.rangeState, s.rangeFailed = ByteRangeOverlapOrGap, true
 		return
 	}
 	if br[2]+br[3] > s.size {
-		s.rangeState = ByteRangeOutsideFile
+		s.rangeState, s.rangeFailed = ByteRangeOutsideFile, true
 		return
 	}
 	s.geometry = true
@@ -293,7 +298,7 @@ func (s *Signature) FieldName() string { return s.fieldName }
 func (s *Signature) Kind() Kind { return s.kind }
 
 func (s *Signature) text(key string) (string, bool) {
-	v, ok := s.dict.String(key)
+	v, ok := s.dict.Text(key)
 	if !ok {
 		return "", false
 	}
@@ -327,7 +332,7 @@ func (s *Signature) SubFilter() (string, bool) {
 // SigningTime returns the time the signature dictionary states it was made
 // (/M), which is the signer's claim and not verified.
 func (s *Signature) SigningTime() (time.Time, bool) {
-	v, ok := s.dict.String("M")
+	v, ok := s.dict.Text("M")
 	if !ok {
 		return time.Time{}, false
 	}
@@ -354,7 +359,7 @@ func (s *Signature) CertificationLevel() (int, bool) {
 	if len(tps) == 0 {
 		return 0, false
 	}
-	p := int(tps[0].Int("P", 2))
+	p := int(tps[0].IntOr("P", 2))
 	if p < 1 || p > 3 {
 		p = 2
 	}
@@ -391,7 +396,7 @@ func lockFrom(d *onepdf.Dict, withP bool) *FieldLock {
 		}
 	}
 	if withP {
-		if p := int(d.Int("P", 0)); p >= 1 && p <= 3 {
+		if p := int(d.IntOr("P", 0)); p >= 1 && p <= 3 {
 			l.Permission = p
 		}
 	}
@@ -585,6 +590,6 @@ func (s *Signature) dictOutsideRange() bool {
 	if num == 0 || len(s.br) != 4 {
 		return false
 	}
-	e, ok := s.doc.Lookup(num)
+	e, ok := s.doc.XRef(num)
 	return ok && e.Kind == onepdf.EntryInUse && e.Offset >= s.br[1]
 }

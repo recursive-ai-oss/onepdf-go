@@ -68,7 +68,7 @@ func TestContentOverlayIsolatesUnbalancedPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	pc.Rectangle(50, 50, 10, 10)
-	pc.Fill()
+	pc.Fill(device.NonZero)
 	if err := pc.Commit(); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestContentOverlayIsolatesUnbalancedPage(t *testing.T) {
 	// Page streams of two edits on the same page share the q and Q streams.
 	pc2, _ := d.BeginContent(0, PlaceOver)
 	pc2.Rectangle(0, 0, 5, 5)
-	pc2.Fill()
+	pc2.Fill(device.NonZero)
 	if err := pc2.Commit(); err != nil {
 		t.Fatal(err)
 	}
@@ -110,13 +110,13 @@ func TestContentUnderlayComesFirst(t *testing.T) {
 	d := newCreateDoc(t, 1)
 	over, _ := d.BeginContent(0, PlaceOver)
 	over.Rectangle(0, 0, 10, 10)
-	over.Fill()
+	over.Fill(device.NonZero)
 	if err := over.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	under, _ := d.BeginContent(0, PlaceUnder)
 	under.Rectangle(100, 100, 20, 20)
-	under.Fill()
+	under.Fill(device.NonZero)
 	if err := under.Commit(); err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestContentResourcesAreNotShared(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := d.AddStandardFont("Courier")
+	f, err := d.AddStandardFont(FontCourier)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,18 +167,18 @@ func TestContentResourcesAreNotShared(t *testing.T) {
 func TestContentRefusals(t *testing.T) {
 	d := newCreateDoc(t, 1)
 	other := newCreateDoc(t, 1)
-	of, _ := other.AddStandardFont("Courier")
+	of, _ := other.AddStandardFont(FontCourier)
 	pc, _ := d.BeginContent(0, PlaceOver)
 	pc.LineTo(1, 0) // fine
 	if pc.Err() != nil {
 		t.Fatal(pc.Err())
 	}
 	pc.Restore()
-	if !errorsIs(pc.Err(), ErrNotEditable) {
+	if !errorsIs(pc.Err(), ErrBuilderState) {
 		t.Fatalf("restore without save: %v", pc.Err())
 	}
 	pc.Rectangle(0, 0, 1, 1) // after an error everything is a no-op
-	if err := pc.Commit(); !errorsIs(err, ErrNotEditable) {
+	if err := pc.Commit(); !errorsIs(err, ErrBuilderState) {
 		t.Fatalf("commit after error: %v", err)
 	}
 	pc, _ = d.BeginContent(0, PlaceOver)
@@ -195,7 +195,7 @@ func TestContentRefusals(t *testing.T) {
 	pc.BeginMarkedContent("P")
 	pc.Save()
 	pc.EndMarkedContent()
-	if !errorsIs(pc.Err(), ErrNotEditable) {
+	if !errorsIs(pc.Err(), ErrBuilderState) {
 		t.Fatalf("end inside save: %v", pc.Err())
 	}
 	if _, err := d.BeginContent(5, PlaceOver); !errorsIs(err, ErrArgument) {
@@ -223,7 +223,7 @@ func TestContentCommitClosesOpenLevels(t *testing.T) {
 	pc.BeginMarkedContent("P")
 	pc.Save()
 	pc.Rectangle(0, 0, 4, 4)
-	pc.Fill()
+	pc.Fill(device.NonZero)
 	if err := pc.Commit(); err != nil {
 		t.Fatal(err)
 	}
@@ -245,17 +245,24 @@ func TestContentNumbersAreFixedPrecision(t *testing.T) {
 
 func TestStdFontMetrics(t *testing.T) {
 	d := newCreateDoc(t, 1)
-	f, _ := d.AddStandardFont("Helvetica")
+	f, _ := d.AddStandardFont(FontHelvetica)
 	if got := f.MeasureText("Hello", 12); got < 27.335 || got > 27.337 {
 		t.Fatalf("Hello in Helvetica 12 = %v, want 27.336", got)
 	}
 	if f.MeasureText("", 12) != 0 {
 		t.Fatal("empty text has width")
 	}
-	if _, err := d.AddStandardFont("Comic Sans"); !errorsIs(err, ErrArgument) {
+	if _, err := ParseStandardFont("Comic Sans"); !errorsIs(err, ErrArgument) {
 		t.Fatalf("unknown font: %v", err)
 	}
-	a, _ := d.AddStandardFont("Arial,Bold")
+	if _, err := d.AddStandardFont(0); !errorsIs(err, ErrArgument) {
+		t.Fatalf("zero font: %v", err)
+	}
+	alias, err := ParseStandardFont("Arial,Bold")
+	if err != nil || alias != FontHelveticaBold {
+		t.Fatalf("alias: %v %v", alias, err)
+	}
+	a, _ := d.AddStandardFont(alias)
 	if a.BaseFontName() != "Helvetica-Bold" {
 		t.Fatalf("alias: %s", a.BaseFontName())
 	}
@@ -280,7 +287,7 @@ func TestStdFontMetrics(t *testing.T) {
 func TestTextWrapAndBox(t *testing.T) {
 	wireTextInterpreter(t)
 	d := newCreateDoc(t, 1)
-	f, _ := d.AddStandardFont("Courier")
+	f, _ := d.AddStandardFont(FontCourier)
 	pc, _ := d.BeginContent(0, PlaceOver)
 	pc.SetFont(f, 10) // 6 points a character
 	lines := pc.WrapText("aaaa bbbb cccc dd", 60)
@@ -323,14 +330,14 @@ func mustPage(t testing.TB, d *Document, i int) *Page {
 
 func TestStampRotatedPageIsUpright(t *testing.T) {
 	d := newCreateDoc(t, 1)
-	if err := mustPage(t, d, 0).Dict().Put("Rotate", Int(90)); err != nil {
+	if err := mustPage(t, d, 0).Dict().Set("Rotate", Int(90)); err != nil {
 		t.Fatal(err)
 	}
 	im, err := d.AddRawImage(2, 1, ImageGray, []byte{0x20, 0x60}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := d.AddImageStamp(im, 40, 20, StampOptions{}); err != nil {
+	if err := d.AddImageStamp(im, 40, 20); err != nil {
 		t.Fatal(err)
 	}
 	var got *device.Image
@@ -414,7 +421,7 @@ func TestPNGPassThroughKeepsIDAT(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := imageStreamOf(t, d, im)
-	if f, _ := st.Dict().Name("Filter"); f != "FlateDecode" || st.Dict().Dict("DecodeParms").Int("Predictor", 0) != 15 {
+	if f, _ := st.Dict().Name("Filter"); f != "FlateDecode" || st.Dict().Dict("DecodeParms").IntOr("Predictor", 0) != 15 {
 		t.Fatalf("not passed through: %v", st.Dict().Keys())
 	}
 	p, _ := parsePNG(data, func(string) {})
@@ -526,8 +533,8 @@ func TestRawImageSizes(t *testing.T) {
 func TestWriterRoundTrip(t *testing.T) {
 	wireTextInterpreter(t)
 	var buf bytes.Buffer
-	w := NewDocumentWriter(&buf, WithWriterDocumentID(bytes.Repeat([]byte{7}, 16)), WithWriterLanguage("en-US"))
-	f, err := w.AddStandardFont("Helvetica")
+	w := NewDocumentWriter(&buf, WithDocumentID(bytes.Repeat([]byte{7}, 16)), WithWriterLanguage("en-US"))
+	f, err := w.AddStandardFont(FontHelvetica)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -558,8 +565,8 @@ func TestWriterRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.NumPages() != 70 || len(d.Diagnostics()) != 0 {
-		t.Fatalf("pages %d, diagnostics %v", d.NumPages(), d.Diagnostics())
+	if d.numPages() != 70 || len(d.Diagnostics()) != 0 {
+		t.Fatalf("pages %d, diagnostics %v", d.numPages(), d.Diagnostics())
 	}
 	if l, _ := mustPage(t, d, 3).Label(); l != "A-6" {
 		t.Fatalf("label %q", l)
@@ -576,8 +583,8 @@ func TestWriterRoundTrip(t *testing.T) {
 	}
 	// The same calls give the same bytes.
 	var again bytes.Buffer
-	w2 := NewDocumentWriter(&again, WithWriterDocumentID(bytes.Repeat([]byte{7}, 16)), WithWriterLanguage("en-US"))
-	f2, _ := w2.AddStandardFont("Helvetica")
+	w2 := NewDocumentWriter(&again, WithDocumentID(bytes.Repeat([]byte{7}, 16)), WithWriterLanguage("en-US"))
+	f2, _ := w2.AddStandardFont(FontHelvetica)
 	for i := 0; i < 70; i++ {
 		p, _ := w2.BeginPage(200, 100, 0)
 		p.SetFont(f2, 12)
@@ -600,10 +607,10 @@ func TestWriterStateErrors(t *testing.T) {
 	var buf bytes.Buffer
 	w := NewDocumentWriter(&buf)
 	p, _ := w.BeginPage(100, 100, 0)
-	if _, err := w.BeginPage(100, 100, 0); !errorsIs(err, ErrNotEditable) {
+	if _, err := w.BeginPage(100, 100, 0); !errorsIs(err, ErrBuilderState) {
 		t.Fatalf("second open page: %v", err)
 	}
-	if err := w.Finish(); !errorsIs(err, ErrNotEditable) {
+	if err := w.Finish(); !errorsIs(err, ErrBuilderState) {
 		t.Fatalf("finish with an open page: %v", err)
 	}
 	if err := p.Close(); err != nil {
@@ -622,7 +629,7 @@ func TestWriterStateErrors(t *testing.T) {
 	if err := w.Finish(); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.Finish(); !errorsIs(err, ErrNotEditable) {
+	if err := w.Finish(); !errorsIs(err, ErrBuilderState) {
 		t.Fatalf("second finish: %v", err)
 	}
 	if _, err := OpenBytes(buf.Bytes()); err != nil {
@@ -641,10 +648,10 @@ func TestWriterStructureAndLinks(t *testing.T) {
 		t.Fatalf("mcid %d %v", mcid, err)
 	}
 	p.Rectangle(0, 0, 5, 5)
-	p.Fill()
+	p.Fill(device.NonZero)
 	p.EndMarkedContent()
 	link, _ := w.BeginStructureElement("Link", StructureOptions{})
-	if err := p.AddLink(Rect{Left: 1, Bottom: 1, Right: 20, Top: 20}, "https://example.org/", link, "Example"); err != nil {
+	if err := p.AddLink(Rect{X0: 1, Y0: 1, X1: 20, Y1: 20}, "https://example.org/", link, "Example"); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 3; i++ {
@@ -664,7 +671,7 @@ func TestWriterStructureAndLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	cat := d.Catalog()
-	if cat.Dict("StructTreeRoot") == nil || !cat.Dict("MarkInfo").Bool("Marked", false) {
+	if cat.Dict("StructTreeRoot") == nil || !cat.Dict("MarkInfo").BoolOr("Marked", false) {
 		t.Fatal("the file is not tagged")
 	}
 	if len(d.Diagnostics()) != 0 {
@@ -676,7 +683,7 @@ func TestWriterObjectLimit(t *testing.T) {
 	l := DefaultLimits()
 	l.MaxObjects = 12
 	var buf bytes.Buffer
-	w := NewDocumentWriter(&buf, WithWriterLimits(l))
+	w := NewDocumentWriter(&buf, WithLimits(l))
 	var err error
 	n := 0
 	for n < 10 {
@@ -685,7 +692,7 @@ func TestWriterObjectLimit(t *testing.T) {
 			break
 		}
 		p.Rectangle(0, 0, 1, 1)
-		p.Fill()
+		p.Fill(device.NonZero)
 		if err = p.Commit(); err != nil {
 			break
 		}
@@ -715,7 +722,7 @@ func TestPrintPageGeometry(t *testing.T) {
 	}
 	d, _ := OpenBytes(buf.Bytes())
 	pg := mustPage(t, d, 0)
-	if tb := pg.TrimBox(); tb != (Rect{Left: 11, Bottom: 2, Right: 111, Top: 62}) {
+	if tb := pg.TrimBox(); tb != (Rect{X0: 11, Y0: 2, X1: 111, Y1: 62}) {
 		t.Fatalf("trim %v", tb)
 	}
 }

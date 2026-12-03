@@ -25,17 +25,6 @@ func (d *Document) Revisions() []Revision {
 	return out
 }
 
-// RevisionCount returns the number of revisions.
-func (d *Document) RevisionCount() int { return len(d.sections) }
-
-// Revision returns revision i, 0 being the oldest. It panics if i is out of range.
-func (d *Document) Revision(i int) Revision {
-	if i < 0 || i >= len(d.sections) {
-		panic("onepdf: revision index out of range")
-	}
-	return Revision{d, i}
-}
-
 // Index returns the revision's position, 0 being the oldest.
 func (r Revision) Index() int { return r.idx }
 
@@ -99,7 +88,7 @@ func (d *Document) PageCount() int { return d.pageCountAt(d.newest) }
 
 func (d *Document) pageCountAt(rev int) int {
 	if rev == d.newest {
-		return d.NumPages()
+		return d.numPages()
 	}
 	d.mu.Lock()
 	if n, ok := d.pages[rev]; ok {

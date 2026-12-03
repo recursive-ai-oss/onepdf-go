@@ -9,16 +9,16 @@ import (
 
 func imgDict(w, h, bpc int, cs Object, extra map[string]Object) *Dict {
 	d := NewDict()
-	d.Set("Width", Int(w))
-	d.Set("Height", Int(h))
+	d.set("Width", Int(w))
+	d.set("Height", Int(h))
 	if bpc > 0 {
-		d.Set("BitsPerComponent", Int(bpc))
+		d.set("BitsPerComponent", Int(bpc))
 	}
 	if cs != nil {
-		d.Set("ColorSpace", cs)
+		d.set("ColorSpace", cs)
 	}
 	for k, v := range extra {
-		d.Set(k, v)
+		d.set(k, v)
 	}
 	return d
 }
@@ -27,9 +27,9 @@ func nums(v ...float64) *Array {
 	a := NewArray()
 	for _, f := range v {
 		if f == float64(int(f)) {
-			a.Append(Int(int(f)))
+			a.push(Int(int(f)))
 		} else {
-			a.Append(Real(f))
+			a.push(Real(f))
 		}
 	}
 	return a
@@ -91,7 +91,7 @@ func TestStencil(t *testing.T) {
 	if img.Kind != ImageStencil || !bytes.Equal(img.Coverage, []byte{255, 0, 255, 0, 255, 0, 255, 0}) {
 		t.Fatalf("default decode: %v", img.Coverage)
 	}
-	d.Set("Decode", nums(1, 0))
+	d.set("Decode", nums(1, 0))
 	img = mustImage(t, NewStream(d, []byte{0b01010101}), ImageOptions{})
 	if !bytes.Equal(img.Coverage, []byte{0, 255, 0, 255, 0, 255, 0, 255}) {
 		t.Fatalf("inverted decode: %v", img.Coverage)
@@ -193,7 +193,7 @@ func TestImageDecoders(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := imgDict(2, 1, 8, Name("DeviceRGB"), map[string]Object{"Filter": Name("DCTDecode")})
-	s := doc.NewInlineImage(d, []byte("jpeg"))
+	s := newInline(doc, d, []byte("jpeg"))
 	img := mustImage(t, s, ImageOptions{})
 	if img.Kind != ImageDecoded || !bytes.Equal(img.Samples, []byte{1, 2, 3, 4, 5, 6}) || img.AdobeTransform != 1 {
 		t.Fatalf("decoded: %+v", img)
@@ -205,7 +205,7 @@ func TestImageDecoders(t *testing.T) {
 	}
 	// No decoder: encoded bytes and a diagnostic.
 	d2 := imgDict(2, 1, 8, Name("DeviceRGB"), map[string]Object{"Filter": Name("JPXDecode")})
-	img = mustImage(t, doc.NewInlineImage(d2, []byte("jp2")), ImageOptions{})
+	img = mustImage(t, newInline(doc, d2, []byte("jp2")), ImageOptions{})
 	if img.Kind != ImageEncoded || img.Filter != "JPXDecode" {
 		t.Fatalf("no decoder: %+v", img)
 	}
@@ -228,7 +228,7 @@ func TestDecoderFailures(t *testing.T) {
 	doc, _ := OpenBytes(minimalPDF(), WithImageDecoders(set))
 	for _, f := range []string{"DCTDecode", "JPXDecode", "JBIG2Decode"} {
 		d := imgDict(2, 2, 8, Name("DeviceRGB"), map[string]Object{"Filter": Name(f)})
-		img := mustImage(t, doc.NewInlineImage(d, []byte("x")), ImageOptions{})
+		img := mustImage(t, newInline(doc, d, []byte("x")), ImageOptions{})
 		if img.Kind != ImageEncoded {
 			t.Errorf("%s: kind %d", f, img.Kind)
 		}
@@ -249,15 +249,15 @@ func TestJBIG2PolarityGlobalsAndAlphaChannel(t *testing.T) {
 	doc, _ := OpenBytes(minimalPDF(), WithImageDecoders(set))
 	globals := NewStream(NewDict(), []byte("GLOBALS"))
 	parms := NewDict()
-	parms.Set("JBIG2Globals", globals)
+	parms.set("JBIG2Globals", globals)
 	d := imgDict(8, 1, 1, Name("DeviceGray"), map[string]Object{"Filter": Name("JBIG2Decode"), "DecodeParms": parms})
-	img := mustImage(t, doc.NewInlineImage(d, []byte("j")), ImageOptions{})
+	img := mustImage(t, newInline(doc, d, []byte("j")), ImageOptions{})
 	if !bytes.Equal(img.Samples, []byte{0, 255, 0, 255, 255, 0, 255, 0}) || string(gotGlobals) != "GLOBALS" {
 		t.Fatalf("jbig2: %v %q", img.Samples, gotGlobals)
 	}
 	for smd, wantAlpha := range map[int]bool{0: false, 1: true, 2: true} {
 		d = imgDict(2, 1, 8, Name("DeviceRGB"), map[string]Object{"Filter": Name("JPXDecode"), "SMaskInData": Int(smd)})
-		img = mustImage(t, doc.NewInlineImage(d, []byte("j")), ImageOptions{})
+		img = mustImage(t, newInline(doc, d, []byte("j")), ImageOptions{})
 		if (img.Alpha != nil) != wantAlpha || len(img.Samples) != 6 {
 			t.Fatalf("SMaskInData %d: %+v", smd, img)
 		}
@@ -269,16 +269,16 @@ func TestJBIG2PolarityGlobalsAndAlphaChannel(t *testing.T) {
 
 func TestInlineImageAbbreviations(t *testing.T) {
 	d := NewDict()
-	d.Set("W", Int(4))
-	d.Set("H", Int(1))
-	d.Set("BPC", Int(8))
-	d.Set("CS", Name("G"))
-	d.Set("F", NewArray(Name("AHx")))
-	d.Set("IM", Bool(false))
-	d.Set("I", Bool(true))
+	d.set("W", Int(4))
+	d.set("H", Int(1))
+	d.set("BPC", Int(8))
+	d.set("CS", Name("G"))
+	d.set("F", NewArray(Name("AHx")))
+	d.set("IM", Bool(false))
+	d.set("I", Bool(true))
 	dp := NewDict()
-	dp.Set("Columns", Int(4))
-	d.Set("DP", dp)
+	dp.set("Columns", Int(4))
+	d.set("DP", dp)
 	s := NewInlineImage(d, []byte("00 7f ff 10>"))
 	img := mustImage(t, s, ImageOptions{})
 	if !bytes.Equal(img.Samples, []byte{0, 0x7f, 0xff, 0x10}) || !img.Interpolate || img.Space.Family != "DeviceGray" {
@@ -288,12 +288,12 @@ func TestInlineImageAbbreviations(t *testing.T) {
 		t.Fatalf("filters %+v", f)
 	}
 	// DecodeParms wins over DP; an indexed space's base is expanded.
-	d.Set("DecodeParms", NewDict())
+	d.set("DecodeParms", NewDict())
 	if f := NewInlineImage(d, nil).Filters(); f[0].Params.Len() != 0 {
 		t.Fatal("DP won over DecodeParms")
 	}
 	d2 := NewDict()
-	d2.Set("CS", NewArray(Name("I"), Name("RGB"), Int(1), String("\x00\x00\x00\xff\xff\xff")))
+	d2.set("CS", NewArray(Name("I"), Name("RGB"), Int(1), String("\x00\x00\x00\xff\xff\xff")))
 	cs := NewInlineImage(d2, nil).Dict().Get("ColorSpace").(*Array)
 	if cs.Get(0) != Name("Indexed") || cs.Get(1) != Name("DeviceRGB") {
 		t.Fatalf("indexed: %v", cs)
@@ -303,8 +303,8 @@ func TestInlineImageAbbreviations(t *testing.T) {
 func TestCCITTImagePadsWhite(t *testing.T) {
 	// Group 4 data that ends after two rows of a four-row image: the rest is white.
 	parms := NewDict()
-	parms.Set("K", Int(-1))
-	parms.Set("Columns", Int(8))
+	parms.set("K", Int(-1))
+	parms.set("Columns", Int(8))
 	d := imgDict(8, 4, 1, Name("DeviceGray"), map[string]Object{"Filter": Name("CCITTFaxDecode"), "DecodeParms": parms})
 	img := mustImage(t, NewStream(d, []byte{0x80, 0x08, 0x00, 0x80}), ImageOptions{}) // V0 V0 EOFB
 	if img.Kind != ImageDecoded || len(img.Samples) != 32 {

@@ -25,8 +25,8 @@
 //
 // # Editing and saving
 //
-// A document opened with WithEditing can be changed: Dict.Put and Dict.Remove,
-// Array.Add, Insert, SetAt, RemoveAt and Clear, Stream.SetData and
+// A document opened with WithEditing can be changed: Dict.Set and Dict.Delete,
+// Array.Append, Insert, SetAt, RemoveAt and Clear, Stream.SetData and
 // SetStoredBytes change objects in place, and Document.AddObject, SetObject and
 // RemoveObject add, replace and free indirect objects. SetInfo, SetXMP,
 // AttachFile, InsertBlankPage and RemovePage are the document-level edits built
@@ -52,9 +52,19 @@
 // A PDF is untrusted input. Limits bound object counts, nesting and decoded
 // stream sizes, and are checked before memory is allocated. Errors match one of
 // the category values ErrFormat, ErrLimit, ErrPassword, ErrEncryption,
-// ErrSourceChanged and ErrUnsupported with errors.Is; FormatError and
-// LimitError carry detail for errors.As. Nothing in this package runs
-// document code or touches the network.
+// ErrSourceChanged and ErrUnsupported with errors.Is; FormatError,
+// LimitError and PasswordError (which tells a missing password from a wrong
+// one) carry detail for errors.As. Nothing in this package runs document code
+// or touches the network.
 //
-// A Document is safe for concurrent use.
+// # Concurrency
+//
+// Any number of goroutines may read one Document: Page, Pages, Object,
+// Resolve, Interpret, text extraction and Save are safe together. Editing is
+// for one goroutine at a time: the mutators (Dict.Set, Dict.Delete, the Array
+// mutators, Stream.SetData, AddObject, SetObject, RemoveObject, SetInfo, SetXMP,
+// the page operations, form filling, annotation and content creation) must not
+// run while another goroutine reads or saves the same document. Builders
+// (ContentBuilder, DocumentWriter and the pages and forms they make) belong to
+// one goroutine each.
 package onepdf

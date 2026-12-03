@@ -133,7 +133,7 @@ func (v *verifier) analyzeChanges(s *Signature, out *Verification) {
 		}
 	}
 	st.markupOK = markup
-	last := v.doc.RevisionCount() - 1
+	last := len(v.doc.Revisions()) - 1
 	for k := s.covered + 1; k <= last; k++ {
 		if k-s.covered > maxRevisionsCompared {
 			st.add(0, ChangeOther, false, "too many later revisions to compare")
@@ -179,7 +179,7 @@ type objDiff struct {
 }
 
 func (st *stepper) step(k int) {
-	st.a, st.b = st.v.doc.Revision(k-1), st.v.doc.Revision(k)
+	st.a, st.b = st.v.doc.Revisions()[k-1], st.v.doc.Revisions()[k]
 	st.newObj, st.claimed = map[int]bool{}, map[int]bool{}
 	st.isDTS = false
 	// The union of both revisions' object numbers, then those whose content differs.
@@ -543,7 +543,7 @@ func (st *stepper) walkFields(rev onepdf.Revision) map[int]*fieldInfo {
 			seen[num] = true
 		}
 		name := n.name
-		if t, ok := n.d.String("T"); ok {
+		if t, ok := n.d.Text("T"); ok {
 			if name != "" {
 				name += "."
 			}
@@ -694,7 +694,7 @@ func (st *stepper) formRule(num int, oldD, newD *onepdf.Dict) {
 			}
 			st.fieldsRule(num, ol, rawList(st.b, newD, k))
 		case "SigFlags":
-			o, n := oldD.Int(k, 0), newD.Int(k, 0)
+			o, n := oldD.IntOr(k, 0), newD.IntOr(k, 0)
 			ok := n&o == o && st.permits(true)
 			st.add(num, ChangeNewSignature, ok, "the form's signature flags changed")
 		case "DR":

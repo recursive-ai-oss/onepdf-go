@@ -61,10 +61,16 @@ type PDFAConversion struct {
 }
 
 // ConvertOption configures a conversion.
-type ConvertOption func(*convertConfig)
+type ConvertOption interface {
+	applyConvert(*convertConfig)
+}
+
+type convertOpt func(*convertConfig)
+
+func (f convertOpt) applyConvert(c *convertConfig) { f(c) }
 
 type convertConfig struct {
-	opts        PDFAOptions
+	opts        pdfaConfig
 	provider    FontProvider
 	substitute  bool
 	unknown     bool
@@ -78,60 +84,62 @@ func newConvertConfig(opts []ConvertOption) convertConfig {
 	c := convertConfig{substitute: true, unknown: true, removeForb: true}
 	for _, o := range opts {
 		if o != nil {
-			o(&c)
+			o.applyConvert(&c)
 		}
 	}
 	return c
 }
 
-// ConvertTo sets the flavour: part 2 (the default) or 3, and level B (the default) or U. Level A is refused
+// WithConvertTo sets the flavour: part 2 (the default) or 3, and level B (the default) or U. Level A is refused
 // with ErrArgument: it needs a logical structure the converter does not invent, so tag the file first.
-func ConvertTo(part PDFAPart, level PDFAConformance) ConvertOption {
-	return func(c *convertConfig) { c.opts.Part, c.opts.Conformance = part, level }
+func WithConvertTo(part PDFAPart, level PDFAConformance) ConvertOption {
+	return convertOpt(func(c *convertConfig) { c.opts.Part, c.opts.Conformance = part, level })
 }
 
-// ConvertLanguage sets the /Lang written when the file has none.
-func ConvertLanguage(lang string) ConvertOption {
-	return func(c *convertConfig) { c.opts.Language = lang }
+// WithConvertLanguage sets the /Lang written when the file has none.
+func WithConvertLanguage(lang string) ConvertOption {
+	return convertOpt(func(c *convertConfig) { c.opts.Language = lang })
 }
 
-// ConvertPassword supplies the password of an encrypted input.
-func ConvertPassword(pw string) ConvertOption {
-	return func(c *convertConfig) { c.password, c.hasPassword = pw, true }
+// WithConvertPassword supplies the password of an encrypted input.
+func WithConvertPassword(pw string) ConvertOption {
+	return convertOpt(func(c *convertConfig) { c.password, c.hasPassword = pw, true })
 }
 
-// ConvertFontProvider sets the provider the substitute fonts come from, instead of the document's or the
+// WithConvertFontProvider sets the provider the substitute fonts come from, instead of the document's or the
 // registered ones.
-func ConvertFontProvider(p FontProvider) ConvertOption {
-	return func(c *convertConfig) { c.provider = p }
+func WithConvertFontProvider(p FontProvider) ConvertOption {
+	return convertOpt(func(c *convertConfig) { c.provider = p })
 }
 
-// ConvertSubstituteFonts says whether fonts without a program get a provider subset. The default is true.
-func ConvertSubstituteFonts(on bool) ConvertOption {
-	return func(c *convertConfig) { c.substitute = on }
+// WithConvertSubstituteFonts says whether fonts without a program get a provider subset. The default is true.
+func WithConvertSubstituteFonts(on bool) ConvertOption {
+	return convertOpt(func(c *convertConfig) { c.substitute = on })
 }
 
-// ConvertUnknownFonts says whether a non-symbolic font the provider does not know gets a sans, serif or
-// monospace stand-in chosen by its descriptor flags. The default is true; it needs ConvertSubstituteFonts.
-func ConvertUnknownFonts(on bool) ConvertOption { return func(c *convertConfig) { c.unknown = on } }
+// WithConvertUnknownFonts says whether a non-symbolic font the provider does not know gets a sans, serif or
+// monospace stand-in chosen by its descriptor flags. The default is true; it needs WithConvertSubstituteFonts.
+func WithConvertUnknownFonts(on bool) ConvertOption {
+	return convertOpt(func(c *convertConfig) { c.unknown = on })
+}
 
-// ConvertRemoveForbidden says whether features PDF/A forbids (JavaScript and other actions, sound and movie
+// WithConvertRemoveForbidden says whether features PDF/A forbids (JavaScript and other actions, sound and movie
 // annotations, hidden annotations, embedded files in part 2, transfer functions and the like) are removed.
 // The default is true. When false they stay and the conversion is refused for them.
-func ConvertRemoveForbidden(on bool) ConvertOption {
-	return func(c *convertConfig) { c.removeForb = on }
+func WithConvertRemoveForbidden(on bool) ConvertOption {
+	return convertOpt(func(c *convertConfig) { c.removeForb = on })
 }
 
-// ConvertDocumentID sets the file identifier written, both strings. By default the file's own is kept, or a
+// WithConvertDocumentID sets the file identifier written, both strings. By default the file's own is kept, or a
 // hash of the output is used for a file that had none.
-func ConvertDocumentID(id []byte) ConvertOption {
-	return func(c *convertConfig) { c.id = append([]byte(nil), id...) }
+func WithConvertDocumentID(id []byte) ConvertOption {
+	return convertOpt(func(c *convertConfig) { c.id = append([]byte(nil), id...) })
 }
 
-// ConvertPDFA converts the PDF in src to PDF/A-2b (or what ConvertTo says) and writes it to w. It repairs
+// ConvertPDFA converts the PDF in src to PDF/A-2b (or what WithConvertTo says) and writes it to w. It repairs
 // what it can without changing how the pages look (see PDFAConversion.Changes) and refuses the rest with a
 // *PDFAError listing every reason, in which case nothing is written to w. An encrypted input needs
-// ConvertPassword unless its user password is empty. The converted file is checked with CheckPDFA, so the
+// WithConvertPassword unless its user password is empty. The converted file is checked with CheckPDFA, so the
 // converter never writes a file that claims PDF/A and fails the library's own check; the library is still
 // not a validator.
 func ConvertPDFA(w io.Writer, src []byte, opts ...ConvertOption) (*PDFAConversion, error) {
@@ -322,7 +330,7 @@ func (d *Document) convertPDFA(ctx context.Context, w io.Writer, cfg convertConf
 		return nil, err
 	}
 	// The generic repairs (the intent and packet are already in), then the check: nothing that fails it is written.
-	po := PDFAOptions{Part: o.Part, Conformance: o.Conformance, Language: o.Language, NoLibraryFonts: true}
+	po := pdfaConfig{Part: o.Part, Conformance: o.Conformance, Language: o.Language, NoLibraryFonts: true}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -336,7 +344,7 @@ func (d *Document) convertPDFA(ctx context.Context, w io.Writer, cfg convertConf
 	if len(vs) > 0 {
 		return nil, &PDFAError{Violations: vs}
 	}
-	so := []SaveOption{WithPDFA(PDFAOptions{Part: o.Part, Conformance: o.Conformance, Language: o.Language, NoLibraryFonts: true})}
+	so := []SaveOption{withPDFAConfig(pdfaConfig{Part: o.Part, Conformance: o.Conformance, Language: o.Language, NoLibraryFonts: true})}
 	if enc {
 		so = append(so, WithoutEncryption())
 	}
@@ -346,7 +354,7 @@ func (d *Document) convertPDFA(ctx context.Context, w io.Writer, cfg convertConf
 	if err := d.Save(w, so...); err != nil {
 		return nil, err
 	}
-	res := &PDFAConversion{Warnings: cv.warns, Profile: o.Name()}
+	res := &PDFAConversion{Warnings: cv.warns, Profile: o.name()}
 	for _, k := range cv.order {
 		res.Changes = append(res.Changes, *cv.kinds[k])
 	}

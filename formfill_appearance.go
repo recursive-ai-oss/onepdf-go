@@ -25,9 +25,9 @@ func (f *AcroForm) formfillStore(s *Stream, fonts map[string]Ref) (Ref, error) {
 		if a := d.Array(key); a != nil {
 			r := NewArray()
 			for i := 0; i < a.Len(); i++ {
-				r.Add(Real(formfillRound4(a.Real(i, 0))))
+				r.Append(Real(formfillRound4(a.Real(i, 0))))
 			}
-			d.Set(key, r)
+			d.set(key, r)
 		}
 	}
 	if fd := d.Dict("Resources").Dict("Font"); fd != nil {
@@ -37,12 +37,12 @@ func (f *AcroForm) formfillStore(s *Stream, fonts map[string]Ref) (Ref, error) {
 				continue
 			}
 			if !fnt.ref.IsZero() {
-				fd.Set(alias, fnt.ref)
+				fd.set(alias, fnt.ref)
 				continue
 			}
 			base, _ := fnt.Name("BaseFont")
 			if r, ok := fonts[string(base)]; ok {
-				fd.Set(alias, r)
+				fd.set(alias, r)
 				continue
 			}
 			r, err := f.doc.AddObject(fnt)
@@ -50,7 +50,7 @@ func (f *AcroForm) formfillStore(s *Stream, fonts map[string]Ref) (Ref, error) {
 				return Ref{}, err
 			}
 			fonts[string(base)] = r
-			fd.Set(alias, r)
+			fd.set(alias, r)
 		}
 	}
 	return f.doc.AddObject(s)
@@ -60,28 +60,28 @@ func (f *AcroForm) formfillStore(s *Stream, fonts map[string]Ref) (Ref, error) {
 func formfillPutNormal(w *Dict, state string, ref Ref) error {
 	ap := w.Dict("AP")
 	if ap == nil {
-		if err := w.Put("AP", NewDict()); err != nil {
+		if err := w.Set("AP", NewDict()); err != nil {
 			return err
 		}
 		ap = w.Dict("AP")
 	}
 	if state == "" {
-		return ap.Put("N", ref)
+		return ap.Set("N", ref)
 	}
 	n := ap.Dict("N")
 	if n == nil {
-		if err := ap.Put("N", NewDict()); err != nil {
+		if err := ap.Set("N", NewDict()); err != nil {
 			return err
 		}
 		n = ap.Dict("N")
 	}
-	return n.Put(state, ref)
+	return n.Set(state, ref)
 }
 
 func formfillCopyDict(d *Dict) *Dict {
 	c := NewDict()
 	for _, k := range d.Keys() {
-		c.Set(k, d.Raw(k))
+		c.set(k, d.Raw(k))
 	}
 	return c
 }
@@ -95,7 +95,7 @@ func (f *AcroForm) formfillBuild(in *interp, w *Dict, state string) *Stream {
 	src := w
 	if state != "" {
 		src = formfillCopyDict(w)
-		src.Set("AS", Name(state))
+		src.set("AS", Name(state))
 	}
 	s, _ := in.widgetAppearance(nil, src, rect)
 	return s
@@ -105,7 +105,7 @@ func (f *AcroForm) formfillBuild(in *interp, w *Dict, state string) *Stream {
 // on-state stream of a check box or radio widget. It returns how many widgets were stored.
 func (f *AcroForm) formfillRegenerate(in *interp, fl *Field, fonts map[string]Ref) (int, error) {
 	n := 0
-	for _, w := range fl.Widgets {
+	for _, w := range fl.widgets {
 		switch fl.kind {
 		case FieldText, FieldComboBox, FieldListBox, FieldPushButton:
 			s := f.formfillBuild(in, w, "")
@@ -187,24 +187,24 @@ func (f *AcroForm) formfillSettle(in *interp, skip *Field, fonts map[string]Ref)
 		return nil
 	}
 	for _, fl := range f.all {
-		if len(fl.Children) > 0 {
+		if len(fl.children) > 0 {
 			continue
 		}
-		for _, w := range fl.Widgets {
+		for _, w := range fl.widgets {
 			if !formfillWidgetHasAppearance(fl, w) {
 				return nil
 			}
 		}
 	}
 	for _, fl := range f.all {
-		if len(fl.Children) > 0 || fl == skip || (fl.kind != FieldText && fl.kind != FieldComboBox && fl.kind != FieldListBox) {
+		if len(fl.children) > 0 || fl == skip || (fl.kind != FieldText && fl.kind != FieldComboBox && fl.kind != FieldListBox) {
 			continue
 		}
 		if _, err := f.formfillRegenerate(in, fl, fonts); err != nil {
 			return err
 		}
 	}
-	return f.dict.Remove("NeedAppearances")
+	return f.dict.Delete("NeedAppearances")
 }
 
 // GenerateMissingAppearances stores a generated normal appearance for every widget that has none
@@ -225,10 +225,10 @@ func (f *AcroForm) GenerateMissingAppearancesContext(ctx context.Context) (int, 
 	fonts := map[string]Ref{}
 	count := 0
 	for _, fl := range f.all {
-		if len(fl.Children) > 0 || fl.kind == FieldSignature || fl.kind == FieldUnknown {
+		if len(fl.children) > 0 || fl.kind == FieldSignature || fl.kind == FieldUnknown {
 			continue
 		}
-		for _, w := range fl.Widgets {
+		for _, w := range fl.widgets {
 			if formfillWidgetHasAppearance(fl, w) {
 				continue
 			}
@@ -281,7 +281,7 @@ func FieldCMYK(c, m, y, k float64) FieldColor { return FieldColor{comps: []float
 func (c FieldColor) array() *Array {
 	a := NewArray()
 	for _, v := range c.comps {
-		a.Add(Real(formfillRound4(clampF(v, 0, 1))))
+		a.Append(Real(formfillRound4(clampF(v, 0, 1))))
 	}
 	return a
 }
@@ -334,20 +334,20 @@ func (fl *Field) SetAppearance(style FieldStyle) (int, error) {
 			return 0, argErr("empty colour")
 		}
 	}
-	if fl.kind == FieldSignature && len(fl.Children) == 0 {
-		return 0, formErr(FormWrongType, fl.FullName, "a signature field has no styled appearance")
+	if fl.kind == FieldSignature && len(fl.children) == 0 {
+		return 0, formErr(FormWrongType, fl.fullName, "a signature field has no styled appearance")
 	}
 	in := f.formfillInterp()
 	fonts := map[string]Ref{}
 	count := 0
 	for _, t := range fl.formfillSubtree() {
-		if len(t.Children) > 0 || t.kind == FieldSignature || t.kind == FieldUnknown {
+		if len(t.children) > 0 || t.kind == FieldSignature || t.kind == FieldUnknown {
 			continue
 		}
 		if err := t.formfillRestyle(style); err != nil {
 			return count, err
 		}
-		for _, w := range t.Widgets {
+		for _, w := range t.widgets {
 			ok, err := f.formfillRedraw(in, t, w, fonts)
 			if err != nil {
 				return count, err
@@ -363,13 +363,13 @@ func (fl *Field) SetAppearance(style FieldStyle) (int, error) {
 func (fl *Field) formfillRestyle(style FieldStyle) error {
 	if style.FontSize != nil || style.TextColor != nil {
 		da := fl.formfillInheritedDA()
-		if err := fl.Dict.Put("DA", String(formfillEditDA(da, style.FontSize, style.TextColor))); err != nil {
+		if err := fl.dict.Set("DA", String(formfillEditDA(da, style.FontSize, style.TextColor))); err != nil {
 			return err
 		}
-		for _, w := range fl.Widgets {
-			if w != fl.Dict && w.Has("DA") {
-				own, _ := w.String("DA")
-				if err := w.Put("DA", String(formfillEditDA(string(own), style.FontSize, style.TextColor))); err != nil {
+		for _, w := range fl.widgets {
+			if w != fl.dict && w.Has("DA") {
+				own, _ := w.Text("DA")
+				if err := w.Set("DA", String(formfillEditDA(string(own), style.FontSize, style.TextColor))); err != nil {
 					return err
 				}
 			}
@@ -378,7 +378,7 @@ func (fl *Field) formfillRestyle(style FieldStyle) error {
 	if style.Background == nil && style.BorderColor == nil {
 		return nil
 	}
-	for _, w := range fl.Widgets {
+	for _, w := range fl.widgets {
 		mk := w.Dict("MK")
 		if mk == nil || w.Raw("MK") != Object(mk) {
 			// absent, or shared (indirect): give this widget its own /MK
@@ -386,7 +386,7 @@ func (fl *Field) formfillRestyle(style FieldStyle) error {
 			if mk != nil {
 				own = formfillCopyDict(mk)
 			}
-			if err := w.Put("MK", own); err != nil {
+			if err := w.Set("MK", own); err != nil {
 				return err
 			}
 			mk = w.Dict("MK")
@@ -398,11 +398,11 @@ func (fl *Field) formfillRestyle(style FieldStyle) error {
 			switch {
 			case e.c == nil:
 			case e.c.transparent:
-				if err := mk.Remove(e.key); err != nil {
+				if err := mk.Delete(e.key); err != nil {
 					return err
 				}
 			default:
-				if err := mk.Put(e.key, e.c.array()); err != nil {
+				if err := mk.Set(e.key, e.c.array()); err != nil {
 					return err
 				}
 			}
@@ -413,12 +413,12 @@ func (fl *Field) formfillRestyle(style FieldStyle) error {
 
 // formfillInheritedDA reads /DA up the field chain, then the form's, as 12.7.4.3 makes it inheritable.
 func (fl *Field) formfillInheritedDA() string {
-	for n := fl; n != nil; n = n.Parent {
-		if s, ok := n.Dict.String("DA"); ok {
+	for n := fl; n != nil; n = n.parent {
+		if s, ok := n.dict.Text("DA"); ok {
 			return string(s)
 		}
 	}
-	if s, ok := fl.form.dict.String("DA"); ok {
+	if s, ok := fl.form.dict.Text("DA"); ok {
 		return string(s)
 	}
 	return ""

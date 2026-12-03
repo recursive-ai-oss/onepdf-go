@@ -12,7 +12,9 @@ import (
 )
 
 // Placeholder describes the signature hole AddPlaceholder wrote: where the /Contents string is, how many
-// bytes of CMS it takes, and the digest of the rest of the file, ready to be signed anywhere.
+// bytes of CMS it takes, and the digest of the rest of the file, ready to be signed anywhere. Its methods
+// finish the job: Digest hashes a copy of the file the way a remote signer would, and Fill writes the
+// finished CMS into the hole.
 type Placeholder struct {
 	// FieldName is the signature field.
 	FieldName string
@@ -25,33 +27,34 @@ type Placeholder struct {
 	SignedLength int64
 	// Hash is the digest algorithm the byte range is meant to be hashed with.
 	Hash crypto.Hash
-	// Digest is the Hash digest of the file without the hole: the bytes before HoleStart and from HoleEnd on.
-	Digest []byte
+	// ByteRangeDigest is the Hash digest of the file without the hole: the bytes before HoleStart and from
+	// HoleEnd on, as AddPlaceholder wrote them. Digest computes the same value from a copy of the file.
+	ByteRangeDigest []byte
 }
 
 // AddPlaceholder writes doc with a signature field whose /Contents is a hole of reserve bytes of CMS
-// (64 B to 4 MiB), for two-phase signing: build the CMS elsewhere over Placeholder.Digest, then Fill the
-// hole. The /ByteRange is already correct, so the fill moves no offset. WithSubFilter chooses the
-// sub-filter (the default follows WithFormat); the certification, lock, name, reason, location,
+// (64 B to 4 MiB), for two-phase signing: build the CMS elsewhere over Placeholder.ByteRangeDigest, then
+// Placeholder.Fill the hole. The /ByteRange is already correct, so the fill moves no offset. WithSubFilter chooses the
+// sub-filter (the default follows WithFormat; WithClock sets the time as for Sign); the certification, lock, name, reason, location,
 // contact, rectangle and appearance options apply as in Sign, with WithSignerName as the only name since
 // there is no certificate. WithRSAPSS, WithTimestamp and WithContentsReserve are not used: the CMS you
 // build decides them. The output is not a valid signature until the hole is filled.
 //
 // The same refusals as Sign apply, including ReasonCertificationForbidsChanges. The notes on Sign about
 // the document and w apply too.
-func AddPlaceholder(doc *onepdf.Document, w io.Writer, reserve int, opts ...SignOption) (*Placeholder, error) {
+func AddPlaceholder(doc *onepdf.Document, w io.Writer, reserve int, opts ...PlaceholderOption) (*Placeholder, error) {
 	return AddPlaceholderContext(context.Background(), doc, w, reserve, opts...)
 }
 
 // AddPlaceholderContext is AddPlaceholder with cancellation.
-func AddPlaceholderContext(ctx context.Context, doc *onepdf.Document, w io.Writer, reserve int, opts ...SignOption) (*Placeholder, error) {
+func AddPlaceholderContext(ctx context.Context, doc *onepdf.Document, w io.Writer, reserve int, opts ...PlaceholderOption) (*Placeholder, error) {
 	if w == nil {
 		return nil, argument("nil writer")
 	}
 	if reserve < minReserve || reserve > maxReserve {
 		return nil, argument("the contents reserve must be %d to %d bytes", minReserve, maxReserve)
 	}
-	cfg := newSignConfig(opts)
+	cfg := newPlaceholderConfig(opts)
 	cfg.reserve = reserve
 	u, err := buildUpdate(ctx, doc, kindApproval, cfg, nil)
 	if err != nil {
@@ -62,11 +65,12 @@ func AddPlaceholderContext(ctx context.Context, doc *onepdf.Document, w io.Write
 	}
 	return &Placeholder{
 		FieldName: u.field, HoleStart: u.holeStart, HoleEnd: u.holeEnd, ContentsReserve: u.reserve,
-		SignedLength: int64(len(u.buf)), Hash: u.hash, Digest: u.digest,
+		SignedLength: int64(len(u.buf)), Hash: u.hash, ByteRangeDigest: u.digest,
 	}, nil
 }
 
-// HoleFile is what Fill needs of the file holding a placeholder: reading, and writing in place.
+// HoleFile is what Placeholder.Fill and FillHole need of the file holding a placeholder: reading, and
+// writing in place.
 // *os.File satisfies it.
 type HoleFile interface {
 	io.ReaderAt
@@ -74,12 +78,20 @@ type HoleFile interface {
 }
 
 // Fill writes cmsDER, the DER of the CMS signature (or time-stamp token), into the hole of f and nothing else.
-// The file's size is given by size. It is Fill(f, size, p.HoleStart, p.HoleEnd, cmsDER).
+// The file's size is given by size. It is FillHole(f, size, p.HoleStart, p.HoleEnd, cmsDER).
 func (p *Placeholder) Fill(f HoleFile, size int64, cmsDER []byte) error {
-	return Fill(f, size, p.HoleStart, p.HoleEnd, cmsDER)
+	return FillHole(f, size, p.HoleStart, p.HoleEnd, cmsDER)
 }
 
-// Fill writes cmsDER as upper-case hex into the hole from holeStart (the "<") to holeEnd (after the ">")
+// Digest returns the p.Hash digest of the file r (of the given size) without the hole, in the way a
+// signer that holds only the file computes it. For the file AddPlaceholder wrote it equals
+// p.ByteRangeDigest. It is HoleDigest(r, size, p.HoleStart, p.HoleEnd, p.Hash).
+func (p *Placeholder) Digest(r io.ReaderAt, size int64) ([]byte, error) {
+	return HoleDigest(r, size, p.HoleStart, p.HoleEnd, p.Hash)
+}
+
+// FillHole is Placeholder.Fill for a hole whose offsets you know but whose Placeholder you do not hold,
+// as when another process wrote the file. It writes cmsDER as upper-case hex into the hole from holeStart (the "<") to holeEnd (after the ">")
 // of the file f, which has the given size, and nothing else; the rest of the hole stays zero digits,
 // which readers take as padding after the DER.
 //
@@ -87,7 +99,7 @@ func (p *Placeholder) Fill(f HoleFile, size int64, cmsDER []byte) error {
 // (ReasonBadHole: wrong offsets, a file that is not the placeholder's output, or a hole already filled),
 // and the CMS must fit (ReasonContentsTooSmall, RequiredBytes the length that did not). A refused Fill
 // has written nothing.
-func Fill(f HoleFile, size, holeStart, holeEnd int64, cmsDER []byte) error {
+func FillHole(f HoleFile, size, holeStart, holeEnd int64, cmsDER []byte) error {
 	n := holeEnd - holeStart
 	if holeStart < 0 || n < 4 || n%2 != 0 || holeEnd > size || n > 2*maxReserve+2 {
 		return refuse(ReasonBadHole, "offsets %d to %d are not a signature hole in a file of %d bytes", holeStart, holeEnd, size)
@@ -114,10 +126,10 @@ func Fill(f HoleFile, size, holeStart, holeEnd int64, cmsDER []byte) error {
 	return err
 }
 
-// ComputeDigest returns the h digest of the file r (of the given size) without the hole from holeStart to
-// holeEnd: the bytes the signature covers. It reads the file once, in pieces, so a large file is never held
+// HoleDigest is Placeholder.Digest for a hole known only by its offsets: it returns the h digest of the
+// file r (of the given size) without the hole from holeStart to holeEnd, the bytes the signature covers. It reads the file once, in pieces, so a large file is never held
 // in memory. The offsets are checked against size (ReasonBadHole).
-func ComputeDigest(r io.ReaderAt, size, holeStart, holeEnd int64, h crypto.Hash) ([]byte, error) {
+func HoleDigest(r io.ReaderAt, size, holeStart, holeEnd int64, h crypto.Hash) ([]byte, error) {
 	if !supportedHash(h) {
 		return nil, refuse(ReasonUnsupportedAlgorithm, "digest %v cannot be used", h)
 	}

@@ -36,12 +36,15 @@ func ExampleJPXImageSpace() {
 		return &onepdf.DecodedImage{Width: 1, Height: 1, Components: 3, BitsPerComponent: 8,
 			Samples: []byte{1, 2, 3}, Space: &sp}, nil
 	}))
-	doc, _ := onepdf.OpenBytes(examplePDF(), onepdf.WithImageDecoders(set))
+	doc, _ := onepdf.OpenBytes(examplePDF(), onepdf.WithImageDecoders(set), onepdf.WithEditing())
 	dict := onepdf.NewDict()
 	dict.Set("Width", onepdf.Int(64))
 	dict.Set("Height", onepdf.Int(64))
 	dict.Set("Filter", onepdf.Name("JPXDecode"))
-	img, _ := doc.NewInlineImage(dict, []byte("jp2")).DecodeImageContext(context.Background(),
+	// A stream added to the document is decoded with the document's decoders.
+	ref, _ := doc.AddObject(onepdf.NewStream(dict, []byte("jp2")))
+	obj, _ := doc.Object(ref.Number)
+	img, _ := obj.(*onepdf.Stream).DecodeImageContext(context.Background(),
 		onepdf.ImageOptions{TargetWidth: 8, TargetHeight: 8})
 	fmt.Println(img.Space.Family, img.Width, img.Height)
 	// Output:

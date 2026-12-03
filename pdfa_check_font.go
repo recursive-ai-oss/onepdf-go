@@ -137,7 +137,7 @@ func (c *pdfaCheck) simpleWidths(f *Dict, num int) {
 		c.add("6.2.11.2", "widths", num, "the embedded font lacks /FirstChar, /LastChar or /Widths")
 		return
 	}
-	fc, lc := f.Int("FirstChar", 0), f.Int("LastChar", 0)
+	fc, lc := f.IntOr("FirstChar", 0), f.IntOr("LastChar", 0)
 	if w := f.Array("Widths"); lc >= fc && int64(w.Len()) != lc-fc+1 {
 		c.add("6.2.11.2", "widths", num, "/Widths has %d entries but /FirstChar to /LastChar covers %d", w.Len(), lc-fc+1)
 	}
@@ -175,12 +175,12 @@ func (c *pdfaCheck) cidFont(f, cid, desc *Dict, num int) {
 		c.cmapChecks(e, c.refNumOr(f.Raw("Encoding"), num))
 		// 6.2.11.3.1: an embedded CMap and the CIDFont name the same character collection, supplement included.
 		if cs, fs := e.dict.Dict("CIDSystemInfo"), cid.Dict("CIDSystemInfo"); cs != nil && fs != nil {
-			cr, _ := cs.String("Registry")
-			co, _ := cs.String("Ordering")
-			fr, _ := fs.String("Registry")
-			fo, _ := fs.String("Ordering")
-			if cr != fr || co != fo || cs.Int("Supplement", 0) != fs.Int("Supplement", 0) {
-				c.add("6.2.11.3.1", "cidsysteminfo", num, "the embedded CMap's CIDSystemInfo (%s-%s-%d) differs from the CIDFont's (%s-%s-%d)", string(cr), string(co), cs.Int("Supplement", 0), string(fr), string(fo), fs.Int("Supplement", 0))
+			cr, _ := cs.Text("Registry")
+			co, _ := cs.Text("Ordering")
+			fr, _ := fs.Text("Registry")
+			fo, _ := fs.Text("Ordering")
+			if cr != fr || co != fo || cs.IntOr("Supplement", 0) != fs.IntOr("Supplement", 0) {
+				c.add("6.2.11.3.1", "cidsysteminfo", num, "the embedded CMap's CIDSystemInfo (%s-%s-%d) differs from the CIDFont's (%s-%s-%d)", string(cr), string(co), cs.IntOr("Supplement", 0), string(fr), string(fo), fs.IntOr("Supplement", 0))
 			}
 		}
 	case nil:
@@ -189,7 +189,7 @@ func (c *pdfaCheck) cidFont(f, cid, desc *Dict, num int) {
 	if e, ok := f.Get("Encoding").(Name); ok && e != "Identity-H" && e != "Identity-V" {
 		if want := pdfaCMapOrdering(string(e)); want != "" {
 			if si := cid.Dict("CIDSystemInfo"); si != nil {
-				if ord, _ := si.String("Ordering"); string(ord) != want {
+				if ord, _ := si.Text("Ordering"); string(ord) != want {
 					c.add("6.2.11.3.1", "cidsysteminfo", num, "the CIDFont's CIDSystemInfo ordering %q does not match the CMap /%s (%s)", string(ord), e, want)
 				}
 			}
@@ -223,7 +223,7 @@ func pdfaCMapOrdering(n string) string {
 // trueTypeEncoding checks 6.2.11.6: a non-symbolic TrueType font has WinAnsi or MacRoman encoding, a
 // symbolic one none.
 func (c *pdfaCheck) trueTypeEncoding(f, desc *Dict, num int) {
-	flags := desc.Int("Flags", 0)
+	flags := desc.IntOr("Flags", 0)
 	symbolic := flags&4 != 0
 	nonsym := flags&32 != 0
 	enc := f.Get("Encoding")
@@ -290,8 +290,8 @@ func pdfaToUnicodeExempt(f *Dict, st Name, cidFont *Dict) bool {
 			return false
 		}
 		if si := cidFont.Dict("CIDSystemInfo"); si != nil {
-			reg, _ := si.String("Registry")
-			ord, _ := si.String("Ordering")
+			reg, _ := si.Text("Registry")
+			ord, _ := si.Text("Ordering")
 			if string(reg) == "Adobe" && pdfaAdobeOrderings[string(ord)] {
 				return true
 			}
@@ -299,13 +299,13 @@ func pdfaToUnicodeExempt(f *Dict, st Name, cidFont *Dict) bool {
 		return false
 	case "TrueType":
 		desc := f.Dict("FontDescriptor")
-		if desc != nil && desc.Int("Flags", 0)&4 != 0 {
+		if desc != nil && desc.IntOr("Flags", 0)&4 != 0 {
 			return false
 		}
 		return pdfaEncodingExempt(f, false)
 	default: // Type1, MMType1, Type3
 		desc := f.Dict("FontDescriptor")
-		if desc != nil && desc.Int("Flags", 0)&4 != 0 && st != "Type3" {
+		if desc != nil && desc.IntOr("Flags", 0)&4 != 0 && st != "Type3" {
 			// A symbolic Type 1 font is exempt only through glyph names in the Adobe Glyph List.
 			return pdfaEncodingExempt(f, true)
 		}

@@ -71,14 +71,14 @@ func (d *Document) rebuild(cause error) error {
 			switch k {
 			case "Type", "W", "Index", "Filter", "DecodeParms", "Length", "Prev", "XRefStm":
 			default:
-				tr.Set(k, v)
+				tr.set(k, v)
 			}
 		}
 	}
 	for _, k := range []string{"Root", "Info", "ID", "Encrypt"} {
 		for i := len(sc.trailers) - 1; i >= 0; i-- {
 			if v := sc.trailers[i].Raw(k); v != nil {
-				tr.Set(k, v)
+				tr.set(k, v)
 				break
 			}
 		}
@@ -91,7 +91,7 @@ func (d *Document) rebuild(cause error) error {
 	d.newest = 0
 	d.trailer = tr
 	d.objects = sc.highest + 1
-	if sz := tr.Int("Size", 0); sz > int64(d.objects) && sz <= int64(1<<31) {
+	if sz := tr.IntOr("Size", 0); sz > int64(d.objects) && sz <= int64(1<<31) {
 		d.objects = int(sz)
 	}
 	if lim := d.limits.MaxObjects; lim > 0 && d.objects > lim {
@@ -200,7 +200,7 @@ func (d *Document) ensureCatalog() error {
 	if err := d.warn(num, off, "the trailer's /Root does not lead to a dictionary; the last /Type /Catalog object (%d) was used", num); err != nil {
 		return err
 	}
-	d.trailer.Set("Root", Ref{Number: num, Generation: int(d.merged[num].b)})
+	d.trailer.set("Root", Ref{Number: num, Generation: int(d.merged[num].b)})
 	return nil
 }
 

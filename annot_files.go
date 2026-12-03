@@ -64,7 +64,7 @@ func (d *Document) newEmbeddedFile(o Object, page int) *EmbeddedFile {
 	}
 	spec := f.Spec
 	f.Name = fileSpecName(spec)
-	if s, ok := spec.String("Desc"); ok {
+	if s, ok := spec.Text("Desc"); ok {
 		f.Description = s.Text()
 	}
 	if n, ok := spec.Name("AFRelationship"); ok {
@@ -86,13 +86,13 @@ func (d *Document) newEmbeddedFile(o Object, page int) *EmbeddedFile {
 			if n, ok := p.Get("Size").(Int); ok && n >= 0 {
 				f.Size = Opt[int64]{int64(n), true}
 			}
-			if s, ok := p.String("CheckSum"); ok {
+			if s, ok := p.Text("CheckSum"); ok {
 				f.CheckSum = []byte(s)
 			}
-			if s, ok := p.String("CreationDate"); ok {
+			if s, ok := p.Text("CreationDate"); ok {
 				f.Created, _ = ParseDate(s.Text())
 			}
-			if s, ok := p.String("ModDate"); ok {
+			if s, ok := p.Text("ModDate"); ok {
 				f.Modified, _ = ParseDate(s.Text())
 			}
 		}
@@ -115,9 +115,11 @@ func (d *Document) EmbeddedFiles() iter.Seq[*EmbeddedFile] {
 	}
 }
 
-// AllEmbeddedFiles iterates over the name tree's files, then the files of
-// file-attachment annotations page by page (their Page field says which).
-func (d *Document) AllEmbeddedFiles() iter.Seq[*EmbeddedFile] {
+// Attachments iterates over every attached file: the files of the name tree
+// that EmbeddedFiles lists, then the files of file-attachment annotations page
+// by page (their Page field says which). Use EmbeddedFiles for the name tree
+// alone.
+func (d *Document) Attachments() iter.Seq[*EmbeddedFile] {
 	return func(yield func(*EmbeddedFile) bool) {
 		for f := range d.EmbeddedFiles() {
 			if !yield(f) {

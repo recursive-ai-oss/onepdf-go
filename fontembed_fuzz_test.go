@@ -42,7 +42,7 @@ func FuzzOpenFontFile(f *testing.F) {
 			if err != nil {
 				return nil
 			}
-			_ = doc.Catalog().Put("F", ref)
+			_ = doc.Catalog().Set("F", ref)
 			var out bytes.Buffer
 			if doc.Save(&out, WithDocumentID([]byte("0123456789abcdef"))) != nil {
 				return nil
@@ -75,12 +75,12 @@ func FuzzEmbedFontProgram(f *testing.F) {
 			t.Fatal(err)
 		}
 		fd := NewDict()
-		fd.Set("Type", Name("Font"))
-		fd.Set("Subtype", Name("TrueType"))
-		fd.Set("BaseFont", Name("Fuzz"))
-		fd.Set("FirstChar", Int(65))
-		fd.Set("LastChar", Int(67))
-		fd.Set("Widths", NewArray(Int(600), Int(650), Int(700)))
+		fd.set("Type", Name("Font"))
+		fd.set("Subtype", Name("TrueType"))
+		fd.set("BaseFont", Name("Fuzz"))
+		fd.set("FirstChar", Int(65))
+		fd.set("LastChar", Int(67))
+		fd.set("Widths", NewArray(Int(600), Int(650), Int(700)))
 		ref, err := doc.AddObject(fd)
 		if err != nil {
 			t.Fatal(err)

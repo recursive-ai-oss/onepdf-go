@@ -1,19 +1,79 @@
 package onepdf
 
-// Names of the values ViewerPreferences takes (ISO 32000-2 Table 147).
+// PrintScaling is the print dialog's page scaling preference (ISO 32000-2 Table 147, /PrintScaling).
+// The zero value means "not set".
+type PrintScaling uint8
+
+// The print scaling values.
 const (
-	PrintScalingNone       = "None"
-	PrintScalingAppDefault = "AppDefault"
-	DuplexSimplex          = "Simplex"
-	DuplexFlipShortEdge    = "DuplexFlipShortEdge"
-	DuplexFlipLongEdge     = "DuplexFlipLongEdge"
+	// PrintScalingAppDefault is /AppDefault: the viewer's own scaling.
+	PrintScalingAppDefault PrintScaling = iota + 1
+	// PrintScalingNone is /None: print at the page's size.
+	PrintScalingNone
 )
+
+// String returns the value's PDF name without the slash ("AppDefault" or "None"), or "" for the zero value.
+func (s PrintScaling) String() string {
+	switch s {
+	case PrintScalingAppDefault:
+		return "AppDefault"
+	case PrintScalingNone:
+		return "None"
+	}
+	return ""
+}
+
+// ParsePrintScaling reads "AppDefault" or "None"; anything else is ErrArgument.
+func ParsePrintScaling(name string) (PrintScaling, error) {
+	for _, s := range [...]PrintScaling{PrintScalingAppDefault, PrintScalingNone} {
+		if s.String() == name {
+			return s, nil
+		}
+	}
+	return 0, argErr("unknown PrintScaling %q", name)
+}
+
+// Duplex is the print dialog's duplex preference (ISO 32000-2 Table 147, /Duplex). The zero value means "not set".
+type Duplex uint8
+
+// The duplex values.
+const (
+	// DuplexSimplex is /Simplex: single-sided.
+	DuplexSimplex Duplex = iota + 1
+	// DuplexFlipShortEdge is /DuplexFlipShortEdge: double-sided, flipped on the short edge.
+	DuplexFlipShortEdge
+	// DuplexFlipLongEdge is /DuplexFlipLongEdge: double-sided, flipped on the long edge.
+	DuplexFlipLongEdge
+)
+
+// String returns the value's PDF name without the slash, or "" for the zero value.
+func (x Duplex) String() string {
+	switch x {
+	case DuplexSimplex:
+		return "Simplex"
+	case DuplexFlipShortEdge:
+		return "DuplexFlipShortEdge"
+	case DuplexFlipLongEdge:
+		return "DuplexFlipLongEdge"
+	}
+	return ""
+}
+
+// ParseDuplex reads "Simplex", "DuplexFlipShortEdge" or "DuplexFlipLongEdge"; anything else is ErrArgument.
+func ParseDuplex(name string) (Duplex, error) {
+	for _, x := range [...]Duplex{DuplexSimplex, DuplexFlipShortEdge, DuplexFlipLongEdge} {
+		if x.String() == name {
+			return x, nil
+		}
+	}
+	return 0, argErr("unknown Duplex %q", name)
+}
 
 // SetViewerPreferences writes the preferences v sets into the catalog's /ViewerPreferences, creating it
 // when needed. Only entries that are Valid (and PrintPageRange when not nil) are written; entries the
 // dictionary already has, including ones this type does not model, stay as they are.
 //
-// NumCopies must be at least 1; PrintScaling and Duplex must be one of the constants above; the page
+// NumCopies must be at least 1; PrintScaling and Duplex must be one of their constants; the page
 // ranges are one-based and inclusive as stored, ascending, not overlapping and within the page count.
 // Anything else is ErrArgument and nothing changes. v.Dict is ignored. The document must be opened with
 // WithEditing.
@@ -24,15 +84,15 @@ func (d *Document) SetViewerPreferences(v ViewerPreferences) error {
 	if v.NumCopies.Valid && v.NumCopies.Value < 1 {
 		return argErr("NumCopies must be at least 1, got %d", v.NumCopies.Value)
 	}
-	if s := v.PrintScaling; s.Valid && s.Value != PrintScalingNone && s.Value != PrintScalingAppDefault {
-		return argErr("unknown PrintScaling %q", s.Value)
+	if s := v.PrintScaling; s.Valid && s.Value.String() == "" {
+		return argErr("unknown PrintScaling %d", s.Value)
 	}
-	if s := v.Duplex; s.Valid && s.Value != DuplexSimplex && s.Value != DuplexFlipShortEdge && s.Value != DuplexFlipLongEdge {
-		return argErr("unknown Duplex %q", s.Value)
+	if s := v.Duplex; s.Valid && s.Value.String() == "" {
+		return argErr("unknown Duplex %d", s.Value)
 	}
 	for _, b := range [...]Opt[PageBox]{v.ViewArea, v.ViewClip, v.PrintArea, v.PrintClip} {
-		if b.Valid && (b.Value < CropBox || b.Value > ArtBox) {
-			return argErr("unknown page box %d", int(b.Value))
+		if b.Valid && !knownBox(b.Value) {
+			return argErr("unknown page box %q", string(b.Value))
 		}
 	}
 	if v.PrintPageRange != nil {
@@ -51,7 +111,7 @@ func (d *Document) SetViewerPreferences(v ViewerPreferences) error {
 	cat := d.Catalog()
 	vp := cat.Dict("ViewerPreferences")
 	if vp == nil {
-		if err := cat.Put("ViewerPreferences", NewDict()); err != nil {
+		if err := cat.Set("ViewerPreferences", NewDict()); err != nil {
 			return err
 		}
 		vp = cat.Dict("ViewerPreferences")
@@ -63,33 +123,33 @@ func (d *Document) SetViewerPreferences(v ViewerPreferences) error {
 		{"FitWindow", v.FitWindow}, {"CenterWindow", v.CenterWindow}, {"DisplayDocTitle", v.DisplayDocTitle},
 		{"PickTrayByPDFSize", v.PickTrayByPDFSize}} {
 		if e.v.Valid {
-			if err := vp.Put(e.key, Bool(e.v.Value)); err != nil {
+			if err := vp.Set(e.key, Bool(e.v.Value)); err != nil {
 				return err
 			}
 		}
 	}
 	if v.PrintScaling.Valid {
-		if err := vp.Put("PrintScaling", Name(v.PrintScaling.Value)); err != nil {
+		if err := vp.Set("PrintScaling", Name(v.PrintScaling.Value.String())); err != nil {
 			return err
 		}
 	}
 	if v.Duplex.Valid {
-		if err := vp.Put("Duplex", Name(v.Duplex.Value)); err != nil {
+		if err := vp.Set("Duplex", Name(v.Duplex.Value.String())); err != nil {
 			return err
 		}
 	}
 	if v.NumCopies.Valid {
-		if err := vp.Put("NumCopies", Int(v.NumCopies.Value)); err != nil {
+		if err := vp.Set("NumCopies", Int(v.NumCopies.Value)); err != nil {
 			return err
 		}
 	}
 	if v.PrintPageRange != nil {
 		a := NewArray()
 		for _, r := range v.PrintPageRange {
-			a.Append(Int(r[0]))
-			a.Append(Int(r[1]))
+			a.push(Int(r[0]))
+			a.push(Int(r[1]))
 		}
-		if err := vp.Put("PrintPageRange", a); err != nil {
+		if err := vp.Set("PrintPageRange", a); err != nil {
 			return err
 		}
 	}
@@ -98,7 +158,7 @@ func (d *Document) SetViewerPreferences(v ViewerPreferences) error {
 		v   Opt[PageBox]
 	}{{"ViewArea", v.ViewArea}, {"ViewClip", v.ViewClip}, {"PrintArea", v.PrintArea}, {"PrintClip", v.PrintClip}} {
 		if e.v.Valid {
-			if err := vp.Put(e.key, Name(e.v.Value.String())); err != nil {
+			if err := vp.Set(e.key, Name(e.v.Value.String())); err != nil {
 				return err
 			}
 		}
@@ -107,14 +167,14 @@ func (d *Document) SetViewerPreferences(v ViewerPreferences) error {
 }
 
 // SetPrintPreferences sets the print scaling, duplex mode and number of copies in one call, leaving
-// out what is empty or zero. It is SetViewerPreferences with those three entries.
-func (d *Document) SetPrintPreferences(scaling, duplex string, copies int) error {
+// out what is the zero value. It is SetViewerPreferences with those three entries.
+func (d *Document) SetPrintPreferences(scaling PrintScaling, duplex Duplex, copies int) error {
 	var v ViewerPreferences
-	if scaling != "" {
-		v.PrintScaling = Opt[string]{scaling, true}
+	if scaling != 0 {
+		v.PrintScaling = Opt[PrintScaling]{scaling, true}
 	}
-	if duplex != "" {
-		v.Duplex = Opt[string]{duplex, true}
+	if duplex != 0 {
+		v.Duplex = Opt[Duplex]{duplex, true}
 	}
 	if copies != 0 {
 		v.NumCopies = Opt[int]{copies, true}

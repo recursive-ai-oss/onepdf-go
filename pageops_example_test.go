@@ -70,12 +70,12 @@ func ExampleDocument_DuplicatePage() {
 
 func ExampleDocument_RotatePage() {
 	doc := pagesOfWidths(100, 200)
-	// Rotation is added to the page's own; SetPageRotation sets it.
+	// Rotation is added to the page's own; Page.SetRotate sets it.
 	doc.RotatePage(0, 90)
 	doc.RotatePage(0, 90)
-	doc.SetPageRotation(1, -90)
 	p0, _ := doc.Page(0)
 	p1, _ := doc.Page(1)
+	p1.SetRotate(-90)
 	fmt.Println(p0.Rotate(), p1.Rotate())
 	// Output: 180 270
 }
@@ -84,7 +84,7 @@ func ExampleDocument_ImportPages() {
 	dst := pagesOfWidths(100)
 	src := pagesOfWidths(10, 20, 30)
 	// Pages 2 and 0 of src, in that order, placed first.
-	if err := dst.ImportPages(src, []int{2, 0}, onepdf.ImportAt(0)); err != nil {
+	if err := dst.ImportPages(src, []int{2, 0}, onepdf.WithImportAt(0)); err != nil {
 		fmt.Println(err)
 	}
 	fmt.Println(widths(dst))
@@ -133,7 +133,7 @@ func ExampleSplit() {
 func ExamplePage_SetPrintGeometry() {
 	doc := pagesOfWidths(200)
 	p, _ := doc.Page(0)
-	trim := onepdf.Rect{Left: 36, Bottom: 36, Right: 164, Top: 164}
+	trim := onepdf.Rect{X0: 36, Y0: 36, X1: 164, Y1: 164}
 	// 9 pt of bleed and 20 pt of slug around the trim box, with crop marks in the slug.
 	err := p.SetPrintGeometry(trim, onepdf.UniformMargins(9), onepdf.UniformMargins(20), &onepdf.PrinterMarks{Crop: true})
 	if err != nil {
@@ -148,9 +148,9 @@ func ExamplePage_SetBox() {
 	doc := pagesOfWidths(200)
 	p, _ := doc.Page(0)
 	// Any two opposite corners do; an empty rectangle is refused.
-	p.SetBox(onepdf.TrimBox, onepdf.Rect{Left: 170, Bottom: 90, Right: 30, Top: 30})
+	p.SetBox(onepdf.TrimBox, onepdf.Rect{X0: 170, Y0: 90, X1: 30, Y1: 30})
 	fmt.Println(p.TrimBox())
-	fmt.Println(p.SetBox(onepdf.ArtBox, onepdf.Rect{Left: 5, Bottom: 5, Right: 5, Top: 50}) != nil)
+	fmt.Println(p.SetBox(onepdf.ArtBox, onepdf.Rect{X0: 5, Y0: 5, X1: 5, Y1: 50}) != nil)
 	// Output:
 	// {30 30 170 90}
 	// true
@@ -159,7 +159,7 @@ func ExamplePage_SetBox() {
 func ExampleDocument_SetViewerPreferences() {
 	doc := pagesOfWidths(100, 100, 100)
 	err := doc.SetViewerPreferences(onepdf.ViewerPreferences{
-		PrintScaling:   onepdf.Opt[string]{Value: onepdf.PrintScalingNone, Valid: true},
+		PrintScaling:   onepdf.Opt[onepdf.PrintScaling]{Value: onepdf.PrintScalingNone, Valid: true},
 		NumCopies:      onepdf.Opt[int]{Value: 2, Valid: true},
 		PrintPageRange: [][2]int{{1, 1}, {3, 3}}, // pages 1 and 3, counted from 1 as the file stores them
 	})

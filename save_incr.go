@@ -163,12 +163,12 @@ func (d *Document) saveIncremental(ctx context.Context, out *saveOut, cfg saveCo
 		case "Prev", "Size", "XRefStm", "Length", "Filter", "DecodeParms", "Type", "W", "Index", "DL":
 			continue
 		}
-		tr.Set(k, d.trailer.vals[i])
+		tr.set(k, d.trailer.vals[i])
 	}
 	prev := d.sections[d.newest].offset
 	id := incrementalID(d.trailer, cfg.id, out)
-	tr.Set("ID", NewArray(String(id[0]), String(id[1])))
-	tr.Set("Prev", Int(prev))
+	tr.set("ID", NewArray(String(id[0]), String(id[1])))
+	tr.set("Prev", Int(prev))
 
 	useXS := cfg.xref == XRefStream || (cfg.xref == XRefAuto && d.sections[d.newest].stream)
 	base := d.base

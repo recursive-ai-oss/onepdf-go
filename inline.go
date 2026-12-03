@@ -33,16 +33,9 @@ var inlineSpaces = map[Name]Name{
 // reader.
 //
 // The result belongs to no document, so its images are decoded with
-// DefaultImageDecoders and a diagnostic has nowhere to go. Use
-// Document.NewInlineImage to attach it to the document being read.
+// DefaultImageDecoders() and a diagnostic has nowhere to go.
 func NewInlineImage(dict *Dict, data []byte) *Stream {
 	return newInline(nil, dict, data)
-}
-
-// NewInlineImage is NewInlineImage with the stream attached to d: its
-// decoders, limits and diagnostics are the document's.
-func (d *Document) NewInlineImage(dict *Dict, data []byte) *Stream {
-	return newInline(d, dict, data)
 }
 
 func newInline(doc *Document, dict *Dict, data []byte) *Stream {
@@ -59,12 +52,12 @@ func newInline(doc *Document, dict *Dict, data []byte) *Stream {
 			if full != k && dict.Has(full) {
 				continue // the full name wins over its abbreviation
 			}
-			out.Set(full, v)
+			out.set(full, v)
 		}
 	}
 	if n, ok := out.Get("ColorSpace").(Name); ok {
 		if full, ok := inlineSpaces[n]; ok {
-			out.Set("ColorSpace", full)
+			out.set("ColorSpace", full)
 		}
 	} else if a, ok := out.Get("ColorSpace").(*Array); ok && a.Len() > 0 {
 		if n, ok := a.Get(0).(Name); ok {
@@ -78,11 +71,11 @@ func newInline(doc *Document, dict *Dict, data []byte) *Stream {
 						items[1] = fb
 					}
 				}
-				out.Set("ColorSpace", NewArray(items...))
+				out.set("ColorSpace", NewArray(items...))
 			}
 		}
 	}
-	out.Set("Length", Int(len(data)))
+	out.set("Length", Int(len(data)))
 	s := NewStream(out, data)
 	s.doc = doc
 	return s

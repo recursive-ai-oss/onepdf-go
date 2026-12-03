@@ -145,7 +145,7 @@ func (c *tagPageClaims) roleOf(id int) string {
 // tagPlanPage reads one page and plans its rewrite. slotsWant is the number of glyph
 // slots the extractions saw (-1 when no extraction named the page).
 func (d *Document) tagPlanPage(ctx context.Context, p *Page, claims *tagPageClaims) (*tagUnit, error) {
-	fail := func(r TagFailure, why string) error { return tagErr(r, p.index, "%s", why) }
+	fail := func(r TagReason, why string) error { return tagErr(r, p.index, "%s", why) }
 	for _, s := range p.Contents() {
 		if _, derr := s.Decode(); derr != nil {
 			return nil, fail(TagContentUnreadable, "the page content could not be decoded")

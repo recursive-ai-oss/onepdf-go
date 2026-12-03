@@ -31,9 +31,9 @@ func (s *redSamples) stride() int { return (s.w*s.comps*s.bpc + 7) / 8 }
 // so that the only safe change is to remove it.
 func redReadSamples(stm *Stream, res *Dict, dec *ImageDecoders) (s *redSamples, whole bool) {
 	d := stm.Dict()
-	w, h := int(clampInt32(d.Int("Width", 0))), int(clampInt32(d.Int("Height", 0)))
-	stencil := d.Bool("ImageMask", false)
-	bpc := int(clampInt32(d.Int("BitsPerComponent", 0)))
+	w, h := int(clampInt32(d.IntOr("Width", 0))), int(clampInt32(d.IntOr("Height", 0)))
+	stencil := d.BoolOr("ImageMask", false)
+	bpc := int(clampInt32(d.IntOr("BitsPerComponent", 0)))
 	if stencil {
 		bpc = 1
 	}
@@ -158,7 +158,7 @@ func redBlankImage(doc *Document, stm *Stream, res *Dict, dec *ImageDecoders, ce
 	if whole {
 		return nil, true, nil
 	}
-	stencil := d.Bool("ImageMask", false)
+	stencil := d.BoolOr("ImageMask", false)
 	one := false
 	if stencil {
 		one = redUnpaintedOne(d)
@@ -180,7 +180,7 @@ func redBlankImage(doc *Document, stm *Stream, res *Dict, dec *ImageDecoders, ce
 		}
 		ss.blank(cells(ss.w, ss.h), high)
 		img.smask = &redImage{dict: redImageDict(sm.Dict(), ss), data: ss.data}
-		out.Remove("SMask")
+		out.Delete("SMask")
 	}
 	if mk := d.Stream("Mask"); mk != nil {
 		ms, whole := redReadSamples(mk, res, dec)
@@ -189,7 +189,7 @@ func redBlankImage(doc *Document, stm *Stream, res *Dict, dec *ImageDecoders, ce
 		}
 		ms.blank(cells(ms.w, ms.h), redUnpaintedOne(mk.Dict()))
 		img.mask = &redImage{dict: redImageDict(mk.Dict(), ms), data: ms.data}
-		out.Remove("Mask")
+		out.Delete("Mask")
 	}
 	return img, false, nil
 }
@@ -203,20 +203,20 @@ func redImageDict(d *Dict, s *redSamples) *Dict {
 		case "Length", "Filter", "DecodeParms", "DP", "F", "SMaskInData":
 			continue
 		}
-		nd.Set(k, redCopyRaw(d.Raw(k)))
+		nd.set(k, redCopyRaw(d.Raw(k)))
 	}
-	nd.Set("Width", Int(s.w))
-	nd.Set("Height", Int(s.h))
+	nd.set("Width", Int(s.w))
+	nd.set("Height", Int(s.h))
 	if !s.stencil {
-		nd.Set("BitsPerComponent", Int(s.bpc))
+		nd.set("BitsPerComponent", Int(s.bpc))
 		if !nd.Has("ColorSpace") {
 			switch s.comps {
 			case 1:
-				nd.Set("ColorSpace", Name("DeviceGray"))
+				nd.set("ColorSpace", Name("DeviceGray"))
 			case 3:
-				nd.Set("ColorSpace", Name("DeviceRGB"))
+				nd.set("ColorSpace", Name("DeviceRGB"))
 			case 4:
-				nd.Set("ColorSpace", Name("DeviceCMYK"))
+				nd.set("ColorSpace", Name("DeviceCMYK"))
 			}
 		}
 	}
@@ -231,14 +231,14 @@ func (img *redImage) store(doc *Document) (Ref, error) {
 		if err != nil {
 			return Ref{}, err
 		}
-		nd.Set("SMask", r)
+		nd.set("SMask", r)
 	}
 	if img.mask != nil {
 		r, err := img.mask.store(doc)
 		if err != nil {
 			return Ref{}, err
 		}
-		nd.Set("Mask", r)
+		nd.set("Mask", r)
 	}
 	st := NewStream(nd, nil)
 	if err := st.SetData(img.data, true); err != nil {

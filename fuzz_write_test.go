@@ -19,7 +19,7 @@ func FuzzEditSave(f *testing.F) {
 		_ = d.InsertBlankPage(0, 10, 10)
 		if ref, err := d.AddObject(NewDict()); err == nil {
 			if cat := d.Catalog(); cat != nil {
-				_ = cat.Put("F", ref)
+				_ = cat.Set("F", ref)
 			}
 		}
 		_ = d.RemoveObject(2)
@@ -97,7 +97,7 @@ func benchDoc(b testing.TB) *Document {
 		page := d.Catalog().Dict("Pages").Array("Kids").Get(i).(*Dict)
 		st := NewStream(NewDict(), nil)
 		st.SetData(bytes.Repeat([]byte("0 0 m 100 100 l S\n"), 20), false)
-		if err := page.Put("Contents", st); err != nil {
+		if err := page.Set("Contents", st); err != nil {
 			b.Fatal(err)
 		}
 	}

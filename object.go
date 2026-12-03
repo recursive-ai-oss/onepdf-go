@@ -93,9 +93,8 @@ func (a *Array) Get(i int) Object {
 	return a.doc.resolveAt(a.Raw(i), a.rev)
 }
 
-// Append adds an element to an array being built. It is for arrays being built: on one that
-// belongs to a document it skips the edit checks and the change record. Use Add there.
-func (a *Array) Append(v Object) { a.items = append(a.items, v) }
+// push adds an element without the edit checks or the change record: for arrays being built.
+func (a *Array) push(v Object) { a.items = append(a.items, v) }
 
 // All yields every element as stored, in order.
 func (a *Array) All() iter.Seq2[int, Object] {
@@ -213,10 +212,9 @@ func (d *Dict) Get(key string) Object {
 	return d.doc.resolveAt(d.Raw(key), d.rev)
 }
 
-// Set stores v under key on a dictionary being built, replacing an earlier
-// value. It is for dictionaries being built: on one that belongs to a document it
-// skips the edit checks and the change record, so the change may not be saved. Use Put there.
-func (d *Dict) Set(key string, v Object) {
+// set stores v under key, replacing an earlier value, without the edit checks or the
+// change record: for dictionaries being built.
+func (d *Dict) set(key string, v Object) {
 	if i := d.find(key); i >= 0 {
 		d.vals[i] = v
 		return
@@ -228,8 +226,8 @@ func (d *Dict) Set(key string, v Object) {
 	}
 }
 
-// Delete removes key from a dictionary being built; see Set for dictionaries that belong to a document (use Remove).
-func (d *Dict) Delete(key string) {
+// del removes key without the edit checks or the change record.
+func (d *Dict) del(key string) {
 	i := d.find(key)
 	if i < 0 {
 		return
@@ -271,15 +269,49 @@ func (d *Dict) All() iter.Seq2[string, Object] {
 	}
 }
 
-// Int returns the value of key as an integer. A real is truncated toward
+// Int returns the value of key as an integer. A real is truncated toward zero
+// (saturating at the int64 range); ok is false for any other type, a null, a
+// NaN and a missing key.
+func (d *Dict) Int(key string) (n int64, ok bool) {
+	switch v := d.Get(key).(type) {
+	case Int:
+		return int64(v), true
+	case Real:
+		if math.IsNaN(float64(v)) {
+			return 0, false
+		}
+		return toInt(v, 0), true
+	}
+	return 0, false
+}
+
+// Real returns the value of key as a real; an integer converts. ok is false
+// for any other type, a null and a missing key.
+func (d *Dict) Real(key string) (f float64, ok bool) {
+	switch v := d.Get(key).(type) {
+	case Int:
+		return float64(v), true
+	case Real:
+		return float64(v), true
+	}
+	return 0, false
+}
+
+// Bool returns the value of key when it is a boolean; ok is false for any other type.
+func (d *Dict) Bool(key string) (b bool, ok bool) {
+	v, ok := d.Get(key).(Bool)
+	return bool(v), ok
+}
+
+// IntOr returns the value of key as an integer. A real is truncated toward
 // zero; any other type, a null and a missing key give def.
-func (d *Dict) Int(key string, def int64) int64 { return toInt(d.Get(key), def) }
+func (d *Dict) IntOr(key string, def int64) int64 { return toInt(d.Get(key), def) }
 
-// Real returns the value of key as a real; an integer converts. Anything else gives def.
-func (d *Dict) Real(key string, def float64) float64 { return toReal(d.Get(key), def) }
+// RealOr returns the value of key as a real; an integer converts. Anything else gives def.
+func (d *Dict) RealOr(key string, def float64) float64 { return toReal(d.Get(key), def) }
 
-// Bool returns the value of key when it is a boolean, and def otherwise.
-func (d *Dict) Bool(key string, def bool) bool {
+// BoolOr returns the value of key when it is a boolean, and def otherwise.
+func (d *Dict) BoolOr(key string, def bool) bool {
 	if b, ok := d.Get(key).(Bool); ok {
 		return bool(b)
 	}
@@ -292,8 +324,8 @@ func (d *Dict) Name(key string) (name Name, ok bool) {
 	return n, ok
 }
 
-// String returns the value of key when it is a string; ok is false for any other type.
-func (d *Dict) String(key string) (s String, ok bool) {
+// Text returns the value of key when it is a PDF string; ok is false for any other type.
+func (d *Dict) Text(key string) (s String, ok bool) {
 	v, ok := d.Get(key).(String)
 	return v, ok
 }

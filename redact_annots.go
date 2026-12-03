@@ -114,7 +114,7 @@ func (d *Document) redactPlanAnnots(p *Page, areas *redAreaSet, redactAnnots []*
 		if !ok {
 			continue
 		}
-		dr := device.Rect{X0: rect.Left, Y0: rect.Bottom, X1: rect.Right, Y1: rect.Top}
+		dr := device.Rect(rect)
 		if !areas.meets(dr) {
 			continue
 		}
@@ -175,7 +175,7 @@ func (d *Document) redactPlanAP(p *Page, a *Dict, rect Rect, areas *redAreaSet, 
 	var out []redAnnotAP
 	for _, c := range cands {
 		if _, err := c.s.Decode(); err != nil {
-			return nil, &RedactError{Page: p.index, Reason: "an annotation appearance could not be decoded"}
+			return nil, &RedactError{Page: p.index, Reason: RedactAppearanceUnreadable, Message: "an annotation appearance could not be decoded"}
 		}
 		u, err := d.redactPlanForm(c.s, rect, areas, cfg)
 		if err != nil {
@@ -204,7 +204,7 @@ func (d *Document) redactPlanForm(app *Stream, rect Rect, areas *redAreaSet, cfg
 	if tb.Height() > 0 {
 		sy = rect.Height() / tb.Height()
 	}
-	m := device.Matrix{A: sx, D: sy, E: rect.Left - float64(tb.X0*sx), F: rect.Bottom - float64(tb.Y0*sy)}
+	m := device.Matrix{A: sx, D: sy, E: rect.X0 - float64(tb.X0*sx), F: rect.Y0 - float64(tb.Y0*sy)}
 	ro := &redObserver{cfg: cfg, areas: areas}
 	icfg := &interpConfig{box: device.MediaBox, scale: 1, annots: AnnotationsNone, outlines: true, rawBase: true,
 		ocOverride: func(*Dict) (bool, bool) { return true, true }}
@@ -226,7 +226,7 @@ func (d *Document) redactPlanForm(app *Stream, rect Rect, areas *redAreaSet, cfg
 		if why == "" {
 			why = "an annotation appearance could not be read completely"
 		}
-		return nil, &RedactError{Page: -1, Reason: why}
+		return nil, &RedactError{Page: -1, Reason: RedactAppearanceUnreadable, Message: why}
 	}
 	return ro.root, nil
 }
@@ -241,11 +241,11 @@ func (d *Document) redactApplyAnnots(pl *redPagePlan, cfg *redCfg, res *RedactRe
 		}
 		apd := x.annot.Dict("AP")
 		if x.state == "" {
-			if err := apd.Put("N", ref); err != nil {
+			if err := apd.Set("N", ref); err != nil {
 				return err
 			}
 		} else if nd := apd.Dict("N"); nd != nil {
-			if err := nd.Put(x.state, ref); err != nil {
+			if err := nd.Set(x.state, ref); err != nil {
 				return err
 			}
 		}
@@ -253,18 +253,18 @@ func (d *Document) redactApplyAnnots(pl *redPagePlan, cfg *redCfg, res *RedactRe
 	// Rollover and down appearances are not read: they go.
 	for _, x := range a.aps {
 		if apd := x.annot.Dict("AP"); apd != nil {
-			apd.Remove("R")
-			apd.Remove("D")
+			apd.Delete("R")
+			apd.Delete("D")
 		}
 	}
 	for _, c := range a.clear {
-		c.Remove("Contents")
-		c.Remove("RC")
+		c.Delete("Contents")
+		c.Delete("RC")
 	}
 	for _, f := range a.fields {
-		f.Remove("V")
-		f.Remove("DV")
-		f.Remove("RV")
+		f.Delete("V")
+		f.Delete("DV")
+		f.Delete("RV")
 		res.FieldsCleared++
 	}
 	if len(a.remove) > 0 {
@@ -381,7 +381,7 @@ func (d *Document) redactStructure(plans []*redPagePlan, res *RedactResult) {
 					if q := v.Dict("Pg"); q != nil {
 						p = q
 					}
-					if removed[p][int(v.Int("MCID", -1))] {
+					if removed[p][int(v.IntOr("MCID", -1))] {
 						hit = true
 					}
 					return
@@ -407,7 +407,7 @@ func (d *Document) redactStructure(plans []*redPagePlan, res *RedactResult) {
 			n := 0
 			for _, key := range redAltKeys {
 				if it.node.Has(key) {
-					it.node.Remove(key)
+					it.node.Delete(key)
 					n++
 				}
 			}
@@ -459,7 +459,7 @@ func (d *Document) redactHasSignatures() bool {
 			}
 		}
 	}
-	for pi := 0; pi < d.NumPages() && pi < 1<<16; pi++ {
+	for pi := 0; pi < d.numPages() && pi < 1<<16; pi++ {
 		p, err := d.Page(pi)
 		if err != nil {
 			continue

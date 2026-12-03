@@ -13,7 +13,13 @@ import (
 )
 
 // WriterOption configures a DocumentWriter.
-type WriterOption func(*writerConfig)
+type WriterOption interface {
+	applyWriter(*writerConfig)
+}
+
+type writerOpt func(*writerConfig)
+
+func (f writerOpt) applyWriter(c *writerConfig) { f(c) }
 
 type writerConfig struct {
 	language     string
@@ -29,45 +35,38 @@ type writerConfig struct {
 
 // WithWriterLanguage sets the document's natural language, a tag such as
 // "en-US", written as the catalog's /Lang (ISO 32000-2 14.9.2).
-func WithWriterLanguage(tag string) WriterOption { return func(c *writerConfig) { c.language = tag } }
-
-// WithWriterVersion sets the PDF version of the header, "1.0" to "2.0"
-// (default "1.7"). A cross-reference stream needs 1.5; asking for one under an
-// older version raises the version to 1.5.
-func WithWriterVersion(v string) WriterOption { return func(c *writerConfig) { c.version = v } }
+func WithWriterLanguage(tag string) WriterOption {
+	return writerOpt(func(c *writerConfig) { c.language = tag })
+}
 
 // WithWriterDisplayTitle asks viewers to show the document title instead of
 // the file name (/DisplayDocTitle).
-func WithWriterDisplayTitle() WriterOption { return func(c *writerConfig) { c.displayTitle = true } }
+func WithWriterDisplayTitle() WriterOption {
+	return writerOpt(func(c *writerConfig) { c.displayTitle = true })
+}
 
 // WithWriterCompression says whether content streams are Flate-compressed
 // (default true).
-func WithWriterCompression(on bool) WriterOption { return func(c *writerConfig) { c.compress = on } }
+func WithWriterCompression(on bool) WriterOption {
+	return writerOpt(func(c *writerConfig) { c.compress = on })
+}
 
 // WithWriterCloseOutput makes Finish close the output when it is an
 // io.Closer. By default the output is the caller's and stays open.
-func WithWriterCloseOutput() WriterOption { return func(c *writerConfig) { c.closeOut = true } }
+func WithWriterCloseOutput() WriterOption {
+	return writerOpt(func(c *writerConfig) { c.closeOut = true })
+}
 
 // WithWriterXRef chooses the cross-reference form: XRefStream, XRefTable, or
 // XRefAuto, the default, which is a stream from version 1.5 on.
-func WithWriterXRef(f XRefFormat) WriterOption { return func(c *writerConfig) { c.xref = f } }
-
-// WithWriterDocumentID fixes the file identifier (ISO 32000-2 14.4), written
-// as both strings of /ID. Without it the identifier is derived from a SHA-256
-// hash of the bytes written before the cross-reference data, so the same calls
-// give the same file.
-func WithWriterDocumentID(id []byte) WriterOption {
-	return func(c *writerConfig) { c.id = slices.Clone(id) }
+func WithWriterXRef(f XRefFormat) WriterOption {
+	return writerOpt(func(c *writerConfig) { c.xref = f })
 }
 
 // WithWriterViewerPreferences sets the viewer preferences (ISO 32000-2 12.2).
 func WithWriterViewerPreferences(p ViewerPreferences) WriterOption {
-	return func(c *writerConfig) { c.prefs = p }
+	return writerOpt(func(c *writerConfig) { c.prefs = p })
 }
-
-// WithWriterLimits sets the limits the writer keeps: the object count
-// (MaxObjects) and the image size (MaxImagePixels, MaxDecodedStream).
-func WithWriterLimits(l Limits) WriterOption { return func(c *writerConfig) { c.limits = l } }
 
 // DocumentWriter writes a PDF file to an io.Writer as the calls come in,
 // holding no more than one page, the cross-reference data and the outline in
@@ -129,7 +128,7 @@ func NewDocumentWriter(out io.Writer, opts ...WriterOption) *DocumentWriter {
 	w.cfg.version, w.cfg.compress, w.cfg.limits = "1.7", true, DefaultLimits()
 	for _, o := range opts {
 		if o != nil {
-			o(&w.cfg)
+			o.applyWriter(&w.cfg)
 		}
 	}
 	if w.cfg.limits.MaxObjects > 0 {
@@ -172,7 +171,7 @@ func (w *DocumentWriter) check() error {
 		return w.err
 	}
 	if w.done {
-		return editErr("the writer has finished")
+		return builderErr("the writer has finished")
 	}
 	return nil
 }
@@ -217,7 +216,7 @@ func (w *DocumentWriter) writeObject(ref Ref, o Object) error {
 	switch v := o.(type) {
 	case *Stream:
 		d := cloneShallow(v.dict)
-		d.Set("Length", Int(len(v.data)))
+		d.set("Length", Int(len(v.data)))
 		if err := e.encode(d); err != nil {
 			return err
 		}
@@ -256,7 +255,7 @@ func (w *DocumentWriter) emit(o Object) (Ref, error) {
 // contentStream makes the stream of a content or form body, compressed when asked.
 func (w *DocumentWriter) contentStream(d *Dict, data []byte) *Stream {
 	if w.cfg.compress && len(data) > 0 {
-		d.Set("Filter", Name("FlateDecode"))
+		d.set("Filter", Name("FlateDecode"))
 		data = deflate.Zlib(data)
 	}
 	return &Stream{dict: d, data: data}
@@ -295,11 +294,11 @@ func (w *DocumentWriter) BookmarkCount() int { return len(w.outline) }
 // ---- fonts, images, forms -------------------------------------------------------------------------------
 
 // AddStandardFont adds a standard font; see Document.AddStandardFont.
-func (w *DocumentWriter) AddStandardFont(name string) (CreatedFont, error) {
+func (w *DocumentWriter) AddStandardFont(font StandardFont) (CreatedFont, error) {
 	if err := w.check(); err != nil {
 		return nil, err
 	}
-	f, err := newStdFont(w, name)
+	f, err := newStdFont(w, font)
 	if err != nil {
 		return nil, err
 	}
@@ -351,7 +350,7 @@ func (w *DocumentWriter) BeginForm(bbox Rect) (*FormContent, error) {
 	if err := w.check(); err != nil {
 		return nil, err
 	}
-	if !bbox.IsFinite() || bbox.IsEmpty() {
+	if !bbox.IsFinite() || rectNoArea(bbox) {
 		return nil, argErr("a form needs a finite bounding box with an area")
 	}
 	fc := &FormContent{ContentBuilder: newContentBuilder(writerHost{w}), bbox: bbox}
@@ -380,7 +379,7 @@ func (w *DocumentWriter) ReserveForm(bbox Rect) (*FormXObject, error) {
 	if err := w.check(); err != nil {
 		return nil, err
 	}
-	if !bbox.IsFinite() || bbox.IsEmpty() {
+	if !bbox.IsFinite() || rectNoArea(bbox) {
 		return nil, argErr("a form needs a finite bounding box with an area")
 	}
 	ref, err := w.alloc()
@@ -402,7 +401,7 @@ func (w *DocumentWriter) BeginReservedForm(f *FormXObject) (*FormContent, error)
 		return nil, argErr("the form was reserved by another writer")
 	}
 	if !w.reserved[f.ref.Number] {
-		return nil, editErr("the form is already filled")
+		return nil, builderErr("the form is already filled")
 	}
 	fc := &FormContent{ContentBuilder: newContentBuilder(writerHost{w}), bbox: f.bbox}
 	fc.commit = func(c *FormContent) (*FormXObject, error) {
@@ -451,19 +450,19 @@ func (w *DocumentWriter) Finish() error { return w.FinishContext(context.Backgro
 // discard what was written.
 func (w *DocumentWriter) FinishContext(ctx context.Context) error {
 	if w.done {
-		return editErr("the writer has already finished")
+		return builderErr("the writer has already finished")
 	}
 	if w.err != nil {
 		return w.err
 	}
 	if w.open != nil {
-		return editErr("a page is still open")
+		return builderErr("a page is still open")
 	}
 	if w.structW.openCount > 0 {
-		return editErr("a structure element is still open")
+		return builderErr("a structure element is still open")
 	}
 	if len(w.reserved) > 0 {
-		return editErr("a reserved form was never filled")
+		return builderErr("a reserved form was never filled")
 	}
 	for _, f := range w.fontFinishers {
 		if err := ctx.Err(); err != nil {
@@ -497,14 +496,17 @@ func (w *DocumentWriter) finishBody() error {
 	if err := w.flushLeaf(); err != nil {
 		return err
 	}
+	if err := w.cfg.prefs.check(len(w.pageRefs)); err != nil {
+		return err
+	}
 	cat := NewDict()
-	cat.Set("Type", Name("Catalog"))
-	cat.Set("Pages", w.root)
+	cat.set("Type", Name("Catalog"))
+	cat.set("Pages", w.root)
 	if w.cfg.language != "" {
-		cat.Set("Lang", TextString(w.cfg.language))
+		cat.set("Lang", TextString(w.cfg.language))
 	}
 	if vp := w.cfg.prefs.dict(w.cfg.displayTitle); vp != nil {
-		cat.Set("ViewerPreferences", vp)
+		cat.set("ViewerPreferences", vp)
 	}
 	if err := w.finishOutline(cat); err != nil {
 		return err
@@ -520,13 +522,13 @@ func (w *DocumentWriter) finishBody() error {
 	kids := NewArray()
 	count := 0
 	for i, l := range w.leaves {
-		kids.Append(l)
+		kids.push(l)
 		count += w.leafCount[i]
 	}
 	rd := NewDict()
-	rd.Set("Type", Name("Pages"))
-	rd.Set("Kids", kids)
-	rd.Set("Count", Int(count))
+	rd.set("Type", Name("Pages"))
+	rd.set("Kids", kids)
+	rd.set("Count", Int(count))
 	if err := w.writeObject(w.root, rd); err != nil {
 		return err
 	}
@@ -535,7 +537,7 @@ func (w *DocumentWriter) finishBody() error {
 	}
 	inf := NewDict()
 	for _, p := range w.infoKeys {
-		inf.Set(p.key, TextString(p.value))
+		inf.set(p.key, TextString(p.value))
 	}
 	if err := w.writeObject(w.info, inf); err != nil {
 		return err
@@ -543,11 +545,36 @@ func (w *DocumentWriter) finishBody() error {
 	return w.writeXRef()
 }
 
+// check refuses preferences the file cannot hold: fewer than one copy, an unknown name, or print page ranges
+// that are empty, outside the pages, descending or overlapping (ISO 32000-2 Table 147).
+func (p ViewerPreferences) check(pages int) error {
+	if p.NumCopies.Valid && p.NumCopies.Value < 1 {
+		return argErr("NumCopies must be at least 1, got %d", p.NumCopies.Value)
+	}
+	if s := p.PrintScaling; s.Valid && s.Value != PrintScalingNone && s.Value != PrintScalingAppDefault {
+		return argErr("unknown PrintScaling %q", s.Value)
+	}
+	if s := p.Duplex; s.Valid && s.Value != DuplexSimplex && s.Value != DuplexFlipShortEdge && s.Value != DuplexFlipLongEdge {
+		return argErr("unknown Duplex %q", s.Value)
+	}
+	prev := 0
+	for _, r := range p.PrintPageRange {
+		if r[0] < 1 || r[1] < r[0] || r[1] > pages {
+			return argErr("print page range %d-%d is empty or outside the %d pages", r[0], r[1], pages)
+		}
+		if r[0] <= prev {
+			return argErr("print page ranges must ascend and not overlap")
+		}
+		prev = r[1]
+	}
+	return nil
+}
+
 func (p ViewerPreferences) dict(displayTitle bool) *Dict {
 	d := NewDict()
 	bo := func(k string, v Opt[bool]) {
 		if v.Valid {
-			d.Set(k, Bool(v.Value))
+			d.set(k, Bool(v.Value))
 		}
 	}
 	bo("HideToolbar", p.HideToolbar)
@@ -559,23 +586,31 @@ func (p ViewerPreferences) dict(displayTitle bool) *Dict {
 	if p.DisplayDocTitle.Valid {
 		bo("DisplayDocTitle", p.DisplayDocTitle)
 	} else if displayTitle {
-		d.Set("DisplayDocTitle", Bool(true))
+		d.set("DisplayDocTitle", Bool(true))
 	}
 	if p.PrintScaling.Valid {
-		d.Set("PrintScaling", Name(p.PrintScaling.Value))
+		d.set("PrintScaling", Name(p.PrintScaling.Value.String()))
 	}
 	if p.Duplex.Valid {
-		d.Set("Duplex", Name(p.Duplex.Value))
+		d.set("Duplex", Name(p.Duplex.Value.String()))
 	}
 	if p.NumCopies.Valid && p.NumCopies.Value > 0 {
-		d.Set("NumCopies", Int(p.NumCopies.Value))
+		d.set("NumCopies", Int(p.NumCopies.Value))
+	}
+	if len(p.PrintPageRange) > 0 {
+		a := NewArray()
+		for _, r := range p.PrintPageRange {
+			a.Append(Int(r[0]))
+			a.Append(Int(r[1]))
+		}
+		d.Set("PrintPageRange", a)
 	}
 	for _, e := range []struct {
 		k string
 		v Opt[PageBox]
 	}{{"ViewArea", p.ViewArea}, {"ViewClip", p.ViewClip}, {"PrintArea", p.PrintArea}, {"PrintClip", p.PrintClip}} {
 		if e.v.Valid {
-			d.Set(e.k, Name(e.v.Value.String()))
+			d.set(e.k, Name(e.v.Value.String()))
 		}
 	}
 	if d.Len() == 0 {
@@ -611,23 +646,23 @@ func (w *DocumentWriter) writeXRef() error {
 		}
 		data, wd, idx := writer.StreamRows(entries)
 		d := NewDict()
-		d.Set("Type", Name("XRef"))
-		d.Set("Size", Int(size))
+		d.set("Type", Name("XRef"))
+		d.set("Size", Int(size))
 		ix := NewArray()
 		for _, p := range idx {
-			ix.Append(Int(p[0]))
-			ix.Append(Int(p[1]))
+			ix.push(Int(p[0]))
+			ix.push(Int(p[1]))
 		}
-		d.Set("Index", ix)
-		d.Set("W", NewArray(Int(wd[0]), Int(wd[1]), Int(wd[2])))
-		d.Set("Root", w.catalog)
-		d.Set("Info", w.info)
-		d.Set("ID", idArr)
-		d.Set("Filter", Name("FlateDecode"))
+		d.set("Index", ix)
+		d.set("W", NewArray(Int(wd[0]), Int(wd[1]), Int(wd[2])))
+		d.set("Root", w.catalog)
+		d.set("Info", w.info)
+		d.set("ID", idArr)
+		d.set("Filter", Name("FlateDecode"))
 		pr := NewDict()
-		pr.Set("Predictor", Int(12))
-		pr.Set("Columns", Int(wd[0]+wd[1]+wd[2]))
-		d.Set("DecodeParms", pr)
+		pr.set("Predictor", Int(12))
+		pr.set("Columns", Int(wd[0]+wd[1]+wd[2]))
+		d.set("DecodeParms", pr)
 		st := &Stream{dict: d, data: deflate.Zlib(data)}
 		if err := w.writeObject(xr, st); err != nil {
 			return err
@@ -666,10 +701,10 @@ func (w *DocumentWriter) writeXRef() error {
 	}
 	buf := writer.AppendTable(nil, ents)
 	td := NewDict()
-	td.Set("Size", Int(size))
-	td.Set("Root", w.catalog)
-	td.Set("Info", w.info)
-	td.Set("ID", idArr)
+	td.set("Size", Int(size))
+	td.set("Root", w.catalog)
+	td.set("Info", w.info)
+	td.set("ID", idArr)
 	e := objEncoder{maxDepth: 8}
 	_ = e.encode(td)
 	buf = append(buf, "trailer\n"...)

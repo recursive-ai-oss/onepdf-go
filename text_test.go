@@ -351,7 +351,7 @@ func TestExtractionJSONForm(t *testing.T) {
 	if bytes.Contains(noGlyphs, []byte(`"glyphs":[{`)) == false && !bytes.Contains(noGlyphs, []byte(`"words"`)) {
 		t.Fatalf("%s", noGlyphs)
 	}
-	ind := TextJSON([]*PageText{pg}, WithJSONIndent(true))
+	ind := TextJSON([]*PageText{pg}, WithJSONIndent())
 	if !bytes.Contains(ind, []byte("\n  ")) {
 		t.Fatal("not indented")
 	}

@@ -20,14 +20,43 @@ type RedactError struct {
 	// Page is the zero-based index of the page, or -1 when no single page is to blame.
 	Page int
 	// Reason says what could not be read or checked.
-	Reason string
+	Reason RedactReason
+	// Message says more, in words that may change.
+	Message string
+}
+
+// RedactReason says why a redaction could not be done safely.
+type RedactReason uint8
+
+// The reasons a redaction refuses.
+const (
+	// RedactPageUnreadable: the page, or its content, could not be read or decoded completely.
+	RedactPageUnreadable RedactReason = iota + 1
+	// RedactPageNotStored: the rewritten page could not be stored.
+	RedactPageNotStored
+	// RedactAnnotationsNotChanged: the page's annotations could not be changed.
+	RedactAnnotationsNotChanged
+	// RedactAppearanceUnreadable: an annotation appearance could not be read completely.
+	RedactAppearanceUnreadable
+	// RedactMetadataUnreadable: the XMP metadata could not be decoded.
+	RedactMetadataUnreadable
+)
+
+var redactReasonNames = [...]string{"", "PageUnreadable", "PageNotStored", "AnnotationsNotChanged", "AppearanceUnreadable", "MetadataUnreadable"}
+
+// String returns the reason's name.
+func (r RedactReason) String() string {
+	if r > 0 && int(r) < len(redactReasonNames) {
+		return redactReasonNames[r]
+	}
+	return "Unknown"
 }
 
 func (e *RedactError) Error() string {
 	if e.Page >= 0 {
-		return fmt.Sprintf("onepdf: redaction failed on page %d: %s", e.Page, e.Reason)
+		return fmt.Sprintf("onepdf: redaction failed on page %d: %s", e.Page, e.Message)
 	}
-	return "onepdf: redaction failed: " + e.Reason
+	return "onepdf: redaction failed: " + e.Message
 }
 
 // Is reports a match with ErrRedaction.
@@ -77,46 +106,66 @@ type RedactResult struct {
 }
 
 // RedactOption changes how Redact and ApplyRedactAnnotations work.
-type RedactOption func(*redCfg)
-
-// RedactClipOut keeps a vector path that meets an area but draws it inside a clip that
-// leaves the area out. The default drops the path whole. With the clip the geometry stays
-// readable in the file.
-func RedactClipOut() RedactOption { return func(c *redCfg) { c.clipOut = true } }
-
-// RedactFullyContainedOnly removes only the glyphs that lie wholly inside an area. The
-// default removes every glyph whose box reaches into one by more than 0.01 point.
-func RedactFullyContainedOnly() RedactOption { return func(c *redCfg) { c.fullyContained = true } }
-
-// RedactKeepAnnotations keeps the annotations that meet an area, with their appearance
-// redacted and their /Contents and /RC cleared. The default removes them with their pop-ups.
-func RedactKeepAnnotations() RedactOption { return func(c *redCfg) { c.keepAnnots = true } }
-
-// RedactWithOverlay paints every cleared area that has no colour of its own.
-func RedactWithOverlay(o RedactOverlay) RedactOption { return func(c *redCfg) { c.overlay = &o } }
-
-// RedactMetadataTerms clears the document information entries, XMP elements and
-// attributes, and outline titles that contain any of the terms, ignoring case.
-func RedactMetadataTerms(terms ...string) RedactOption {
-	return func(c *redCfg) { c.terms = append(c.terms, terms...) }
+type RedactOption interface {
+	applyRedact(*redCfg)
 }
 
-// RedactRemoveEmbeddedFiles removes the embedded files, their name tree, the /AF
+type redactOpt func(*redCfg)
+
+func (f redactOpt) applyRedact(c *redCfg) { f(c) }
+
+// WithRedactClipOut keeps a vector path that meets an area but draws it inside a clip that
+// leaves the area out. The default drops the path whole. With the clip the geometry stays
+// readable in the file.
+func WithRedactClipOut() RedactOption { return redactOpt(func(c *redCfg) { c.clipOut = true }) }
+
+// WithRedactFullyContainedOnly removes only the glyphs that lie wholly inside an area. The
+// default removes every glyph whose box reaches into one by more than 0.01 point.
+func WithRedactFullyContainedOnly() RedactOption {
+	return redactOpt(func(c *redCfg) { c.fullyContained = true })
+}
+
+// WithRedactKeepAnnotations keeps the annotations that meet an area, with their appearance
+// redacted and their /Contents and /RC cleared. The default removes them with their pop-ups.
+func WithRedactKeepAnnotations() RedactOption {
+	return redactOpt(func(c *redCfg) { c.keepAnnots = true })
+}
+
+// WithRedactOverlay paints every cleared area that has no colour of its own.
+func WithRedactOverlay(o RedactOverlay) RedactOption {
+	return redactOpt(func(c *redCfg) { c.overlay = &o })
+}
+
+// WithRedactMetadataTerms clears the document information entries, XMP elements and
+// attributes, and outline titles that contain any of the terms, ignoring case.
+func WithRedactMetadataTerms(terms ...string) RedactOption {
+	return redactOpt(func(c *redCfg) { c.terms = append(c.terms, terms...) })
+}
+
+// WithRedactRemoveEmbeddedFiles removes the embedded files, their name tree, the /AF
 // entries and the file attachment annotations.
-func RedactRemoveEmbeddedFiles() RedactOption { return func(c *redCfg) { c.embedded = true } }
+func WithRedactRemoveEmbeddedFiles() RedactOption {
+	return redactOpt(func(c *redCfg) { c.embedded = true })
+}
 
-// RedactRemoveJavaScript removes JavaScript actions from the catalog, pages,
+// WithRedactRemoveJavaScript removes JavaScript actions from the catalog, pages,
 // annotations and form fields, and the JavaScript name tree.
-func RedactRemoveJavaScript() RedactOption { return func(c *redCfg) { c.javascript = true } }
+func WithRedactRemoveJavaScript() RedactOption {
+	return redactOpt(func(c *redCfg) { c.javascript = true })
+}
 
-// RedactRemoveThumbnails removes every page thumbnail. The thumbnails of redacted
+// WithRedactRemoveThumbnails removes every page thumbnail. The thumbnails of redacted
 // pages always go.
-func RedactRemoveThumbnails() RedactOption { return func(c *redCfg) { c.thumbnails = true } }
+func WithRedactRemoveThumbnails() RedactOption {
+	return redactOpt(func(c *redCfg) { c.thumbnails = true })
+}
 
-// RedactDecoders sets the decoders used to read DCT, JPEG 2000 and JBIG2 images
+// WithRedactDecoders sets the decoders used to read DCT, JPEG 2000 and JBIG2 images
 // that meet an area. Without a decoder for an image's codec the image is removed
 // whole. The default is the document's own set.
-func RedactDecoders(set *ImageDecoders) RedactOption { return func(c *redCfg) { c.decoders = set } }
+func WithRedactDecoders(set *ImageDecoders) RedactOption {
+	return redactOpt(func(c *redCfg) { c.decoders = set })
+}
 
 // IsRedacted reports whether a Redact or ApplyRedactAnnotations call changed this
 // document. After that only a full Save is allowed: SaveIncremental would keep the
@@ -184,16 +233,16 @@ func (d *Document) RedactContext(ctx context.Context, regions []RedactRegion, op
 	}
 	var regs []redReg
 	for i, r := range regions {
-		if r.Page < 0 || r.Page >= d.NumPages() {
+		if r.Page < 0 || r.Page >= d.numPages() {
 			return nil, argErr("region %d: page %d does not exist", i, r.Page)
 		}
-		if !r.Rect.IsFinite() || r.Rect.IsEmpty() {
+		if !r.Rect.IsFinite() || rectNoArea(r.Rect) {
 			return nil, argErr("region %d: the rectangle is empty or not finite", i)
 		}
 		if r.FillColor != nil && !redColorOK(r.FillColor) {
 			return nil, argErr("region %d: the fill colour needs 1, 3 or 4 components in 0..1", i)
 		}
-		regs = append(regs, redReg{page: r.Page, rect: device.Rect{X0: r.Rect.Left, Y0: r.Rect.Bottom, X1: r.Rect.Right, Y1: r.Rect.Top}, fill: r.FillColor, text: r.OverlayText})
+		regs = append(regs, redReg{page: r.Page, rect: device.Rect{X0: r.Rect.X0, Y0: r.Rect.Y0, X1: r.Rect.X1, Y1: r.Rect.Y1}, fill: r.FillColor, text: r.OverlayText})
 	}
 	return d.redactRun(ctx, regs, false, cfg)
 }
@@ -218,14 +267,14 @@ func redNewCfg(d *Document, opts []RedactOption) *redCfg {
 	cfg := &redCfg{}
 	for _, o := range opts {
 		if o != nil {
-			o(cfg)
+			o.applyRedact(cfg)
 		}
 	}
 	if cfg.decoders == nil {
 		cfg.decoders = d.cfg.decoders
 	}
 	if cfg.decoders == nil {
-		cfg.decoders = DefaultImageDecoders
+		cfg.decoders = defaultImageDecoders
 	}
 	return cfg
 }
@@ -246,7 +295,7 @@ func (d *Document) redactRun(ctx context.Context, regs []redReg, apply bool, cfg
 	byPage := map[int][]redReg{}
 	redactAnnots := map[int][]*Dict{}
 	if apply {
-		for pi := 0; pi < d.NumPages(); pi++ {
+		for pi := 0; pi < d.numPages(); pi++ {
 			p, err := d.Page(pi)
 			if err != nil {
 				continue
@@ -279,7 +328,7 @@ func (d *Document) redactRun(ctx context.Context, regs []redReg, apply bool, cfg
 		}
 		p, err := d.Page(pi)
 		if err != nil {
-			return nil, &RedactError{Page: pi, Reason: "the page could not be read"}
+			return nil, &RedactError{Page: pi, Reason: RedactPageUnreadable, Message: "the page could not be read"}
 		}
 		plan, err := d.redactPlanPage(p, byPage[pi], redactAnnots[pi], cfg)
 		if err != nil {
@@ -298,7 +347,7 @@ func (d *Document) redactRun(ctx context.Context, regs []redReg, apply bool, cfg
 	changed := false
 	for _, pl := range plans {
 		if err := ap.page(pl.page, pl.unit, pl.noPrune); err != nil {
-			return nil, &RedactError{Page: pl.page.index, Reason: "the rewritten page could not be stored: " + err.Error()}
+			return nil, &RedactError{Page: pl.page.index, Reason: RedactPageNotStored, Message: "the rewritten page could not be stored: " + err.Error()}
 		}
 		res.GlyphsRemoved += pl.counts.glyphs
 		res.PathsRemoved += pl.counts.paths
@@ -308,9 +357,9 @@ func (d *Document) redactRun(ctx context.Context, regs []redReg, apply bool, cfg
 		res.PagesProcessed++
 		changed = true
 		if err := d.redactApplyAnnots(pl, cfg, res, ap); err != nil {
-			return nil, &RedactError{Page: pl.page.index, Reason: "the annotations could not be changed: " + err.Error()}
+			return nil, &RedactError{Page: pl.page.index, Reason: RedactAnnotationsNotChanged, Message: "the annotations could not be changed: " + err.Error()}
 		}
-		pl.page.dict.Remove("Thumb")
+		pl.page.dict.Delete("Thumb")
 	}
 	d.redactStructure(plans, res)
 	docChanged, err := d.redactDocument(cfg, res)
@@ -331,7 +380,9 @@ func (d *Document) redactRun(ctx context.Context, regs []redReg, apply bool, cfg
 
 // redactPlanPage reads one page with the observer and plans what changes.
 func (d *Document) redactPlanPage(p *Page, regs []redReg, redactAnnots []*Dict, cfg *redCfg) (plan *redPagePlan, err error) {
-	fail := func(why string) (*redPagePlan, error) { return nil, &RedactError{Page: p.index, Reason: why} }
+	fail := func(why string) (*redPagePlan, error) {
+		return nil, &RedactError{Page: p.index, Reason: RedactPageUnreadable, Message: why}
+	}
 	for _, s := range p.Contents() {
 		if _, derr := s.Decode(); derr != nil {
 			return fail("the page content could not be decoded")
@@ -427,8 +478,8 @@ func redRegionsOfAnnot(page int, a *Dict, cfg *redCfg) []redReg {
 		}
 	}
 	if len(out) == 0 {
-		if r, ok := rectFrom(a.Array("Rect")); ok && !r.IsEmpty() {
-			out = append(out, mk(device.Rect{X0: r.Left, Y0: r.Bottom, X1: r.Right, Y1: r.Top}))
+		if r, ok := rectFrom(a.Array("Rect")); ok && !rectNoArea(r) {
+			out = append(out, mk(device.Rect(r)))
 		}
 	}
 	// Only the first area of an annotation carries the label, so it is drawn once.

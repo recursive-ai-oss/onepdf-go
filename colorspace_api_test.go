@@ -14,8 +14,8 @@ func TestResolveColorSpace(t *testing.T) {
 	}
 	res := NewDict()
 	cs := NewDict()
-	cs.Set("Brand", NewArray(Name("Separation"), Name("Brand"), Name("DeviceRGB"), nil))
-	res.Set("ColorSpace", cs)
+	cs.set("Brand", NewArray(Name("Separation"), Name("Brand"), Name("DeviceRGB"), nil))
+	res.set("ColorSpace", cs)
 
 	// Device spaces by name.
 	g, err := doc.ResolveColorSpace(Name("DeviceGray"), nil)
@@ -58,11 +58,11 @@ func TestResolveColorSpace(t *testing.T) {
 	// Separation with a type 2 tint function, found through the resources.
 	sep, err := doc.ResolveColorSpace(NewArray(Name("Separation"), Name("Spot"), Name("DeviceGray"), func() Object {
 		f := NewDict()
-		f.Set("FunctionType", Int(2))
-		f.Set("Domain", nums(0, 1))
-		f.Set("C0", nums(1))
-		f.Set("C1", nums(0))
-		f.Set("N", Int(1))
+		f.set("FunctionType", Int(2))
+		f.set("Domain", nums(0, 1))
+		f.set("C0", nums(1))
+		f.set("C1", nums(0))
+		f.set("N", Int(1))
 		return f
 	}()), res)
 	if err != nil || sep.Components() != 1 || sep.Family() != "Separation" {
@@ -77,8 +77,8 @@ func TestResolveColorSpace(t *testing.T) {
 
 	// Lab: range and default decode.
 	lab := NewDict()
-	lab.Set("WhitePoint", nums(0.95, 1, 1.09))
-	lab.Set("Range", nums(-50, 50, -60, 60))
+	lab.set("WhitePoint", nums(0.95, 1, 1.09))
+	lab.set("Range", nums(-50, 50, -60, 60))
 	l, err := doc.ResolveColorSpace(NewArray(Name("Lab"), lab), nil)
 	if err != nil || l.Components() != 3 {
 		t.Fatalf("lab: %v", err)
@@ -92,7 +92,7 @@ func TestResolveColorSpace(t *testing.T) {
 
 	// ICCBased: bytes kept; an unusable profile falls back to the device space.
 	good := NewDict()
-	good.Set("N", Int(3))
+	good.set("N", Int(3))
 	icc, err := doc.ResolveColorSpace(NewArray(Name("ICCBased"), NewStream(good, testICC("RGB "))), nil)
 	if err != nil || icc.Family() != "ICCBased" || len(icc.ICCProfile()) != 160 || icc.Final().Kind != device.ICC {
 		t.Fatalf("icc: %v", err)
@@ -119,9 +119,9 @@ func TestResolveColorSpace(t *testing.T) {
 	}
 	// A name that loops back on itself resolves to nothing.
 	self := NewDict()
-	self.Set("A", Name("A"))
+	self.set("A", Name("A"))
 	res2 := NewDict()
-	res2.Set("ColorSpace", self)
+	res2.set("ColorSpace", self)
 	if _, err := doc.ResolveColorSpace(Name("A"), res2); err == nil {
 		t.Error("self-referencing name resolved")
 	}

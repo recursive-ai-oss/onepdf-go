@@ -85,16 +85,16 @@ func (d *Document) Outline() []*OutlineItem {
 
 func (d *Document) newOutlineItem(e *Dict) *OutlineItem {
 	it := &OutlineItem{Dict: e}
-	if s, ok := e.String("Title"); ok {
+	if s, ok := e.Text("Title"); ok {
 		it.Title = s.Text()
 	}
-	f := e.Int("F", 0)
+	f := e.IntOr("F", 0)
 	it.Italic, it.Bold = f&1 != 0, f&2 != 0
 	if c := e.Array("C"); c != nil && c.Len() == 3 {
 		it.Color = [3]float64{c.Real(0, 0), c.Real(1, 0), c.Real(2, 0)}
 		it.HasColor = true
 	}
-	it.Open = e.Int("Count", 0) > 0 && e.Has("First")
+	it.Open = e.IntOr("Count", 0) > 0 && e.Has("First")
 	if e.Has("Dest") {
 		it.Destination = d.destFrom(e.Raw("Dest"), false)
 	}
@@ -104,9 +104,9 @@ func (d *Document) newOutlineItem(e *Dict) *OutlineItem {
 	return it
 }
 
-// OutlineItems iterates over every outline item depth first, parents before
+// WalkOutline iterates over every outline item depth first, parents before
 // their children, with its depth (0 for the top level).
-func (d *Document) OutlineItems() iter.Seq2[int, *OutlineItem] {
+func (d *Document) WalkOutline() iter.Seq2[int, *OutlineItem] {
 	return func(yield func(int, *OutlineItem) bool) {
 		type frame struct {
 			items []*OutlineItem

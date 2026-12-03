@@ -108,8 +108,11 @@ type Box struct {
 	AspectRatio                  float64 // width / height
 	AlignH                       HAlign
 	AlignV                       VAlign
-	Child                        Element
-	Name                         string
+	// ExpandHeight makes the box as tall as the room offered, less its margins,
+	// when that room is bounded; alignment is then within the box.
+	ExpandHeight bool
+	Child        Element
+	Name         string
 
 	cont bool // a continuation: the top insets were already placed
 }
@@ -293,7 +296,7 @@ func (b *Box) Layout(ctx *Context, c Constraint) Result {
 		if b.MaxHeight > 0 {
 			bh = min(bh, b.MaxHeight)
 		}
-		if b.AlignV != VTop && finite(c.H) && !partial && first {
+		if (b.AlignV != VTop || b.ExpandHeight) && finite(c.H) && !partial && first {
 			avail := c.H - g.mt - g.mb
 			bh = max(bh, avail)
 		}

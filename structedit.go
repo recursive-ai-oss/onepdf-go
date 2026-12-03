@@ -155,7 +155,7 @@ func (e *StructElem) SetType(typ string) error {
 	if typ == "" {
 		return argErr("a structure type is not empty")
 	}
-	if err := e.Dict.Put("S", Name(typ)); err != nil {
+	if err := e.Dict.Set("S", Name(typ)); err != nil {
 		return err
 	}
 	e.Type = typ
@@ -168,10 +168,10 @@ func (e *StructElem) setText(key, value string, field *string) error {
 		return err
 	}
 	if value == "" {
-		if err := e.Dict.Remove(key); err != nil {
+		if err := e.Dict.Delete(key); err != nil {
 			return err
 		}
-	} else if err := e.Dict.Put(key, TextString(value)); err != nil {
+	} else if err := e.Dict.Set(key, TextString(value)); err != nil {
 		return err
 	}
 	*field = value
@@ -206,25 +206,25 @@ func (e *StructElem) ownAttr(owner string, create bool) (*Dict, error) {
 		return nil, nil
 	}
 	nd := NewDict()
-	nd.Set("O", Name(owner))
+	nd.set("O", Name(owner))
 	switch c := cur.(type) {
 	case nil:
-		if err := e.Dict.Put("A", nd); err != nil {
+		if err := e.Dict.Set("A", nd); err != nil {
 			return nil, err
 		}
 	case *Array:
-		if err := c.Add(nd); err != nil {
+		if err := c.Append(nd); err != nil {
 			return nil, err
 		}
 	default:
 		arr := NewArray()
-		arr.Append(e.Dict.Raw("A"))
-		arr.Append(nd)
-		if err := e.Dict.Put("A", arr); err != nil {
+		arr.push(e.Dict.Raw("A"))
+		arr.push(nd)
+		if err := e.Dict.Set("A", arr); err != nil {
 			return nil, err
 		}
 	}
-	// Put stored the dictionary itself (a new direct value joins the document); read it back to be sure.
+	// Set stored the dictionary itself (a new direct value joins the document); read it back to be sure.
 	for _, a := range structAttrDicts(e.Dict.Get("A")) {
 		if a == nd {
 			return nd, nil
@@ -251,7 +251,7 @@ func (e *StructElem) SetAttribute(owner, key string, value Object) error {
 	if err != nil || a == nil {
 		return err
 	}
-	return a.Put(key, value)
+	return a.Set(key, value)
 }
 
 // SetScope sets /Scope of a table cell ("Row", "Column" or "Both"); "" removes it.
@@ -297,12 +297,12 @@ func (t *StructTree) MapRole(custom, standard string) error {
 	}
 	rm := t.Root.Dict("RoleMap")
 	if rm == nil {
-		if err := t.Root.Put("RoleMap", NewDict()); err != nil {
+		if err := t.Root.Set("RoleMap", NewDict()); err != nil {
 			return err
 		}
 		rm = t.Root.Dict("RoleMap")
 	}
-	if err := rm.Put(custom, Name(standard)); err != nil {
+	if err := rm.Set(custom, Name(standard)); err != nil {
 		return err
 	}
 	t.RoleMap[custom] = standard
@@ -340,16 +340,16 @@ func (t *StructTree) ptFlatten() error {
 	sort.SliceStable(ents, func(i, j int) bool { return ents[i].key < ents[j].key })
 	nums := NewArray()
 	for _, e := range ents {
-		nums.Append(Int(e.key))
-		nums.Append(e.val)
+		nums.push(Int(e.key))
+		nums.push(e.val)
 	}
-	if err := pt.Remove("Kids"); err != nil {
+	if err := pt.Delete("Kids"); err != nil {
 		return err
 	}
-	if err := pt.Remove("Limits"); err != nil {
+	if err := pt.Delete("Limits"); err != nil {
 		return err
 	}
-	return pt.Put("Nums", nums)
+	return pt.Set("Nums", nums)
 }
 
 // ptSet makes the parent tree say that the element ref owns marked content mcid of the entry key
@@ -382,7 +382,7 @@ func (t *StructTree) ptSet(key int, mcid int, ref Object) error {
 			if mcid >= 1<<22 {
 				return nil
 			}
-			if err := arr.Add(nil); err != nil {
+			if err := arr.Append(nil); err != nil {
 				return err
 			}
 		}
@@ -400,7 +400,7 @@ func (t *StructTree) ptKeyOf(it *structItem) (int, bool) {
 			return int(toInt(v, -1)), true
 		}
 	case it.kind == StructContent:
-		if it.page >= 0 && it.page < d.NumPages() {
+		if it.page >= 0 && it.page < d.numPages() {
 			if p, err := d.Page(it.page); err == nil {
 				if v := p.dict.Get("StructParents"); v != nil {
 					return int(toInt(v, -1)), true

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"recursiveai.org/go/onepdf/device"
 )
 
 // modelDoc builds a file from numbered object bodies (object 1 must be the
@@ -49,18 +51,18 @@ func TestPageTreeInheritance(t *testing.T) {
 		5: "<</Type /Page/Parent 3 0 R/Rotate 0/MediaBox [0 0 50 60]/Resources <<>>>>",
 		6: "<</Parent 2 0 R>>", // no /Type: still a page
 	})
-	if got := d.NumPages(); got != 3 {
+	if got := d.numPages(); got != 3 {
 		t.Fatalf("NumPages = %d, want 3", got)
 	}
 	p0, _ := d.Page(0)
-	if p0.MediaBox() != (Rect{0, 0, 300, 400}) || p0.CropBox() != (Rect{10, 10, 200, 200}) || p0.Rotate() != 90 {
+	if p0.MediaBox() != (Rect{X0: 0, Y0: 0, X1: 300, Y1: 400}) || p0.CropBox() != (Rect{X0: 10, Y0: 10, X1: 200, Y1: 200}) || p0.Rotate() != 90 {
 		t.Errorf("page 0: media %v crop %v rotate %d", p0.MediaBox(), p0.CropBox(), p0.Rotate())
 	}
 	if !p0.HasBox(CropBox) || p0.HasBox(TrimBox) || p0.TrimBox() != p0.CropBox() {
 		t.Error("explicit crop and defaulted trim not reported")
 	}
 	p1, _ := d.Page(1)
-	if p1.MediaBox() != (Rect{0, 0, 50, 60}) || p1.Rotate() != 0 {
+	if p1.MediaBox() != (Rect{X0: 0, Y0: 0, X1: 50, Y1: 60}) || p1.Rotate() != 0 {
 		t.Errorf("page 1 must override media and rotate: %v %d", p1.MediaBox(), p1.Rotate())
 	}
 	if r := p1.Resources(); r == nil || r.Len() != 0 {
@@ -87,10 +89,10 @@ func TestPageBoxClipping(t *testing.T) {
 		3: "<</Type /Page/MediaBox [200 200 0 0]/CropBox [100 100 300 300]/TrimBox [500 500 600 600]/ArtBox [1 2 3]/BleedBox [0 0 (x) 5]/UserUnit 2>>",
 	})
 	p, _ := d.Page(0)
-	if p.MediaBox() != (Rect{0, 0, 200, 200}) {
+	if p.MediaBox() != (Rect{X0: 0, Y0: 0, X1: 200, Y1: 200}) {
 		t.Errorf("reversed media corners: %v", p.MediaBox())
 	}
-	if p.CropBox() != (Rect{100, 100, 200, 200}) {
+	if p.CropBox() != (Rect{X0: 100, Y0: 100, X1: 200, Y1: 200}) {
 		t.Errorf("crop clipped to media: %v", p.CropBox())
 	}
 	for _, b := range []PageBox{TrimBox, ArtBox, BleedBox} {
@@ -127,8 +129,8 @@ func TestPageTreeHostile(t *testing.T) {
 		3: "<</Type /Page>>",
 		4: "<</Type /Page>>",
 	})
-	if d.NumPages() != 2 {
-		t.Errorf("cycle and shared kid: %d pages, want 2", d.NumPages())
+	if d.numPages() != 2 {
+		t.Errorf("cycle and shared kid: %d pages, want 2", d.numPages())
 	}
 	const depth = 20000
 	objs := map[int]string{}
@@ -142,12 +144,12 @@ func TestPageTreeHostile(t *testing.T) {
 		all[k] = v
 	}
 	deep := modelDoc(t, all, WithLimits(Limits{MaxNesting: -1}))
-	if deep.NumPages() != 1 {
-		t.Errorf("deep tree: %d pages", deep.NumPages())
+	if deep.numPages() != 1 {
+		t.Errorf("deep tree: %d pages", deep.numPages())
 	}
 	// At the default bound (256) the nodes beyond it are lost, not followed.
 	bounded := modelDoc(t, all)
-	if n := bounded.NumPages(); n != 0 || len(bounded.LostPages()) == 0 || bounded.LostPages()[0].Reason != LostTooDeep {
+	if n := bounded.numPages(); n != 0 || len(bounded.LostPages()) == 0 || bounded.LostPages()[0].Reason != LostTooDeep {
 		t.Errorf("default bound: %d pages, lost %v", n, bounded.LostPages())
 	}
 }
@@ -324,7 +326,7 @@ func TestOutlineLoopsAndDepth(t *testing.T) {
 		t.Errorf("item B: %+v", top[1])
 	}
 	n := 0
-	for depth, it := range d.OutlineItems() {
+	for depth, it := range d.WalkOutline() {
 		n++
 		_ = depth
 		_ = it
@@ -342,7 +344,7 @@ func TestOutlineLoopsAndDepth(t *testing.T) {
 	deep[31+depth] = "<</Title (leaf)>>"
 	dd := pagesDoc(t, "/Outlines 30 0 R", deep)
 	cnt, maxDepth := 0, 0
-	for dp, _ := range dd.OutlineItems() {
+	for dp, _ := range dd.WalkOutline() {
 		cnt++
 		maxDepth = dp
 	}
@@ -461,7 +463,7 @@ func TestAnnotationsAndAttachments(t *testing.T) {
 		t.Fatalf("%d annotations; non-dictionary entries are skipped", len(as))
 	}
 	l := as[0]
-	if l.Rect != (Rect{10, 20, 50, 60}) || l.URI != "http://x/" || l.Color == nil || len(l.Color) != 0 || l.Flags != 4 || l.Modified.IsZero() || len(l.QuadPoints) != 8 {
+	if l.Rect != (Rect{X0: 10, Y0: 20, X1: 50, Y1: 60}) || l.URI != "http://x/" || l.Color == nil || len(l.Color) != 0 || l.Flags != 4 || l.Modified.IsZero() || len(l.QuadPoints) != 8 {
 		t.Errorf("link: %+v", l)
 	}
 	if len(p.Links()) != 1 {
@@ -479,7 +481,7 @@ func TestAnnotationsAndAttachments(t *testing.T) {
 		t.Errorf("content %q %v %+v", c, err, f)
 	}
 	var names []string
-	for f := range d.AllEmbeddedFiles() {
+	for f := range d.Attachments() {
 		names = append(names, fmt.Sprint(f.Name, f.Page))
 	}
 	if strings.Join(names, ",") != "b.txt-1,b.txt0" {
@@ -503,7 +505,7 @@ func TestFormTree(t *testing.T) {
 	}
 	var all []string
 	for fl := range f.All() {
-		all = append(all, fl.FullName)
+		all = append(all, fl.fullName)
 	}
 	if strings.Join(all, ",") != "grp,grp.a,grp.b,ch" {
 		t.Fatalf("all: %v", all)
@@ -512,14 +514,14 @@ func TestFormTree(t *testing.T) {
 	if v, _ := a.Value(); v != "own" || a.Kind() != FieldText {
 		t.Errorf("a: %v %v", v, a.Kind())
 	}
-	if n, ok := a.MaxLength(); !ok || n != 8 || !a.IsRequired() || len(a.Widgets) != 1 {
+	if n, ok := a.MaxLength(); !ok || n != 8 || !a.IsRequired() || len(a.widgets) != 1 {
 		t.Errorf("a inherited attributes: %d %v %v", n, ok, a.IsRequired())
 	}
-	if b := f.Find("grp.b"); !b.IsPassword() || b.IsRequired() || len(b.Widgets) != 1 || b.Widgets[0].Ref().Number != 14 {
+	if b := f.Find("grp.b"); !b.IsPassword() || b.IsRequired() || len(b.widgets) != 1 || b.widgets[0].Ref().Number != 14 {
 		t.Errorf("b: own Ff replaces the inherited one: %+v", b.Flags())
 	}
-	if g := f.Find("grp"); len(g.Widgets) != 1 || len(g.Children) != 2 {
-		t.Errorf("grp: widgets %d children %d", len(g.Widgets), len(g.Children))
+	if g := f.Find("grp"); len(g.widgets) != 1 || len(g.children) != 2 {
+		t.Errorf("grp: widgets %d children %d", len(g.widgets), len(g.children))
 	}
 	ch := f.Find("ch")
 	if ch.Kind() != FieldComboBox || strings.Join(ch.Values(), ",") != "x,y" {
@@ -531,7 +533,7 @@ func TestFormTree(t *testing.T) {
 	}
 	var terminal []string
 	for fl := range f.Terminal() {
-		terminal = append(terminal, fl.FullName)
+		terminal = append(terminal, fl.fullName)
 	}
 	if strings.Join(terminal, ",") != "grp.a,grp.b,ch" {
 		t.Errorf("terminal: %v", terminal)
@@ -595,13 +597,13 @@ func TestStructureTree(t *testing.T) {
 
 func TestRect(t *testing.T) {
 	r := NewRect(10, 20, 0, 0)
-	if r != (Rect{0, 0, 10, 20}) || r.IsEmpty() || !NewRect(1, 1, 1, 5).IsEmpty() {
+	if r != (Rect{X0: 0, Y0: 0, X1: 10, Y1: 20}) || rectNoArea(r) || !rectNoArea(NewRect(1, 1, 1, 5)) {
 		t.Error("normalise and empty")
 	}
-	if _, ok := NewRect(0, 0, 10, 10).Intersect(NewRect(10, 0, 20, 10)); ok {
+	if _, ok := rectOverlap(NewRect(0, 0, 10, 10), NewRect(10, 0, 20, 10)); ok {
 		t.Error("touching rectangles do not overlap")
 	}
-	if Unbounded.IsFinite() || !r.IsFinite() {
+	if device.InfiniteRect.IsFinite() || !r.IsFinite() {
 		t.Error("finite")
 	}
 }

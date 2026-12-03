@@ -199,10 +199,10 @@ func (r *pageopsRepair) run() error {
 	cat := d.Catalog()
 	if cat.Has("StructTreeRoot") || cat.Has("Threads") {
 		d.note(DiagInfo, -1, -1, "the structure tree and article threads were dropped with the removed pages")
-		if err := cat.Remove("StructTreeRoot"); err != nil {
+		if err := cat.Delete("StructTreeRoot"); err != nil {
 			return err
 		}
-		if err := cat.Remove("Threads"); err != nil {
+		if err := cat.Delete("Threads"); err != nil {
 			return err
 		}
 	}
@@ -219,12 +219,12 @@ func (r *pageopsRepair) links() error {
 				continue
 			}
 			if v := a.Get("Dest"); v != nil && r.leadsToRemoved(v) {
-				if err := a.Remove("Dest"); err != nil {
+				if err := a.Delete("Dest"); err != nil {
 					return err
 				}
 			}
 			if act := a.Dict("A"); act != nil && r.actionRemoved(act) {
-				if err := a.Remove("A"); err != nil {
+				if err := a.Delete("A"); err != nil {
 					return err
 				}
 			}
@@ -327,7 +327,7 @@ func (r *pageopsRepair) outlines() error {
 			k := kk[f.k]
 			f.k++
 			total++
-			if nodes[k].d.Int("Count", 0) > 0 {
+			if nodes[k].d.IntOr("Count", 0) > 0 {
 				st = append(st, fr{k, 0})
 			}
 		}
@@ -335,32 +335,32 @@ func (r *pageopsRepair) outlines() error {
 	}
 	link := func(parent *Dict, list []int) error {
 		if len(list) == 0 {
-			if err := parent.Remove("First"); err != nil {
+			if err := parent.Delete("First"); err != nil {
 				return err
 			}
-			return parent.Remove("Last")
+			return parent.Delete("Last")
 		}
 		for p, k := range list {
 			nd := nodes[k].d
 			if p > 0 {
-				if err := nd.Put("Prev", nodes[list[p-1]].d.Ref()); err != nil {
+				if err := nd.Set("Prev", nodes[list[p-1]].d.Ref()); err != nil {
 					return err
 				}
-			} else if err := nd.Remove("Prev"); err != nil {
+			} else if err := nd.Delete("Prev"); err != nil {
 				return err
 			}
 			if p+1 < len(list) {
-				if err := nd.Put("Next", nodes[list[p+1]].d.Ref()); err != nil {
+				if err := nd.Set("Next", nodes[list[p+1]].d.Ref()); err != nil {
 					return err
 				}
-			} else if err := nd.Remove("Next"); err != nil {
+			} else if err := nd.Delete("Next"); err != nil {
 				return err
 			}
 		}
-		if err := parent.Put("First", nodes[list[0]].d.Ref()); err != nil {
+		if err := parent.Set("First", nodes[list[0]].d.Ref()); err != nil {
 			return err
 		}
-		return parent.Put("Last", nodes[list[len(list)-1]].d.Ref())
+		return parent.Set("Last", nodes[list[len(list)-1]].d.Ref())
 	}
 	for i := range nodes {
 		n := &nodes[i]
@@ -368,10 +368,10 @@ func (r *pageopsRepair) outlines() error {
 			continue
 		}
 		if n.hit {
-			if err := n.d.Remove("Dest"); err != nil {
+			if err := n.d.Delete("Dest"); err != nil {
 				return err
 			}
-			if err := n.d.Remove("A"); err != nil {
+			if err := n.d.Delete("A"); err != nil {
 				return err
 			}
 		}
@@ -381,15 +381,15 @@ func (r *pageopsRepair) outlines() error {
 				return err
 			}
 			if len(kk) == 0 {
-				if err := n.d.Remove("Count"); err != nil {
+				if err := n.d.Delete("Count"); err != nil {
 					return err
 				}
 			} else {
 				cnt := visible(i)
-				if n.d.Int("Count", 0) < 0 {
+				if n.d.IntOr("Count", 0) < 0 {
 					cnt = -cnt
 				}
-				if err := n.d.Put("Count", Int(cnt)); err != nil {
+				if err := n.d.Set("Count", Int(cnt)); err != nil {
 					return err
 				}
 			}
@@ -397,7 +397,7 @@ func (r *pageopsRepair) outlines() error {
 	}
 	tk := keptOf(top)
 	if len(tk) == 0 {
-		return cat.Remove("Outlines")
+		return cat.Delete("Outlines")
 	}
 	if err := link(root, tk); err != nil {
 		return err
@@ -405,11 +405,11 @@ func (r *pageopsRepair) outlines() error {
 	var total int64
 	for _, t := range tk {
 		total++
-		if nodes[t].d.Int("Count", 0) > 0 {
+		if nodes[t].d.IntOr("Count", 0) > 0 {
 			total += visible(t)
 		}
 	}
-	return root.Put("Count", Int(total))
+	return root.Set("Count", Int(total))
 }
 
 // dests drops the named destinations and the open action that led to removed pages.
@@ -424,7 +424,7 @@ func (r *pageopsRepair) dests() error {
 			gone = r.actionRemoved(x)
 		}
 		if gone {
-			if err := cat.Remove("OpenAction"); err != nil {
+			if err := cat.Delete("OpenAction"); err != nil {
 				return err
 			}
 		}
@@ -442,7 +442,7 @@ func (r *pageopsRepair) dests() error {
 	if old := cat.Dict("Dests"); old != nil {
 		for _, k := range old.Keys() {
 			if valueGone(old.Raw(k)) {
-				if err := old.Remove(k); err != nil {
+				if err := old.Delete(k); err != nil {
 					return err
 				}
 			}
@@ -479,12 +479,12 @@ func (r *pageopsRepair) dests() error {
 	sort.SliceStable(keep, func(i, j int) bool { return keep[i].k < keep[j].k })
 	arr := NewArray()
 	for _, p := range keep {
-		arr.Append(String(p.k))
-		arr.Append(p.v)
+		arr.push(String(p.k))
+		arr.push(p.v)
 	}
 	node := NewDict()
-	node.Set("Names", arr)
-	return names.Put("Dests", node)
+	node.set("Names", arr)
+	return names.Set("Dests", node)
 }
 
 // fields removes the form fields whose widgets were all on removed pages.
@@ -585,9 +585,9 @@ func (r *pageopsRepair) fields() error {
 			changed = true
 			arr := NewArray()
 			for _, rf := range keep {
-				arr.Append(rf)
+				arr.push(rf)
 			}
-			if err := n.d.Put("Kids", arr); err != nil {
+			if err := n.d.Set("Kids", arr); err != nil {
 				return err
 			}
 		}
@@ -611,7 +611,7 @@ func (r *pageopsRepair) fields() error {
 		return nil
 	}
 	arr := NewArray(slices.Clone(keepTop)...)
-	return form.Put("Fields", arr)
+	return form.Set("Fields", arr)
 }
 
 // breakPageTreeCycles removes every /Kids entry that leads back to a node on

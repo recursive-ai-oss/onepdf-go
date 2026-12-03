@@ -29,7 +29,9 @@ type TableCell struct {
 	Padding    *Insets
 	Border     *Borders
 	Background *Color
-	VAlign     VAlign
+	// Gradient, when set, is painted over Background.
+	Gradient *Gradient
+	VAlign   VAlign
 	// Header marks a body cell as a row header ("TH" with scope Row). Cells in
 	// header rows are always column headers.
 	Header bool
@@ -43,6 +45,8 @@ type TableRow struct {
 	// (a row taller than a page splits anyway, with a diagnostic).
 	KeepTogether bool
 	Background   *Color
+	// Gradient, when set, is painted over Background across the row.
+	Gradient *Gradient
 }
 
 // Table lays out rows and columns. Header and footer rows are laid out again
@@ -93,6 +97,7 @@ type gridRow struct {
 	tr      *Tag
 	keep    bool
 	bg      *Color
+	bgGrad  *Gradient
 	unitEnd int // last row of the unit of rows joined by row spans
 	sec     int
 	secIdx  int
@@ -117,11 +122,15 @@ type tableState struct {
 	ftr    []rowBox
 	hdrH   float64
 	ftrH   float64
-	ready  bool
-	tTable *Tag
-	tHead  *Tag
-	tBody  *Tag
-	tFoot  *Tag
+	// The header and footer rows as they are in a piece that continues the
+	// table, where ShowOnce content is hidden and SkipOnce content shown.
+	hdrR, ftrR   []rowBox
+	hdrHR, ftrHR float64
+	ready        bool
+	tTable       *Tag
+	tHead        *Tag
+	tBody        *Tag
+	tFoot        *Tag
 }
 
 type rowBox struct {
@@ -219,6 +228,11 @@ func (t *Table) build(ctx *Context) (*tableState, error) {
 			continue
 		}
 		gr.bg = row.Background
+		if gr.bgGrad = row.Gradient; gr.bgGrad != nil {
+			if err := gr.bgGrad.Validate(); err != nil {
+				return nil, err
+			}
+		}
 		if gr.bg == nil && gr.sec == 1 && t.RowBackground != nil {
 			gr.bg = t.RowBackground(gr.secIdx)
 		}
@@ -700,7 +714,9 @@ func (st *tableState) layoutRows(ctx *Context, r0, r1 int, H float64, conts []El
 						h = 0
 					}
 				}
+				ctx.noContents++
 				cr.r = ctx.Layout("Cell", g.col, content, Constraint{W: max(w, 0), H: h, AtTop: atTop})
+				ctx.noContents--
 				if ctx.Err() != nil {
 					ctx.pop()
 					return nil, false, nil, false
@@ -796,43 +812,60 @@ func (ctx *Context) pop()                      { ctx.path = ctx.path[:len(ctx.pa
 func tablePiece(ctx *Context, c Constraint, st *tableState, next int, rowCont []Element) Result {
 	t := st.t
 	first := next == 0 && rowCont == nil
-	// Header and footer rows are laid out once.
+	// Header and footer rows are laid out twice, once as they are in the
+	// piece that starts the table and once as they repeat.
 	if !st.ready {
 		st.ready = true
-		if st.nh > 0 {
-			st.hdr, _, _, _ = st.layoutRows(ctx, 0, st.nh-1, Inf, nil, false)
-			for _, b := range st.hdr {
-				st.hdrH += b.h
+		rep := ctx.repeat
+		for pass := 0; pass < 2; pass++ {
+			ctx.repeat = pass == 1 || rep
+			var hdr, ftr []rowBox
+			var hh, fh float64
+			if st.nh > 0 {
+				hdr, _, _, _ = st.layoutRows(ctx, 0, st.nh-1, Inf, nil, false)
+				for _, b := range hdr {
+					hh += b.h
+				}
+			}
+			if st.nf > 0 {
+				ftr, _, _, _ = st.layoutRows(ctx, st.nh+st.nb, st.nh+st.nb+st.nf-1, Inf, nil, false)
+				for _, b := range ftr {
+					fh += b.h
+				}
+			}
+			if pass == 0 {
+				st.hdr, st.ftr, st.hdrH, st.ftrH = hdr, ftr, hh, fh
+			} else {
+				st.hdrR, st.ftrR, st.hdrHR, st.ftrHR = hdr, ftr, hh, fh
 			}
 		}
-		if st.nf > 0 {
-			st.ftr, _, _, _ = st.layoutRows(ctx, st.nh+st.nb, st.nh+st.nb+st.nf-1, Inf, nil, false)
-			for _, b := range st.ftr {
-				st.ftrH += b.h
-			}
-		}
+		ctx.repeat = rep
 		if ctx.Err() != nil {
 			return Result{Status: NoFit}
 		}
 	}
+	hdr, ftr, hdrH, ftrH := st.hdr, st.ftr, st.hdrH, st.ftrH
+	if !first {
+		hdr, ftr, hdrH, ftrH = st.hdrR, st.ftrR, st.hdrHR, st.ftrHR
+	}
 	bottom := c.H
 	if finite(c.H) {
-		bottom = c.H - st.ftrH
-		if st.hdrH+st.ftrH > c.H+fitEps {
+		bottom = c.H - ftrH
+		if hdrH+ftrH > c.H+fitEps {
 			if c.AtTop {
-				ctx.Overflow(c, st.tableW, st.hdrH+st.ftrH)
+				ctx.Overflow(c, st.tableW, hdrH+ftrH)
 			}
 			return Result{Status: NoFit}
 		}
 	}
-	y := st.hdrH
+	y := hdrH
 	type placedRow struct {
 		rb rowBox
 		y  float64
 	}
 	var placed []placedRow
 	yy := 0.0
-	for _, b := range st.hdr {
+	for _, b := range hdr {
 		placed = append(placed, placedRow{b, yy})
 		yy += b.h
 	}
@@ -927,7 +960,7 @@ func tablePiece(ctx *Context, c Constraint, st *tableState, next int, rowCont []
 	}
 	// Footer.
 	footFirst := len(placed)
-	for _, b := range st.ftr {
+	for _, b := range ftr {
 		placed = append(placed, placedRow{b, y})
 		y += b.h
 	}
@@ -963,6 +996,10 @@ func tablePiece(ctx *Context, c Constraint, st *tableState, next int, rowCont []
 	add(0, bodyStart, st.tHead, !first, "THead")
 	add(bodyStart, footFirst, st.tBody, false, "TBody")
 	add(footFirst, len(placed), st.tFoot, status != Complete, "TFoot")
+	if st.rtl && finite(c.W) && st.tableW < c.W {
+		// Right to left: a table narrower than the room starts at the right edge.
+		node.X += c.W - st.tableW
+	}
 	res := Result{Status: status, W: st.tableW, H: y, Node: node, Next: cont}
 	if finite(c.W) && st.tableW < c.W && st.hasRelative() {
 		res.W = c.W
@@ -997,10 +1034,13 @@ func (st *tableState) paint(cv Canvas, x, y0 float64, rows []int, ry, rh []float
 		if gr.bg != nil {
 			cv.FillRect(Rect{X: x, Y: y0 + ry[i], W: st.tableW, H: rh[i]}, *gr.bg)
 		}
+		if gr.bgGrad != nil {
+			cv.FillGradient(Rect{X: x, Y: y0 + ry[i], W: st.tableW, H: rh[i]}, 0, gr.bgGrad)
+		}
 	}
 	for i, r := range rows {
 		for _, g := range st.rows[r].cells {
-			if g.cell.Background == nil {
+			if g.cell.Background == nil && g.cell.Gradient == nil {
 				continue
 			}
 			x0 := math.Inf(1)
@@ -1011,7 +1051,13 @@ func (st *tableState) paint(cv Canvas, x, y0 float64, rows []int, ry, rh []float
 			for k := i; k < len(rows) && rows[k] < g.row+g.rs; k++ {
 				h += rh[k]
 			}
-			cv.FillRect(Rect{X: x + x0, Y: y0 + ry[i], W: st.cellSpanW(g), H: h}, *g.cell.Background)
+			cr := Rect{X: x + x0, Y: y0 + ry[i], W: st.cellSpanW(g), H: h}
+			if g.cell.Background != nil {
+				cv.FillRect(cr, *g.cell.Background)
+			}
+			if g.cell.Gradient != nil {
+				cv.FillGradient(cr, 0, g.cell.Gradient)
+			}
 		}
 	}
 	// Horizontal edges between visual rows.

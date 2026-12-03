@@ -90,7 +90,7 @@ func fontTarget(d *Document, font *Dict) (*embedTarget, error) {
 			return nil, embedErr(EmbedUnsupportedFont, nil, "only Identity-H and Identity-V Type 0 fonts can be completed: codes must be character ids")
 		}
 		t.cidFont, t.desc = cf, cf.Dict("FontDescriptor")
-		t.dw = cf.Real("DW", 1000)
+		t.dw = cf.RealOr("DW", 1000)
 		t.cidW = parseW(cf.Array("W"))
 		if t.base == "" {
 			cb, _ := cf.Name("BaseFont")
@@ -100,8 +100,8 @@ func fontTarget(d *Document, font *Dict) (*embedTarget, error) {
 		t.desc = font.Dict("FontDescriptor")
 		flags := int64(0)
 		if t.desc != nil {
-			flags = t.desc.Int("Flags", 0)
-			t.missingW = t.desc.Real("MissingWidth", 0)
+			flags = t.desc.IntOr("Flags", 0)
+			t.missingW = t.desc.RealOr("MissingWidth", 0)
 		}
 		t.symbolic = !font.Has("Encoding") && flags&4 != 0
 		sf := &simpleFont{doc: d, base: string(bn), symbolic: flags&4 != 0 && flags&32 == 0}
@@ -113,7 +113,7 @@ func fontTarget(d *Document, font *Dict) (*embedTarget, error) {
 		}
 		if w := font.Array("Widths"); w != nil {
 			t.hasWidths = true
-			t.first = int(font.Int("FirstChar", 0))
+			t.first = int(font.IntOr("FirstChar", 0))
 			t.widths = make([]float64, min(w.Len(), 512))
 			for i := range t.widths {
 				t.widths[i] = w.Real(i, 0)
@@ -396,7 +396,7 @@ func (d *Document) embedFontProgram(ctx context.Context, font *Dict, file *FontF
 	if err := st.SetData(data, true); err != nil {
 		return nil, err
 	}
-	st.Dict().Set("Length1", Int(len(data)))
+	st.Dict().set("Length1", Int(len(data)))
 	fileRef, err := d.AddObject(st)
 	if err != nil {
 		return nil, err
@@ -409,24 +409,24 @@ func (d *Document) embedFontProgram(ctx context.Context, font *Dict, file *FontF
 			if k == "FontFile" || k == "FontFile2" || k == "FontFile3" {
 				continue
 			}
-			desc.Set(k, t.desc.Raw(k))
+			desc.set(k, t.desc.Raw(k))
 		}
 	}
 	std := fontEmbedDescriptor(file, name)
 	for _, k := range std.Keys() {
 		if !desc.Has(k) {
-			desc.Set(k, std.Raw(k))
+			desc.set(k, std.Raw(k))
 		}
 	}
-	desc.Set("FontName", Name(name))
+	desc.set("FontName", Name(name))
 	if t.desc == nil || !t.desc.Has("Flags") {
 		if t.symbolic {
-			desc.Set("Flags", Int(4))
+			desc.set("Flags", Int(4))
 		} else {
-			desc.Set("Flags", Int(32))
+			desc.set("Flags", Int(32))
 		}
 	}
-	desc.Set("FontFile2", fileRef)
+	desc.set("FontFile2", fileRef)
 	descRef, err := d.AddObject(desc)
 	if err != nil {
 		return nil, err
@@ -435,7 +435,7 @@ func (d *Document) embedFontProgram(ctx context.Context, font *Dict, file *FontF
 	var perr error
 	put := func(dict *Dict, k string, v Object) {
 		if perr == nil {
-			perr = dict.Put(k, v)
+			perr = dict.Set(k, v)
 		}
 	}
 	if t.composite {
@@ -640,17 +640,17 @@ func fontNameCallerGlyphs(font *Dict, t *embedTarget, glyphOf map[int]int, calle
 	next := -1
 	for _, c := range order {
 		if c != next {
-			out.Append(Int(c))
+			out.push(Int(c))
 		}
-		out.Append(names[c])
+		out.push(names[c])
 		next = c + 1
 	}
 	nd := NewDict()
 	for _, k := range ed.Keys() {
 		if k != "Differences" {
-			nd.Set(k, ed.Raw(k))
+			nd.set(k, ed.Raw(k))
 		}
 	}
-	nd.Set("Differences", out)
+	nd.set("Differences", out)
 	return nd
 }

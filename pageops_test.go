@@ -166,8 +166,8 @@ func TestPageopsRemoveRepairs(t *testing.T) {
 	if strings.Join(titles, ",") != "Chapter 1>0,Chapter 3>1,Chapter 5>2" {
 		t.Errorf("outline %v", titles)
 	}
-	if re.Catalog().Dict("Outlines").Int("Count", 0) != 3 {
-		t.Errorf("outline count %d", re.Catalog().Dict("Outlines").Int("Count", 0))
+	if re.Catalog().Dict("Outlines").IntOr("Count", 0) != 3 {
+		t.Errorf("outline count %d", re.Catalog().Dict("Outlines").IntOr("Count", 0))
 	}
 	var names []string
 	for n := range re.NamedDestinations() {
@@ -178,7 +178,7 @@ func TestPageopsRemoveRepairs(t *testing.T) {
 	}
 	var fields []string
 	for f := range re.Form().All() {
-		fields = append(fields, f.FullName)
+		fields = append(fields, f.fullName)
 	}
 	if strings.Join(fields, ",") != "f0,f2,f4" {
 		t.Errorf("fields %v", fields)
@@ -206,19 +206,19 @@ func TestPageopsImport(t *testing.T) {
 	if err := dst.ImportPages(src, []int{3, 1}); err != nil {
 		t.Fatal(err)
 	}
-	if err := dst.ImportPages(src, []int{1}, ImportAt(0)); err != nil {
+	if err := dst.ImportPages(src, []int{1}, WithImportAt(0)); err != nil {
 		t.Fatal(err)
 	}
 	re := pageopsOpen(t, pageopsSave(t, dst))
 	pageopsEqual(t, pageopsTexts(t, re), []string{"Page 2", "Page 4", "Page 2"})
 	p, _ := re.Page(0)
-	if p.Rotate() != 90 || p.MediaBox().Right != 200 || p.Resources() == nil {
+	if p.Rotate() != 90 || p.MediaBox().X1 != 200 || p.Resources() == nil {
 		t.Errorf("inherited values were not written on the copy: %d %v", p.Rotate(), p.MediaBox())
 	}
 	// The same field imported twice gets a new name; each page copy has its own widget.
 	var fields []string
 	for f := range re.Form().All() {
-		fields = append(fields, f.FullName)
+		fields = append(fields, f.fullName)
 	}
 	if strings.Join(fields, ",") != "f1,f3,f1_2" {
 		t.Errorf("fields %v", fields)
@@ -240,7 +240,7 @@ func TestPageopsImport(t *testing.T) {
 	if err := dst.ImportPages(src, []int{9}); !errors.Is(err, ErrArgument) {
 		t.Errorf("import out of range: %v", err)
 	}
-	if err := dst.ImportPages(src, nil, ImportAt(99)); !errors.Is(err, ErrArgument) {
+	if err := dst.ImportPages(src, nil, WithImportAt(99)); !errors.Is(err, ErrArgument) {
 		t.Errorf("import at out of range: %v", err)
 	}
 }
@@ -312,7 +312,7 @@ func TestPageopsMergeSplitDeterministic(t *testing.T) {
 	}
 	var fields []string
 	for f := range re.Form().All() {
-		fields = append(fields, f.FullName)
+		fields = append(fields, f.fullName)
 	}
 	if len(fields) != 8 {
 		t.Errorf("fields %v", fields)
@@ -353,7 +353,7 @@ func TestPageopsDuplicateKeepsFieldsTogether(t *testing.T) {
 	pageopsEqual(t, pageopsTexts(t, re), []string{"Page 1", "Page 2", "Page 2", "Page 3"})
 	var fields []string
 	for f := range re.Form().All() {
-		fields = append(fields, f.FullName)
+		fields = append(fields, f.fullName)
 	}
 	if strings.Join(fields, ",") != "f0,f1,f2,f1_2" {
 		t.Errorf("fields %v: the copy's widget must be a field of its own name, reachable from the form", fields)
@@ -393,30 +393,30 @@ func TestPageopsTreeFanOut(t *testing.T) {
 		}
 	}
 	root := re.Catalog().Dict("Pages")
-	if k := root.Array("Kids"); k.Len() > 32 || root.Int("Count", 0) != 100 {
-		t.Errorf("root has %d kids and count %d", k.Len(), root.Int("Count", 0))
+	if k := root.Array("Kids"); k.Len() > 32 || root.IntOr("Count", 0) != 100 {
+		t.Errorf("root has %d kids and count %d", k.Len(), root.IntOr("Count", 0))
 	}
 }
 
 func TestPageopsGeometry(t *testing.T) {
 	d := pageopsOpen(t, pageopsRichPDF(2))
 	p, _ := d.Page(0)
-	if err := p.SetBox(TrimBox, Rect{170, 170, 30, 30}); err != nil {
+	if err := p.SetBox(TrimBox, Rect{X0: 170, Y0: 170, X1: 30, Y1: 30}); err != nil {
 		t.Fatal(err)
 	}
-	if p.TrimBox() != (Rect{30, 30, 170, 170}) {
+	if p.TrimBox() != (Rect{X0: 30, Y0: 30, X1: 170, Y1: 170}) {
 		t.Errorf("trim box %v", p.TrimBox())
 	}
 	// Shrinking the media box clips the boxes that were set.
-	if err := p.SetBox(MediaBox, Rect{0, 0, 100, 100}); err != nil {
+	if err := p.SetBox(MediaBox, Rect{X0: 0, Y0: 0, X1: 100, Y1: 100}); err != nil {
 		t.Fatal(err)
 	}
-	if p.TrimBox() != (Rect{30, 30, 100, 100}) {
+	if p.TrimBox() != (Rect{X0: 30, Y0: 30, X1: 100, Y1: 100}) {
 		t.Errorf("trim box after shrinking %v", p.TrimBox())
 	}
 	for name, err := range map[string]error{
-		"empty box":   p.SetBox(CropBox, Rect{1, 1, 1, 5}),
-		"nan box":     p.SetBox(CropBox, Rect{0, 0, nan(), 5}),
+		"empty box":   p.SetBox(CropBox, Rect{X0: 1, Y0: 1, X1: 1, Y1: 5}),
+		"nan box":     p.SetBox(CropBox, Rect{X0: 0, Y0: 0, X1: nan(), Y1: 5}),
 		"clear media": p.ClearBox(MediaBox),
 		"rotation":    p.SetRotate(45),
 		"user unit":   p.SetUserUnit(0),
@@ -436,7 +436,7 @@ func TestPageopsGeometry(t *testing.T) {
 	if err := p.SetUserUnit(2); err != nil {
 		t.Fatal(err)
 	}
-	if v := pageopsOpen(t, pageopsSave(t, d)).Version(); v != "1.7" {
+	if v := pageopsOpen(t, pageopsSave(t, d)).Version(); v != PDF17 {
 		t.Errorf("version %s", v)
 	}
 }
@@ -446,7 +446,7 @@ func nan() float64 { var z float64; return z / z }
 func TestPageopsPrintGeometry(t *testing.T) {
 	d := pageopsOpen(t, pageopsRichPDF(1))
 	p, _ := d.Page(0)
-	trim := Rect{36, 36, 164, 164}
+	trim := Rect{X0: 36, Y0: 36, X1: 164, Y1: 164}
 	if err := p.SetPrintGeometry(trim, UniformMargins(9), UniformMargins(10), &PrinterMarks{Crop: true, Registration: true}); !errors.Is(err, ErrArgument) {
 		t.Fatalf("a slug of 10 holds no marks: %v", err)
 	}
@@ -462,7 +462,7 @@ func TestPageopsPrintGeometry(t *testing.T) {
 	if err := p.SetPrintGeometry(trim, UniformMargins(9), UniformMargins(20), &PrinterMarks{Crop: true, Registration: true}); err != nil {
 		t.Fatal(err)
 	}
-	if p.MediaBox() != (Rect{7, 7, 193, 193}) || p.BleedBox() != (Rect{27, 27, 173, 173}) || p.CropBox() != p.MediaBox() {
+	if p.MediaBox() != (Rect{X0: 7, Y0: 7, X1: 193, Y1: 193}) || p.BleedBox() != (Rect{X0: 27, Y0: 27, X1: 173, Y1: 173}) || p.CropBox() != p.MediaBox() {
 		t.Errorf("boxes %v %v %v", p.MediaBox(), p.BleedBox(), p.CropBox())
 	}
 	re := pageopsOpen(t, pageopsSave(t, d))
@@ -492,13 +492,13 @@ func TestPageopsViewerPreferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	vp := d.ViewerPreferences()
-	if !vp.HideToolbar.Value || vp.NumCopies.Value != 3 || vp.PrintScaling.Value != "None" || vp.Duplex.Value != DuplexFlipLongEdge || vp.PrintArea.Value != TrimBox {
+	if !vp.HideToolbar.Value || vp.NumCopies.Value != 3 || vp.PrintScaling.Value != PrintScalingNone || vp.Duplex.Value != DuplexFlipLongEdge || vp.PrintArea.Value != TrimBox {
 		t.Errorf("preferences %+v", vp)
 	}
 	for name, v := range map[string]ViewerPreferences{
 		"copies":   {NumCopies: Opt[int]{0, true}},
-		"scaling":  {PrintScaling: Opt[string]{"bogus", true}},
-		"duplex":   {Duplex: Opt[string]{"bogus", true}},
+		"scaling":  {PrintScaling: Opt[PrintScaling]{99, true}},
+		"duplex":   {Duplex: Opt[Duplex]{99, true}},
 		"reversed": {PrintPageRange: [][2]int{{3, 1}}},
 		"overlap":  {PrintPageRange: [][2]int{{1, 3}, {2, 3}}},
 		"beyond":   {PrintPageRange: [][2]int{{1, 4}}},
@@ -549,7 +549,7 @@ func TestPageopsDuplicateWidgetKid(t *testing.T) {
 	}
 	re := pageopsOpen(t, pageopsSave(t, d))
 	f := re.Form().Find("f")
-	if f == nil || len(f.Widgets) != 3 {
+	if f == nil || len(f.widgets) != 3 {
 		t.Fatalf("the field has %v widgets, want 3", f)
 	}
 	if n := len(re.Form().Fields()); n != 1 {

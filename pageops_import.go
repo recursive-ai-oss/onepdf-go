@@ -29,7 +29,7 @@ func (c *pageopsCopier) copyPage(p *Page, sharedRes map[*Dict]Ref) (Ref, error) 
 		if sd, ok := in.v.(*Dict); ok && in.key == "Resources" {
 			// A resource dictionary written directly in a page tree node, shared by its pages, stays one object.
 			if r, done := sharedRes[sd]; done {
-				d.Set("Resources", r)
+				d.set("Resources", r)
 				continue
 			}
 			cp, err := c.dict(sd, 1, nil)
@@ -41,7 +41,7 @@ func (c *pageopsCopier) copyPage(p *Page, sharedRes map[*Dict]Ref) (Ref, error) 
 				return Ref{}, err
 			}
 			sharedRes[sd] = r
-			d.Set("Resources", r)
+			d.set("Resources", r)
 			continue
 		}
 		y, err := c.value(in.v, 1)
@@ -49,11 +49,11 @@ func (c *pageopsCopier) copyPage(p *Page, sharedRes map[*Dict]Ref) (Ref, error) 
 			return Ref{}, err
 		}
 		if y != nil {
-			d.Set(in.key, y)
+			d.set(in.key, y)
 		}
 	}
 	if !d.Has("Type") {
-		d.Set("Type", Name("Page"))
+		d.set("Type", Name("Page"))
 	}
 	if err := c.annotations(p, d, nr); err != nil {
 		return Ref{}, err
@@ -142,7 +142,7 @@ func (c *pageopsCopier) annotations(p *Page, d *Dict, pageRef Ref) error {
 	}
 	c.queue = append(c.queue, items...)
 	if len(out.items) > 0 {
-		d.Set("Annots", out)
+		d.set("Annots", out)
 	}
 	return nil
 }
@@ -166,10 +166,10 @@ func (c *pageopsCopier) annotation(x *Dict, it pageopsItem) (Object, error) {
 		if err != nil {
 			return nil, err
 		}
-		d.Set("A", ad)
+		d.set("A", ad)
 	}
 	if x.Has("P") {
-		d.Set("P", it.pageRef)
+		d.set("P", it.pageRef)
 	}
 	if it.num > 0 {
 		if _, ok := c.annotInst[it.num]; !ok {
@@ -186,7 +186,7 @@ func (c *pageopsCopier) annotation(x *Dict, it pageopsItem) (Object, error) {
 		}
 	}
 	if it.num > 0 && c.structure && x.Has("StructParent") {
-		c.noteAnnotStruct(it.ref, int(x.Int("StructParent", -1)))
+		c.noteAnnotStruct(it.ref, int(x.IntOr("StructParent", -1)))
 	}
 	return d, nil
 }
@@ -200,10 +200,10 @@ func (c *pageopsCopier) widget(x, d *Dict, it pageopsItem) error {
 	if c.share {
 		// A copy within the document joins its field as one more widget.
 		if pr, ok := x.Raw("Parent").(Ref); ok {
-			d.Set("Parent", pr)
+			d.set("Parent", pr)
 			if pd, _ := c.dst.Resolve(pr).(*Dict); pd != nil {
 				if kids := pd.Array("Kids"); kids != nil {
-					return kids.Add(it.ref)
+					return kids.Append(it.ref)
 				}
 			}
 			return nil
@@ -215,7 +215,7 @@ func (c *pageopsCopier) widget(x, d *Dict, it pageopsItem) error {
 		return nil
 	}
 	if ft := pageopsFieldAttr(x, "FT"); ft == Name("Sig") {
-		d.Delete("V")
+		d.del("V")
 	}
 	if pr, ok := x.Raw("Parent").(Ref); ok && c.fieldKept[pr.Number] {
 		v, err := c.mapRef(pr)
@@ -223,7 +223,7 @@ func (c *pageopsCopier) widget(x, d *Dict, it pageopsItem) error {
 			return err
 		}
 		if v != nil {
-			d.Set("Parent", v)
+			d.set("Parent", v)
 		}
 	} else if !x.Has("Parent") {
 		c.rootField(x, d, it.ref)
@@ -258,8 +258,8 @@ func (c *pageopsCopier) bake(x, d *Dict, it pageopsItem) error {
 		return err
 	}
 	ap := NewDict()
-	ap.Set("N", ref)
-	d.Set("AP", ap)
+	ap.set("N", ref)
+	d.set("AP", ap)
 	return nil
 }
 
@@ -277,7 +277,7 @@ func (c *pageopsCopier) rootField(x, d *Dict, ref Ref) {
 					break
 				}
 			}
-			d.Set("T", TextString(name))
+			d.set("T", TextString(name))
 		}
 		c.usedNames[name] = true
 	}
@@ -288,7 +288,7 @@ func (c *pageopsCopier) rootField(x, d *Dict, ref Ref) {
 					if s, ok := v.(String); ok && key == "DA" && c.drRename != nil {
 						v = String(pageopsRenameFonts(string(s), c.drRename))
 					}
-					d.Set(key, v)
+					d.set(key, v)
 				}
 			}
 		}
@@ -329,7 +329,7 @@ func (c *pageopsCopier) field(x *Dict, it pageopsItem) (Object, error) {
 			}
 		}
 		if len(out.items) > 0 {
-			d.Set("Kids", out)
+			d.set("Kids", out)
 		}
 	}
 	if !x.Has("Parent") {

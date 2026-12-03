@@ -68,11 +68,11 @@ func numObject(v float64) Object {
 
 func (slot pageSlot) addCount(delta int) error {
 	for _, n := range slot.ancestors {
-		c := n.Int("Count", 0) + int64(delta)
+		c := n.IntOr("Count", 0) + int64(delta)
 		if c < 0 {
 			c = 0
 		}
-		if err := n.Put("Count", Int(c)); err != nil {
+		if err := n.Set("Count", Int(c)); err != nil {
 			return err
 		}
 	}
@@ -106,7 +106,7 @@ func (d *Document) InsertBlankPage(index int, width, height float64) error {
 		}
 		kids := root.Array("Kids")
 		if kids == nil {
-			if err := root.Put("Kids", NewArray()); err != nil {
+			if err := root.Set("Kids", NewArray()); err != nil {
 				return err
 			}
 			kids = root.Array("Kids")
@@ -131,10 +131,10 @@ func (d *Document) InsertBlankPage(index int, width, height float64) error {
 		return editErr("the page tree's node is not an indirect object")
 	}
 	page := NewDict()
-	page.Set("Type", Name("Page"))
-	page.Set("Parent", parent.ref)
-	page.Set("MediaBox", NewArray(Int(0), Int(0), numObject(width), numObject(height)))
-	page.Set("Resources", NewDict())
+	page.set("Type", Name("Page"))
+	page.set("Parent", parent.ref)
+	page.set("MediaBox", NewArray(Int(0), Int(0), numObject(width), numObject(height)))
+	page.set("Resources", NewDict())
 	ref, err := d.AddObject(page)
 	if err != nil {
 		return err

@@ -51,7 +51,7 @@ func (c *pdfaCheck) catalog() {
 	}
 	if af := cat.Dict("AcroForm"); af != nil {
 		anum := c.refNum(cat.Raw("AcroForm"))
-		if af.Bool("NeedAppearances", false) {
+		if af.BoolOr("NeedAppearances", false) {
 			c.add("6.4.1", "needappearances", anum, "the form has /NeedAppearances true")
 		}
 		if af.Has("XFA") {
@@ -74,10 +74,10 @@ func (c *pdfaCheck) levelA(cat *Dict, cnum int) {
 	if !cat.Has("StructTreeRoot") {
 		c.add("6.7.3", "tagged", cnum, "level A needs a tagged document: the catalog has no /StructTreeRoot")
 	}
-	if mi := cat.Dict("MarkInfo"); mi == nil || !mi.Bool("Marked", false) {
+	if mi := cat.Dict("MarkInfo"); mi == nil || !mi.BoolOr("Marked", false) {
 		c.add("6.7.2", "markinfo", cnum, "level A needs /MarkInfo with /Marked true")
 	}
-	if l, _ := cat.String("Lang"); l == "" {
+	if l, _ := cat.Text("Lang"); l == "" {
 		c.add("6.7.3", "lang", cnum, "level A needs a natural language: the catalog has no /Lang")
 	}
 }
@@ -155,7 +155,7 @@ func (c *pdfaCheck) iccHeaderCheck(num int, h iccHeader, dict *Dict, clause stri
 		c.add(clause, "iccspace", num, "the ICC profile colour space %q is not allowed", h.Space)
 	}
 	if dict != nil {
-		if n := int(dict.Int("N", 0)); h.Channel > 0 && n != h.Channel {
+		if n := int(dict.IntOr("N", 0)); h.Channel > 0 && n != h.Channel {
 			c.add(clause, "iccn", num, "the profile has %d components but /N is %d", h.Channel, n)
 		}
 	}
@@ -192,7 +192,7 @@ func (c *pdfaCheck) metadata(cat *Dict) {
 		if x.PDFAPart == 0 {
 			c.add("6.6.4", "identification", mnum, "the XMP has no PDF/A identification (pdfaid:part)")
 		} else {
-			c.add("6.6.4", "identification", mnum, "the XMP claims PDF/A-%d%s, not %s", x.PDFAPart, lowerASCIIByte(x.PDFAConformance), c.o.Name())
+			c.add("6.6.4", "identification", mnum, "the XMP claims PDF/A-%d%s, not %s", x.PDFAPart, lowerASCIIByte(x.PDFAConformance), c.o.name())
 		}
 	}
 	c.xmpChecks(x.Raw, mnum)
@@ -232,7 +232,7 @@ func (c *pdfaCheck) optionalContent(cat *Dict) {
 		}
 	}
 	for _, cf := range cfgs {
-		n, ok := cf.String("Name")
+		n, ok := cf.Text("Name")
 		if !ok || len(n) == 0 {
 			c.add("6.9", "ocname", onum, "an optional content configuration has no /Name")
 		} else if names[string(n)] {
@@ -358,7 +358,7 @@ func (c *pdfaCheck) annotation(ad *Dict, num int) {
 	if !pdfaAnnotTypes[string(st)] {
 		c.add("6.3.1", "type", num, "annotation type /%s is not allowed", st)
 	}
-	f := int(ad.Int("F", 0))
+	f := int(ad.IntOr("F", 0))
 	if st != "Popup" && f&4 == 0 {
 		c.add("6.3.2", "print", num, "the annotation lacks the Print flag")
 	}
@@ -475,10 +475,10 @@ func (c *pdfaCheck) fileSpec(o Object, num int) {
 	if rel, _ := fs.Name("AFRelationship"); !pdfaAFRelationships[string(rel)] {
 		c.add("6.8", "afrelationship", num, "the file specification has no valid /AFRelationship")
 	}
-	if _, ok := fs.String("F"); !ok {
+	if _, ok := fs.Text("F"); !ok {
 		c.add("6.8", "f", num, "the file specification has no /F")
 	}
-	if _, ok := fs.String("UF"); !ok {
+	if _, ok := fs.Text("UF"); !ok {
 		c.add("6.8", "uf", num, "the file specification has no /UF")
 	}
 	if ef := fs.Dict("EF"); ef != nil {

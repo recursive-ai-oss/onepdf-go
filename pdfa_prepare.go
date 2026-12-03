@@ -8,7 +8,7 @@ import (
 )
 
 // pdfaRun is PreparePDFA (prep set) and CheckPDFA: prepare, when asked, then check.
-func (d *Document) pdfaRun(ctx context.Context, o PDFAOptions, prep, dropEnc, saving bool) ([]PDFAViolation, error) {
+func (d *Document) pdfaRun(ctx context.Context, o pdfaConfig, prep, dropEnc, saving bool) ([]PDFAViolation, error) {
 	if prep {
 		if err := d.pdfaPrepare(ctx, o); err != nil {
 			return nil, err
@@ -19,7 +19,7 @@ func (d *Document) pdfaRun(ctx context.Context, o PDFAOptions, prep, dropEnc, sa
 
 // pdfaPrepare makes the repairs that need no judgement, in an order that lets each see the one before:
 // fonts first (they decide what the check can accept), then colour, annotations, metadata and the language.
-func (d *Document) pdfaPrepare(ctx context.Context, o PDFAOptions) error {
+func (d *Document) pdfaPrepare(ctx context.Context, o pdfaConfig) error {
 	generated, err := d.pdfaAnnotations(ctx)
 	if err != nil {
 		return err
@@ -36,7 +36,7 @@ func (d *Document) pdfaPrepare(ctx context.Context, o PDFAOptions) error {
 	if o.Conformance == PDFAConformanceA {
 		cat := d.Catalog()
 		if cat != nil && !cat.Has("Lang") && o.Language != "" {
-			if err := cat.Put("Lang", TextString(o.Language)); err != nil {
+			if err := cat.Set("Lang", TextString(o.Language)); err != nil {
 				return err
 			}
 		}
@@ -46,7 +46,7 @@ func (d *Document) pdfaPrepare(ctx context.Context, o PDFAOptions) error {
 
 // pdfaFonts embeds provider subsets: into the standard fonts the library added (unless NoLibraryFonts) and,
 // when asked, into every font without a program. A font no face fits stays unembedded and the check says so.
-func (d *Document) pdfaFonts(ctx context.Context, o PDFAOptions, generated map[int]bool) error {
+func (d *Document) pdfaFonts(ctx context.Context, o pdfaConfig, generated map[int]bool) error {
 	if o.EmbedSubstituteFonts {
 		if err := d.pdfaStdWidths(nil); err != nil {
 			return err
@@ -80,7 +80,7 @@ func (d *Document) pdfaFonts(ctx context.Context, o PDFAOptions, generated map[i
 	if err := d.pdfaStdWidths(only); err != nil {
 		return err
 	}
-	_, err := d.EmbedSubstituteFontsContext(ctx, func(c *substituteConfig) { c.only = only })
+	_, err := d.EmbedSubstituteFontsContext(ctx, substituteOpt(func(c *substituteConfig) { c.only = only }))
 	return pdfaFontErr(err)
 }
 
@@ -137,15 +137,15 @@ func (d *Document) pdfaStdWidths(only map[int]bool) error {
 					w = face.ByCode[c]
 				}
 			}
-			ws.Add(numObject(w))
+			ws.Append(numObject(w))
 		}
-		if err := f.Put("FirstChar", Int(32)); err != nil {
+		if err := f.Set("FirstChar", Int(32)); err != nil {
 			return err
 		}
-		if err := f.Put("LastChar", Int(255)); err != nil {
+		if err := f.Set("LastChar", Int(255)); err != nil {
 			return err
 		}
-		if err := f.Put("Widths", ws); err != nil {
+		if err := f.Set("Widths", ws); err != nil {
 			return err
 		}
 	}
@@ -182,7 +182,7 @@ func (d *Document) pdfaIntent() error {
 func (d *Document) pdfaAddIntent(profile []byte, n int, condition string) error {
 	cat := d.Catalog()
 	ps := NewStream(NewDict(), nil)
-	ps.dict.Set("N", Int(n))
+	ps.dict.set("N", Int(n))
 	if err := ps.SetData(profile, true); err != nil {
 		return err
 	}
@@ -191,25 +191,25 @@ func (d *Document) pdfaAddIntent(profile []byte, n int, condition string) error 
 		return err
 	}
 	oi := NewDict()
-	oi.Set("Type", Name("OutputIntent"))
-	oi.Set("S", Name("GTS_PDFA1"))
-	oi.Set("OutputConditionIdentifier", String(condition))
-	oi.Set("Info", String(condition))
-	oi.Set("DestOutputProfile", pref)
+	oi.set("Type", Name("OutputIntent"))
+	oi.set("S", Name("GTS_PDFA1"))
+	oi.set("OutputConditionIdentifier", String(condition))
+	oi.set("Info", String(condition))
+	oi.set("DestOutputProfile", pref)
 	oref, err := d.AddObject(oi)
 	if err != nil {
 		return err
 	}
 	if arr := cat.Array("OutputIntents"); arr != nil {
-		return arr.Add(oref)
+		return arr.Append(oref)
 	}
 	a := NewArray(oref)
-	return cat.Put("OutputIntents", a)
+	return cat.Set("OutputIntents", a)
 }
 
 // pdfaMetadata writes the XMP packet from the Info dictionary, except when the file already carries a
 // well-formed packet that claims this flavour (6.6.2.3, 6.6.4).
-func (d *Document) pdfaMetadata(o PDFAOptions) error {
+func (d *Document) pdfaMetadata(o pdfaConfig) error {
 	if cat := d.Catalog(); cat != nil && cat.Has("Metadata") && d.XMP() == nil {
 		return nil // a packet that exists but cannot be read is a finding, never replaced by one built from Info
 	}
@@ -249,15 +249,15 @@ func (d *Document) pdfaAnnotations(ctx context.Context) (map[int]bool, error) {
 				continue
 			}
 			st, _ := ad.Name("Subtype")
-			if st != "Popup" && ad.Int("F", 0)&4 == 0 {
-				if err := ad.Put("F", Int(ad.Int("F", 0)|4)); err != nil {
+			if st != "Popup" && ad.IntOr("F", 0)&4 == 0 {
+				if err := ad.Set("F", Int(ad.IntOr("F", 0)|4)); err != nil {
 					return generated, err
 				}
 			}
 			if ap := ad.Dict("AP"); ap != nil {
 				for _, k := range ap.Keys() {
 					if k != "N" {
-						if err := ap.Remove(k); err != nil {
+						if err := ap.Delete(k); err != nil {
 							return generated, err
 						}
 					}
@@ -273,7 +273,7 @@ func (d *Document) pdfaAnnotations(ctx context.Context) (map[int]bool, error) {
 			if in == nil {
 				in = newInterp(d, nil, nil, newInterpConfig(nil))
 			}
-			s, _, ok := in.generateAppearance(p, ad, string(st), device.Rect{X0: r.Left, Y0: r.Bottom, X1: r.Right, Y1: r.Top})
+			s, _, ok := in.generateAppearance(p, ad, string(st), device.Rect(r))
 			if !ok {
 				continue
 			}
@@ -284,11 +284,11 @@ func (d *Document) pdfaAnnotations(ctx context.Context) (map[int]bool, error) {
 			ap := ad.Dict("AP")
 			if ap == nil {
 				ap = NewDict()
-				ap.Set("N", ref)
-				if err := ad.Put("AP", ap); err != nil {
+				ap.set("N", ref)
+				if err := ad.Set("AP", ap); err != nil {
 					return generated, err
 				}
-			} else if err := ap.Put("N", ref); err != nil {
+			} else if err := ap.Set("N", ref); err != nil {
 				return generated, err
 			}
 		}

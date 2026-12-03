@@ -108,10 +108,10 @@ func (h *standardHandler) readParams(d *Document, enc *Dict) (*encParams, error)
 	if !enc.Has("V") || !enc.Has("R") || !enc.Has("P") {
 		return nil, &encryptionError{"the /Encrypt dictionary lacks /V, /R or /P"}
 	}
-	p.v, p.r = int(clampInt32(enc.Int("V", 0))), int(clampInt32(enc.Int("R", 0)))
-	p.p = int32(uint32(enc.Int("P", 0)))
+	p.v, p.r = int(clampInt32(enc.IntOr("V", 0))), int(clampInt32(enc.IntOr("R", 0)))
+	p.p = int32(uint32(enc.IntOr("P", 0)))
 	str := func(k string) []byte {
-		s, _ := enc.String(k)
+		s, _ := enc.Text(k)
 		return []byte(s)
 	}
 	p.o, p.u, p.oe, p.ue, p.perms = str("O"), str("U"), str("OE"), str("UE"), str("Perms")
@@ -132,7 +132,7 @@ func (h *standardHandler) readParams(d *Document, enc *Dict) (*encParams, error)
 		return nil, &encryptionError{fmt.Sprintf("encryption revision %d does not go with version %d", p.r, p.v)}
 	}
 	if p.v >= 4 {
-		p.encMeta = enc.Bool("EncryptMetadata", true)
+		p.encMeta = enc.BoolOr("EncryptMetadata", true)
 		if err := h.readCryptFilters(enc, p); err != nil {
 			return nil, err
 		}
@@ -153,7 +153,7 @@ func (h *standardHandler) readParams(d *Document, enc *Dict) (*encParams, error)
 	case 1:
 		p.keyLen = 5
 	case 2:
-		bits := enc.Int("Length", 40)
+		bits := enc.IntOr("Length", 40)
 		if bits < 40 || bits > 128 || bits%8 != 0 {
 			return nil, &encryptionError{fmt.Sprintf("unusable key length %d", bits)}
 		}
@@ -161,7 +161,7 @@ func (h *standardHandler) readParams(d *Document, enc *Dict) (*encParams, error)
 	default: // 4
 		p.keyLen = 16
 		if enc.Has("Length") {
-			if bits := enc.Int("Length", 128); bits >= 40 && bits <= 128 && bits%8 == 0 {
+			if bits := enc.IntOr("Length", 128); bits >= 40 && bits <= 128 && bits%8 == 0 {
 				p.keyLen = int(bits / 8)
 			}
 		} else if l := h.cfLength(enc); l >= 5 {
@@ -186,7 +186,7 @@ func (h *standardHandler) cfLength(enc *Dict) int {
 	if e == nil {
 		return 0
 	}
-	l := int(clampInt32(e.Int("Length", 0)))
+	l := int(clampInt32(e.IntOr("Length", 0)))
 	if l >= 40 {
 		l /= 8
 	}
@@ -290,7 +290,7 @@ func authenticateWith(p *encParams, pw string) ([]byte, Access, error) {
 			}
 		}
 	}
-	return nil, AccessNone, &passwordError{"the password does not open the document"}
+	return nil, AccessNone, &PasswordError{Required: pw == ""}
 }
 
 // latin1 converts to one byte per character; a character beyond Latin-1
@@ -404,7 +404,7 @@ func authenticateV5(p *encParams, pw []byte) ([]byte, Access, error) {
 		}
 		return fileKeyV5(hash(pw, o[40:48], u), p.oe), AccessOwner, nil
 	}
-	return nil, AccessNone, &passwordError{"the password does not open the document"}
+	return nil, AccessNone, &PasswordError{Required: len(pw) == 0}
 }
 
 // fileKeyV5 decrypts the 32-byte wrapped key with AES-256 in CBC mode, no padding, zero IV.

@@ -41,7 +41,7 @@ func pageopsAncestorHas(d *Dict, key string) bool {
 }
 
 func pageopsRectArray(r Rect) *Array {
-	return NewArray(numObject(r.Left), numObject(r.Bottom), numObject(r.Right), numObject(r.Top))
+	return NewArray(numObject(r.X0), numObject(r.Y0), numObject(r.X1), numObject(r.Y1))
 }
 
 // normalRect orders the corners of r; it fails for a rectangle that is not finite or has no area.
@@ -49,13 +49,13 @@ func normalRect(r Rect) (Rect, error) {
 	if !r.IsFinite() {
 		return r, argErr("a page box needs four finite numbers")
 	}
-	if r.Left > r.Right {
-		r.Left, r.Right = r.Right, r.Left
+	if r.X0 > r.X1 {
+		r.X0, r.X1 = r.X1, r.X0
 	}
-	if r.Bottom > r.Top {
-		r.Bottom, r.Top = r.Top, r.Bottom
+	if r.Y0 > r.Y1 {
+		r.Y0, r.Y1 = r.Y1, r.Y0
 	}
-	if !(r.Right > r.Left) || !(r.Top > r.Bottom) {
+	if !(r.X1 > r.X0) || !(r.Y1 > r.Y0) {
 		return r, argErr("a page box needs an area")
 	}
 	return r, nil
@@ -69,14 +69,14 @@ func (p *Page) SetBox(b PageBox, r Rect) error {
 	if err := p.pageopsEditable(); err != nil {
 		return err
 	}
-	if b < CropBox || b > ArtBox {
-		return argErr("unknown page box %d", int(b))
+	if !knownBox(b) {
+		return argErr("unknown page box %q", string(b))
 	}
 	r, err := normalRect(r)
 	if err != nil {
 		return err
 	}
-	if err := p.dict.Put(b.String(), pageopsRectArray(r)); err != nil {
+	if err := p.dict.Set(b.String(), pageopsRectArray(r)); err != nil {
 		return err
 	}
 	if b == MediaBox {
@@ -89,12 +89,12 @@ func (p *Page) SetBox(b PageBox, r Rect) error {
 			if !ok {
 				continue
 			}
-			if c, ok := ob.Intersect(r); !ok {
-				if err := p.dict.Remove(o.String()); err != nil {
+			if c, ok := rectOverlap(ob, r); !ok {
+				if err := p.dict.Delete(o.String()); err != nil {
 					return err
 				}
 			} else if c != ob {
-				if err := p.dict.Put(o.String(), pageopsRectArray(c)); err != nil {
+				if err := p.dict.Set(o.String(), pageopsRectArray(c)); err != nil {
 					return err
 				}
 			}
@@ -116,18 +116,18 @@ func (p *Page) ClearBox(b PageBox) error {
 		return argErr("the media box cannot be cleared")
 	case CropBox:
 		if pageopsAncestorHas(p.dict, "CropBox") {
-			if err := p.dict.Put("CropBox", pageopsRectArray(p.MediaBox())); err != nil {
+			if err := p.dict.Set("CropBox", pageopsRectArray(p.MediaBox())); err != nil {
 				return err
 			}
-		} else if err := p.dict.Remove("CropBox"); err != nil {
+		} else if err := p.dict.Delete("CropBox"); err != nil {
 			return err
 		}
 	case BleedBox, TrimBox, ArtBox:
-		if err := p.dict.Remove(b.String()); err != nil {
+		if err := p.dict.Delete(b.String()); err != nil {
 			return err
 		}
 	default:
-		return argErr("unknown page box %d", int(b))
+		return argErr("unknown page box %q", string(b))
 	}
 	p.pageopsRefresh()
 	return nil
@@ -143,7 +143,7 @@ func (p *Page) SetRotate(degrees int) error {
 	if !ok {
 		return argErr("rotation %d is not a multiple of 90", degrees)
 	}
-	if err := p.dict.Put("Rotate", Int(deg)); err != nil {
+	if err := p.dict.Set("Rotate", Int(deg)); err != nil {
 		return err
 	}
 	p.pageopsRefresh()
@@ -157,10 +157,10 @@ func (p *Page) ClearRotate() error {
 		return err
 	}
 	if pageopsAncestorHas(p.dict, "Rotate") {
-		if err := p.dict.Put("Rotate", Int(0)); err != nil {
+		if err := p.dict.Set("Rotate", Int(0)); err != nil {
 			return err
 		}
-	} else if err := p.dict.Remove("Rotate"); err != nil {
+	} else if err := p.dict.Delete("Rotate"); err != nil {
 		return err
 	}
 	p.pageopsRefresh()
@@ -187,7 +187,7 @@ func (p *Page) SetUserUnit(u float64) error {
 	if !(u > 0) || math.IsInf(u, 0) {
 		return argErr("a user unit must be finite and positive")
 	}
-	if err := p.dict.Put("UserUnit", numObject(u)); err != nil {
+	if err := p.dict.Set("UserUnit", numObject(u)); err != nil {
 		return err
 	}
 	if err := p.doc.pageopsRaiseVersion("1.6"); err != nil {
@@ -202,7 +202,7 @@ func (p *Page) ClearUserUnit() error {
 	if err := p.pageopsEditable(); err != nil {
 		return err
 	}
-	if err := p.dict.Remove("UserUnit"); err != nil {
+	if err := p.dict.Delete("UserUnit"); err != nil {
 		return err
 	}
 	p.pageopsRefresh()
@@ -220,22 +220,22 @@ func boxColorEntry(c BoxColor) (*Dict, error) {
 		return nil, argErr("a box line width must be finite and not negative")
 	}
 	e := NewDict()
-	e.Set("C", NewArray(numObject(c.R), numObject(c.G), numObject(c.B)))
-	e.Set("W", numObject(c.LineWidth))
+	e.set("C", NewArray(numObject(c.R), numObject(c.G), numObject(c.B)))
+	e.set("W", numObject(c.LineWidth))
 	if c.Style == BoxDashed {
-		e.Set("S", Name("D"))
+		e.set("S", Name("D"))
 		dash := NewArray()
 		for _, v := range c.Dash {
 			if !(v >= 0) || math.IsInf(v, 0) {
 				return nil, argErr("a dash length must be finite and not negative")
 			}
-			dash.Append(numObject(v))
+			dash.push(numObject(v))
 		}
 		if dash.Len() > 0 {
-			e.Set("D", dash)
+			e.set("D", dash)
 		}
 	} else {
-		e.Set("S", Name("S"))
+		e.set("S", Name("S"))
 	}
 	return e, nil
 }
@@ -255,12 +255,12 @@ func (p *Page) SetBoxColor(b PageBox, c BoxColor) error {
 	}
 	info := p.dict.Dict("BoxColorInfo")
 	if info == nil {
-		if err := p.dict.Put("BoxColorInfo", NewDict()); err != nil {
+		if err := p.dict.Set("BoxColorInfo", NewDict()); err != nil {
 			return err
 		}
 		info = p.dict.Dict("BoxColorInfo")
 	}
-	if err := info.Put(b.String(), e); err != nil {
+	if err := info.Set(b.String(), e); err != nil {
 		return err
 	}
 	p.pageopsRefresh()
@@ -273,7 +273,7 @@ func (p *Page) ClearBoxColor(b PageBox) error {
 		return err
 	}
 	if info := p.dict.Dict("BoxColorInfo"); info != nil {
-		if err := info.Remove(b.String()); err != nil {
+		if err := info.Delete(b.String()); err != nil {
 			return err
 		}
 	}
@@ -293,15 +293,6 @@ func (d *Document) RotatePage(index, degrees int) error {
 		return argErr("rotation %d is not a multiple of 90", degrees)
 	}
 	return p.SetRotate(p.Rotate() + degrees%360)
-}
-
-// SetPageRotation sets the rotation of the page at index (see Page.SetRotate).
-func (d *Document) SetPageRotation(index, degrees int) error {
-	p, err := d.pageopsPage(index)
-	if err != nil {
-		return err
-	}
-	return p.SetRotate(degrees)
 }
 
 func (d *Document) pageopsPage(index int) (*Page, error) {
@@ -329,7 +320,7 @@ func pageopsMarginsValid(m PrintMargins) bool {
 }
 
 func pageopsGrow(m PrintMargins, r Rect) Rect {
-	return Rect{r.Left - m.Left, r.Bottom - m.Bottom, r.Right + m.Right, r.Top + m.Top}
+	return Rect{X0: r.X0 - m.Left, Y0: r.Y0 - m.Bottom, X1: r.X1 + m.Right, Y1: r.Y1 + m.Top}
 }
 
 func (m *PrinterMarks) check(slug PrintMargins) error {
@@ -380,13 +371,13 @@ func (p *Page) pageopsApplyGeometry(trim Rect, bleed, slug PrintMargins, marks *
 	trim, _ = normalRect(trim)
 	bl := pageopsGrow(bleed, trim)
 	media := pageopsGrow(slug, bl)
-	if err := p.dict.Put("MediaBox", pageopsRectArray(media)); err != nil {
+	if err := p.dict.Set("MediaBox", pageopsRectArray(media)); err != nil {
 		return err
 	}
-	if err := p.dict.Put("BleedBox", pageopsRectArray(bl)); err != nil {
+	if err := p.dict.Set("BleedBox", pageopsRectArray(bl)); err != nil {
 		return err
 	}
-	if err := p.dict.Put("TrimBox", pageopsRectArray(trim)); err != nil {
+	if err := p.dict.Set("TrimBox", pageopsRectArray(trim)); err != nil {
 		return err
 	}
 	p.pageopsRefresh()
@@ -447,13 +438,13 @@ func (p *Page) pageopsDrawMarks(trim, bl Rect, m PrinterMarks) error {
 		} else {
 			cp = NewDict()
 		}
-		if err := p.dict.Put("Resources", cp); err != nil {
+		if err := p.dict.Set("Resources", cp); err != nil {
 			return err
 		}
 		res = p.dict.Dict("Resources")
 	}
 	if res.Dict("ColorSpace") == nil {
-		if err := res.Put("ColorSpace", NewDict()); err != nil {
+		if err := res.Set("ColorSpace", NewDict()); err != nil {
 			return err
 		}
 	}
@@ -463,35 +454,35 @@ func (p *Page) pageopsDrawMarks(trim, bl Rect, m PrinterMarks) error {
 		name = "RegAll" + strconv.Itoa(k)
 	}
 	fn := NewDict()
-	fn.Set("FunctionType", Int(2))
-	fn.Set("Domain", NewArray(Int(0), Int(1)))
-	fn.Set("C0", NewArray(Int(1)))
-	fn.Set("C1", NewArray(Int(0)))
-	fn.Set("N", Int(1))
-	if err := cs.Put(name, NewArray(Name("Separation"), Name("All"), Name("DeviceGray"), fn)); err != nil {
+	fn.set("FunctionType", Int(2))
+	fn.set("Domain", NewArray(Int(0), Int(1)))
+	fn.set("C0", NewArray(Int(1)))
+	fn.set("C1", NewArray(Int(0)))
+	fn.set("N", Int(1))
+	if err := cs.Set(name, NewArray(Name("Separation"), Name("All"), Name("DeviceGray"), fn)); err != nil {
 		return err
 	}
 	b.WriteString("/Artifact <</Type /Page>> BDC\n/" + name + " CS /" + name + " cs 1 SCN 1 scn\n")
 	b.WriteString(num(m.LineWidth) + " w\n")
 	if m.Crop {
 		o, l := m.Offset, m.Length
-		for _, x := range [...]struct{ t, edge, dir float64 }{{trim.Left, bl.Left, -1}, {trim.Right, bl.Right, 1}} {
-			for _, y := range [...]float64{trim.Bottom, trim.Top} {
+		for _, x := range [...]struct{ t, edge, dir float64 }{{trim.X0, bl.X0, -1}, {trim.X1, bl.X1, 1}} {
+			for _, y := range [...]float64{trim.Y0, trim.Y1} {
 				line(x.edge+float64(x.dir*o), y, x.edge+float64(x.dir*(o+l)), y)
 			}
 		}
-		for _, y := range [...]struct{ t, edge, dir float64 }{{trim.Bottom, bl.Bottom, -1}, {trim.Top, bl.Top, 1}} {
-			for _, x := range [...]float64{trim.Left, trim.Right} {
+		for _, y := range [...]struct{ t, edge, dir float64 }{{trim.Y0, bl.Y0, -1}, {trim.Y1, bl.Y1, 1}} {
+			for _, x := range [...]float64{trim.X0, trim.X1} {
 				line(x, y.edge+float64(y.dir*o), x, y.edge+float64(y.dir*(o+l)))
 			}
 		}
 	}
 	if m.Registration {
 		r := float64(m.Circle / 2)
-		cx, cy := (trim.Left+trim.Right)/2, (trim.Bottom+trim.Top)/2
+		cx, cy := (trim.X0+trim.X1)/2, (trim.Y0+trim.Y1)/2
 		centres := [...][2]float64{
-			{bl.Left - m.Offset - r, cy}, {bl.Right + m.Offset + r, cy},
-			{cx, bl.Bottom - m.Offset - r}, {cx, bl.Top + m.Offset + r},
+			{bl.X0 - m.Offset - r, cy}, {bl.X1 + m.Offset + r, cy},
+			{cx, bl.Y0 - m.Offset - r}, {cx, bl.Y1 + m.Offset + r},
 		}
 		const k = 0.5522847498
 		for _, c := range centres {
@@ -528,16 +519,16 @@ func (p *Page) pageopsDrawMarks(trim, bl Rect, m PrinterMarks) error {
 	case Ref:
 		if arr, ok := d.Resolve(c).(*Array); ok {
 			for i := 0; i < arr.Len(); i++ {
-				out.Append(arr.Raw(i))
+				out.push(arr.Raw(i))
 			}
 		} else {
-			out.Append(c)
+			out.push(c)
 		}
 	case *Array:
 		for i := 0; i < c.Len(); i++ {
-			out.Append(c.Raw(i))
+			out.push(c.Raw(i))
 		}
 	}
-	out.Append(mkRef)
-	return p.dict.Put("Contents", out)
+	out.push(mkRef)
+	return p.dict.Set("Contents", out)
 }

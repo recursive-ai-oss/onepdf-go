@@ -66,10 +66,10 @@ func (d *Document) PageLabels() *PageLabels {
 				r.Style = LabelStyle(n[0])
 			}
 		}
-		if s, ok := e.String("P"); ok {
+		if s, ok := e.Text("P"); ok {
 			r.Prefix = s.Text()
 		}
-		if st := e.Int("St", 1); st >= 1 && st <= 1<<30 {
+		if st := e.IntOr("St", 1); st >= 1 && st <= 1<<30 {
 			r.Start = int(st)
 		}
 		seen[int(k)] = true

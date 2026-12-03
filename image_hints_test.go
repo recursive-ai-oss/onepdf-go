@@ -60,7 +60,7 @@ func TestDecoderContextAndTarget(t *testing.T) {
 	cd := &ctxDecoder{out: &DecodedImage{Width: 2, Height: 1, Components: 3, BitsPerComponent: 8, Samples: []byte{1, 2, 3, 4, 5, 6}}}
 	doc := decoderDoc(t, "DCTDecode", cd)
 	d := imgDict(8, 4, 8, Name("DeviceRGB"), map[string]Object{"Filter": Name("DCTDecode")})
-	s := doc.NewInlineImage(d, []byte("jpeg"))
+	s := newInline(doc, d, []byte("jpeg"))
 	ctx := context.WithValue(context.Background(), key{}, 1)
 	img, err := s.DecodeImageContext(ctx, ImageOptions{TargetWidth: 2, TargetHeight: 1})
 	if err != nil {
@@ -86,7 +86,7 @@ func TestDecoderCancelled(t *testing.T) {
 	calls := 0
 	doc := decoderDoc(t, "DCTDecode", plainDecoder{&calls})
 	d := imgDict(1, 1, 8, Name("DeviceRGB"), map[string]Object{"Filter": Name("DCTDecode")})
-	s := doc.NewInlineImage(d, []byte("jpeg"))
+	s := newInline(doc, d, []byte("jpeg"))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, err := s.DecodeImageContext(ctx, ImageOptions{}); !errors.Is(err, context.Canceled) {
@@ -112,7 +112,7 @@ func TestDecoderCancelled(t *testing.T) {
 
 func TestStreamDecodeContext(t *testing.T) {
 	d := NewDict()
-	d.Set("Filter", NewArray(Name("ASCIIHexDecode")))
+	d.set("Filter", NewArray(Name("ASCIIHexDecode")))
 	s := NewStream(d, []byte("48656C6C6F>"))
 	got, err := s.DecodeContext(context.Background())
 	if err != nil || string(got) != "Hello" {
@@ -166,13 +166,13 @@ func TestDecoderColorSpace(t *testing.T) {
 		return &DecodedImage{Width: 1, Height: 1, Components: 3, BitsPerComponent: 8, Samples: []byte{10, 20, 30}, Space: &sp}, nil
 	})
 	doc := decoderDoc(t, "JPXDecode", dec)
-	s := doc.NewInlineImage(imgDict(1, 1, 0, nil, map[string]Object{"Filter": Name("JPXDecode")}), []byte("jp2"))
+	s := newInline(doc, imgDict(1, 1, 0, nil, map[string]Object{"Filter": Name("JPXDecode")}), []byte("jp2"))
 	img := mustImage(t, s, ImageOptions{})
 	if img.Kind != ImageDecoded || img.Space.Family != "ICCBased" || !bytes.Equal(img.Samples, []byte{10, 20, 30}) {
 		t.Fatalf("codestream space: %+v", img)
 	}
 	// A /ColorSpace in the dictionary wins.
-	s = doc.NewInlineImage(imgDict(1, 1, 0, Name("DeviceRGB"), map[string]Object{"Filter": Name("JPXDecode")}), []byte("jp2"))
+	s = newInline(doc, imgDict(1, 1, 0, Name("DeviceRGB"), map[string]Object{"Filter": Name("JPXDecode")}), []byte("jp2"))
 	if img := mustImage(t, s, ImageOptions{}); img.Space.Family != "DeviceRGB" {
 		t.Fatalf("dictionary space: %+v", img.Space)
 	}
@@ -182,7 +182,7 @@ func TestDecoderColorSpace(t *testing.T) {
 		return &DecodedImage{Width: 1, Height: 1, Components: 3, BitsPerComponent: 8, Samples: []byte{1, 2, 3}, Space: &one}, nil
 	})
 	doc = decoderDoc(t, "JPXDecode", bad)
-	s = doc.NewInlineImage(imgDict(1, 1, 0, nil, map[string]Object{"Filter": Name("JPXDecode")}), []byte("jp2"))
+	s = newInline(doc, imgDict(1, 1, 0, nil, map[string]Object{"Filter": Name("JPXDecode")}), []byte("jp2"))
 	if img := mustImage(t, s, ImageOptions{}); img.Kind != ImageDecoded || img.Space.Family != "DeviceRGB" {
 		t.Fatalf("mismatched space: %+v", img)
 	}

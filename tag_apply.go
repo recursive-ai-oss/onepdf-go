@@ -61,7 +61,7 @@ func (d *Document) ApplyTagsContext(ctx context.Context, plan *TagPlan) (*TagRes
 		return nil, err
 	}
 	// Phase one: read every page. Nothing changes until all of them have been read.
-	n := d.NumPages()
+	n := d.numPages()
 	units := make([]*tagUnit, n)
 	for i := 0; i < n; i++ {
 		if err := ctx.Err(); err != nil {
@@ -116,10 +116,10 @@ func (d *Document) tagCheckOps(u *tagUnit) error {
 // tagCheckUntagged refuses a document that has tags or marked content with identifiers.
 func (d *Document) tagCheckUntagged() error {
 	cat := d.Catalog()
-	if cat != nil && (cat.Has("StructTreeRoot") || cat.Dict("MarkInfo").Bool("Marked", false)) {
+	if cat != nil && (cat.Has("StructTreeRoot") || cat.Dict("MarkInfo").BoolOr("Marked", false)) {
 		return tagErr(TagAlreadyTagged, -1, "the document is tagged already; RemoveTags first")
 	}
-	for i := 0; i < d.NumPages(); i++ {
+	for i := 0; i < d.numPages(); i++ {
 		p, err := d.Page(i)
 		if err != nil {
 			continue
@@ -167,13 +167,13 @@ func (d *Document) tagResolve(plan *TagPlan) (map[int]*tagPageClaims, []string, 
 				return tagErr(TagForeignContent, page, "the extraction is from another document or kept no glyphs")
 			}
 		}
-		if page < 0 || page >= d.NumPages() {
+		if page < 0 || page >= d.numPages() {
 			return tagErr(TagForeignContent, page, "the page does not exist")
 		}
 		pc := pageClaims(page)
 		switch c.kind {
 		case tagKGraphics:
-			r := device.Rect{X0: c.rect.Left - 1, Y0: c.rect.Bottom - 1, X1: c.rect.Right + 1, Y1: c.rect.Top + 1}
+			r := device.Rect{X0: c.rect.X0 - 1, Y0: c.rect.Y0 - 1, X1: c.rect.X1 + 1, Y1: c.rect.Y1 + 1}
 			pc.areas = append(pc.areas, tagArea{r: r, c: cl})
 		case tagKAnnot:
 			if c.annot.Page.doc != d {
@@ -400,14 +400,14 @@ func (d *Document) tagWrite(plan *TagPlan, claims map[int]*tagPageClaims, units 
 	}
 	if len(plan.top) > 0 {
 		nd := NewDict()
-		nd.Set("Type", Name("StructElem"))
-		nd.Set("S", Name("Document"))
-		nd.Set("P", rootRef)
+		nd.set("Type", Name("StructElem"))
+		nd.set("S", Name("Document"))
+		nd.set("P", rootRef)
 		k := NewArray()
 		for _, t := range plan.top {
-			k.Append(w.refs[t.id])
+			k.push(w.refs[t.id])
 		}
-		nd.Set("K", singleOrArray(k))
+		nd.set("K", singleOrArray(k))
 		if err := d.SetObject(docRef.Number, nd); err != nil {
 			return err
 		}
@@ -442,14 +442,14 @@ func (w *tagOut) page(p *Page, u *tagUnit) error {
 		return err
 	}
 	if res != nil {
-		if err := p.dict.Put("Resources", res); err != nil {
+		if err := p.dict.Set("Resources", res); err != nil {
 			return err
 		}
 	}
 	w.note(u, p.index, Ref{})
 	if hasContent {
 		key := w.nextKey()
-		if err := p.dict.Put("StructParents", Int(key)); err != nil {
+		if err := p.dict.Set("StructParents", Int(key)); err != nil {
 			return err
 		}
 		w.parents[key] = w.mcidArray(u)
@@ -468,7 +468,7 @@ func (w *tagOut) nextKey() int {
 func (w *tagOut) mcidArray(u *tagUnit) Object {
 	arr := NewArray()
 	for range u.nextID {
-		arr.Append(nil)
+		arr.push(nil)
 	}
 	for _, s := range u.seqs {
 		if s.mcid >= 0 && s.owner >= 1 {
@@ -504,14 +504,14 @@ func (w *tagOut) resources(u *tagUnit, base *Dict, page int) (*Dict, error) {
 			if k == "XObject" {
 				continue
 			}
-			nd.Set(k, redCopyRaw(base.Raw(k)))
+			nd.set(k, redCopyRaw(base.Raw(k)))
 		}
 	}
 	xd := NewDict()
 	if base != nil {
 		if old := base.Dict("XObject"); old != nil {
 			for _, k := range old.Keys() {
-				xd.Set(k, redCopyRaw(old.Raw(k)))
+				xd.set(k, redCopyRaw(old.Raw(k)))
 			}
 		}
 	}
@@ -520,9 +520,9 @@ func (w *tagOut) resources(u *tagUnit, base *Dict, page int) (*Dict, error) {
 		if err != nil {
 			return nil, err
 		}
-		xd.Set(x.name, ref)
+		xd.set(x.name, ref)
 	}
-	nd.Set("XObject", xd)
+	nd.set("XObject", xd)
 	return nd, nil
 }
 
@@ -535,7 +535,7 @@ func (w *tagOut) formCopy(u *tagUnit, page int) (Ref, error) {
 		case "Length", "Filter", "DecodeParms", "Resources", "StructParents", "Metadata", "PieceInfo":
 			continue
 		}
-		nd.Set(k, redCopyRaw(src.Raw(k)))
+		nd.set(k, redCopyRaw(src.Raw(k)))
 	}
 	res, err := w.resources(u, src.Dict("Resources"), page)
 	if err != nil {
@@ -543,10 +543,10 @@ func (w *tagOut) formCopy(u *tagUnit, page int) (Ref, error) {
 	}
 	if res == nil {
 		if r := src.Raw("Resources"); r != nil {
-			nd.Set("Resources", redCopyRaw(r))
+			nd.set("Resources", redCopyRaw(r))
 		}
 	} else {
-		nd.Set("Resources", res)
+		nd.set("Resources", res)
 	}
 	hasContent := false
 	for _, s := range u.seqs {
@@ -557,7 +557,7 @@ func (w *tagOut) formCopy(u *tagUnit, page int) (Ref, error) {
 	key := -1
 	if hasContent {
 		key = w.nextKey()
-		nd.Set("StructParents", Int(key))
+		nd.set("StructParents", Int(key))
 	}
 	st := NewStream(nd, nil)
 	if err := st.SetData(u.data, true); err != nil {
@@ -580,36 +580,36 @@ func (w *tagOut) element(e *TagElement, docRef Ref) error {
 	d := w.d
 	// A fresh dictionary: SetObject attaches its nested arrays and dictionaries to the document.
 	nd := NewDict()
-	nd.Set("Type", Name("StructElem"))
-	nd.Set("S", Name(string(e.Role)))
+	nd.set("Type", Name("StructElem"))
+	nd.set("S", Name(string(e.Role)))
 	if e.parent != nil {
-		nd.Set("P", w.refs[e.parent.id])
+		nd.set("P", w.refs[e.parent.id])
 	} else {
-		nd.Set("P", docRef)
+		nd.set("P", docRef)
 	}
 	if e.Alt != "" {
-		nd.Set("Alt", TextString(e.Alt))
+		nd.set("Alt", TextString(e.Alt))
 	}
 	if e.ActualText != "" {
-		nd.Set("ActualText", TextString(e.ActualText))
+		nd.set("ActualText", TextString(e.ActualText))
 	}
 	if e.Lang != "" {
-		nd.Set("Lang", TextString(e.Lang))
+		nd.set("Lang", TextString(e.Lang))
 	}
 	if e.Scope != TagScopeNone || e.RowSpan > 1 || e.ColSpan > 1 {
 		a := NewDict()
-		a.Set("O", Name("Table"))
+		a.set("O", Name("Table"))
 		if e.Scope != TagScopeNone {
-			a.Set("Scope", Name(string(e.Scope)))
+			a.set("Scope", Name(string(e.Scope)))
 		}
 		// A span of 1 is the default (ISO 32000-2 14.8.5.7), so it is not written.
 		if e.RowSpan > 1 {
-			a.Set("RowSpan", Int(e.RowSpan))
+			a.set("RowSpan", Int(e.RowSpan))
 		}
 		if e.ColSpan > 1 {
-			a.Set("ColSpan", Int(e.ColSpan))
+			a.set("ColSpan", Int(e.ColSpan))
 		}
-		nd.Set("A", a)
+		nd.set("A", a)
 	}
 	// The element's page: that of its first sequence, else of its first annotation.
 	seqs := w.byOwner[e.id]
@@ -630,12 +630,12 @@ func (w *tagOut) element(e *TagElement, docRef Ref) error {
 		return p.dict.Ref()
 	}
 	if pg >= 0 {
-		nd.Set("Pg", pageRef(pg))
+		nd.set("Pg", pageRef(pg))
 	}
 	k := NewArray()
 	for ci, c := range e.children {
 		if c.elem != nil {
-			k.Append(w.refs[c.elem.id])
+			k.push(w.refs[c.elem.id])
 			continue
 		}
 		if c.cont.kind == tagKAnnot {
@@ -644,7 +644,7 @@ func (w *tagOut) element(e *TagElement, docRef Ref) error {
 				return err
 			}
 			if ent != nil {
-				k.Append(ent)
+				k.push(ent)
 			}
 			continue
 		}
@@ -653,24 +653,24 @@ func (w *tagOut) element(e *TagElement, docRef Ref) error {
 				continue
 			}
 			if sr.form.IsZero() && sr.page == pg {
-				k.Append(Int(sr.seq.mcid))
+				k.push(Int(sr.seq.mcid))
 				continue
 			}
 			m := NewDict()
-			m.Set("Type", Name("MCR"))
-			m.Set("Pg", pageRef(sr.page))
-			m.Set("MCID", Int(sr.seq.mcid))
+			m.set("Type", Name("MCR"))
+			m.set("Pg", pageRef(sr.page))
+			m.set("MCID", Int(sr.seq.mcid))
 			if !sr.form.IsZero() {
-				m.Set("Stm", sr.form)
+				m.set("Stm", sr.form)
 			}
-			k.Append(m)
+			k.push(m)
 		}
 	}
 	switch k.Len() {
 	case 0:
 		w.res.Warnings = append(w.res.Warnings, "element "+string(e.Role)+" has no content")
 	default:
-		nd.Set("K", singleOrArray(k))
+		nd.set("K", singleOrArray(k))
 	}
 	return d.SetObject(w.refs[e.id].Number, nd)
 }
@@ -702,7 +702,7 @@ func (w *tagOut) objr(e *TagElement, c TagContent, pg Ref) (Object, error) {
 	if _, seen := w.annotKey[a]; !seen {
 		key := w.nextKey()
 		w.annotKey[a] = key
-		if err := a.Put("StructParent", Int(key)); err != nil {
+		if err := a.Set("StructParent", Int(key)); err != nil {
 			return nil, err
 		}
 		w.parents[key] = w.refs[e.id]
@@ -723,15 +723,15 @@ func (w *tagOut) objr(e *TagElement, c TagContent, pg Ref) (Object, error) {
 			}
 		}
 		if text != "" {
-			if err := a.Put("Contents", TextString(text)); err != nil {
+			if err := a.Set("Contents", TextString(text)); err != nil {
 				return nil, err
 			}
 		}
 	}
 	m := NewDict()
-	m.Set("Type", Name("OBJR"))
-	m.Set("Obj", ref)
-	m.Set("Pg", pg)
+	m.set("Type", Name("OBJR"))
+	m.set("Obj", ref)
+	m.set("Pg", pg)
 	return m, nil
 }
 
@@ -739,9 +739,9 @@ func (w *tagOut) objr(e *TagElement, c TagContent, pg Ref) (Object, error) {
 func (w *tagOut) finish(docRef Ref) error {
 	d := w.d
 	root := NewDict()
-	root.Set("Type", Name("StructTreeRoot"))
+	root.set("Type", Name("StructTreeRoot"))
 	if !docRef.IsZero() {
-		root.Set("K", docRef)
+		root.set("K", docRef)
 	}
 	keys := make([]int, 0, len(w.parents))
 	for k := range w.parents {
@@ -750,27 +750,27 @@ func (w *tagOut) finish(docRef Ref) error {
 	sort.Ints(keys)
 	nums := NewArray()
 	for _, k := range keys {
-		nums.Append(Int(k))
-		nums.Append(w.parents[k])
+		nums.push(Int(k))
+		nums.push(w.parents[k])
 	}
 	pt := NewDict()
-	pt.Set("Nums", nums)
-	root.Set("ParentTree", pt)
-	root.Set("ParentTreeNextKey", Int(w.keys))
+	pt.set("Nums", nums)
+	root.set("ParentTree", pt)
+	root.set("ParentTreeNextKey", Int(w.keys))
 	if err := d.SetObject(w.root.Number, root); err != nil {
 		return err
 	}
 	cat := d.Catalog()
-	if err := cat.Put("StructTreeRoot", w.root); err != nil {
+	if err := cat.Set("StructTreeRoot", w.root); err != nil {
 		return err
 	}
 	mi := NewDict()
-	mi.Set("Marked", Bool(true))
-	if err := cat.Put("MarkInfo", mi); err != nil {
+	mi.set("Marked", Bool(true))
+	if err := cat.Set("MarkInfo", mi); err != nil {
 		return err
 	}
 	if w.plan.Language != "" {
-		if err := cat.Put("Lang", TextString(w.plan.Language)); err != nil {
+		if err := cat.Set("Lang", TextString(w.plan.Language)); err != nil {
 			return err
 		}
 	}

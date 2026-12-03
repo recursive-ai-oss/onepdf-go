@@ -89,7 +89,7 @@ func TestObjectCacheBudgetHolds(t *testing.T) {
 	}
 	for i := 10; i < 2010; i++ {
 		o, err := doc.Object(i)
-		if err != nil || o.(*Dict).Int("N", -1) != int64(i) {
+		if err != nil || o.(*Dict).IntOr("N", -1) != int64(i) {
 			t.Fatalf("object %d: %v %v", i, o, err)
 		}
 	}

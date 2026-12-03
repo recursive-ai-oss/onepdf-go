@@ -108,17 +108,27 @@ type ImageDecoders struct {
 // NewImageDecoders returns an empty set.
 func NewImageDecoders() *ImageDecoders { return &ImageDecoders{m: map[string]ImageDecoder{}} }
 
-// DefaultImageDecoders is the set a document uses when it is not opened with
-// WithImageDecoders. It starts empty: onepdf ships no codec, so a program
-// (or the package that provides the codecs) registers them.
-var DefaultImageDecoders = NewImageDecoders()
+var defaultImageDecoders = NewImageDecoders()
 
-// RegisterImageDecoder registers d for filter in DefaultImageDecoders,
+// DefaultImageDecoders returns the set a document uses when it is not opened
+// with WithImageDecoders. It is one set for the process, and it starts empty:
+// onepdf ships no codec, so a program (or the package that provides the codecs)
+// registers them, usually through RegisterImageDecoder. Registering in it
+// affects every document that uses it; for a set of your own use
+// NewImageDecoders or Clone and WithImageDecoders.
+func DefaultImageDecoders() *ImageDecoders { return defaultImageDecoders }
+
+// RegisterImageDecoder registers d for filter in DefaultImageDecoders(),
 // replacing any decoder already there. filter is DCTDecode, JPXDecode or
 // JBIG2Decode (the abbreviation DCT is accepted); any other name returns
 // ErrNotImageCodec. A nil d removes the registration.
+//
+// Like database/sql.Register and image.RegisterFormat, call it from an init
+// function or from main before the first Open: the registry is safe for
+// concurrent use, but a document that has already decoded an image keeps what
+// it decoded, so a later registration does not change it.
 func RegisterImageDecoder(filter string, d ImageDecoder) error {
-	return DefaultImageDecoders.Register(filter, d)
+	return defaultImageDecoders.Register(filter, d)
 }
 
 // Register sets the decoder for filter, replacing any earlier one; a nil
@@ -178,7 +188,7 @@ func (r *ImageDecoders) Clone() *ImageDecoders {
 }
 
 // WithImageDecoders gives the document its own decoder set in place of
-// DefaultImageDecoders, so that a program's choice does not depend on what
+// DefaultImageDecoders(), so that a program's choice does not depend on what
 // else registered globally. The set is used by reference: registering in it
 // later affects the document.
 func WithImageDecoders(set *ImageDecoders) Option {
@@ -190,7 +200,7 @@ func (s *Stream) decoders() *ImageDecoders {
 	if s.doc != nil && s.doc.cfg.decoders != nil {
 		return s.doc.cfg.decoders
 	}
-	return DefaultImageDecoders
+	return defaultImageDecoders
 }
 
 // runDecoder calls d, turning a panic in foreign code into an error. A decoder
@@ -243,7 +253,7 @@ func JPXImageSpace(method int, enumCS uint32, profile []byte, components int) (s
 			return ImageSpace{}, false
 		}
 		dict := NewDict()
-		dict.Set("N", Int(components))
+		dict.set("N", Int(components))
 		sp = deviceSpace("ICCBased", components)
 		sp.Object = NewArray(Name("ICCBased"), NewStream(dict, profile))
 		return sp, true

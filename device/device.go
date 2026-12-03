@@ -3,6 +3,9 @@ package device
 // PageBox names a page boundary.
 type PageBox string
 
+// String returns the boundary's key in the page dictionary, such as "CropBox".
+func (b PageBox) String() string { return string(b) }
+
 // Page boundaries (ISO 32000-2 14.11.2).
 const (
 	MediaBox PageBox = "MediaBox"

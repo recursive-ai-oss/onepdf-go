@@ -18,7 +18,13 @@ const (
 )
 
 // TextJSONOption configures [WriteTextJSON] and [TextJSON].
-type TextJSONOption func(*textJSONConfig)
+type TextJSONOption interface {
+	applyTextJSON(*textJSONConfig)
+}
+
+type textJSONOpt func(*textJSONConfig)
+
+func (f textJSONOpt) applyTextJSON(c *textJSONConfig) { f(c) }
 
 type textJSONConfig struct {
 	glyphs bool
@@ -28,16 +34,20 @@ type textJSONConfig struct {
 // WithJSONGlyphs sets whether the page's "glyphs" array is written. Default
 // true. Without glyphs, each word's glyph indices still refer to the glyph
 // list the page had.
-func WithJSONGlyphs(on bool) TextJSONOption { return func(c *textJSONConfig) { c.glyphs = on } }
+func WithJSONGlyphs(on bool) TextJSONOption {
+	return textJSONOpt(func(c *textJSONConfig) { c.glyphs = on })
+}
 
 // WithJSONIndent writes the JSON indented by two spaces. Default false.
-func WithJSONIndent(on bool) TextJSONOption { return func(c *textJSONConfig) { c.indent = on } }
+func WithJSONIndent() TextJSONOption {
+	return textJSONOpt(func(c *textJSONConfig) { c.indent = true })
+}
 
 // TextJSON returns the extraction JSON of pages (see [WriteTextJSON]).
 func TextJSON(pages []*PageText, opts ...TextJSONOption) []byte {
 	cfg := textJSONConfig{glyphs: true}
 	for _, o := range opts {
-		o(&cfg)
+		o.applyTextJSON(&cfg)
 	}
 	b := jsonBuilder{}
 	b.str(`{"format":"` + TextJSONFormat + `","version":` + strconv.Itoa(TextJSONVersion) + `,"pageCount":` + strconv.Itoa(len(pages)) + `,"pages":[`)

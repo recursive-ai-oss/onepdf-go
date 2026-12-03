@@ -37,8 +37,8 @@ func loadSimpleFont(d *Document, font *Dict, subtype string) (textFont, error) {
 	desc := font.Dict("FontDescriptor")
 	flags := int64(0)
 	if desc != nil {
-		flags = desc.Int("Flags", 0)
-		f.missing = desc.Real("MissingWidth", 0)
+		flags = desc.IntOr("Flags", 0)
+		f.missing = desc.RealOr("MissingWidth", 0)
 	}
 	f.symbolic = flags&4 != 0 && flags&32 == 0
 	f.prog = descriptorProgram(d, desc, f.base)
@@ -53,7 +53,7 @@ func loadSimpleFont(d *Document, font *Dict, subtype string) (textFont, error) {
 
 	if w := font.Array("Widths"); w != nil {
 		f.hasWidths = true
-		f.first = int(font.Int("FirstChar", 0))
+		f.first = int(font.IntOr("FirstChar", 0))
 		f.widths = make([]float64, min(w.Len(), 512))
 		for i := range f.widths {
 			f.widths[i] = w.Real(i, 0)

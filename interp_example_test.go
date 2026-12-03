@@ -94,7 +94,7 @@ func ExampleWithOptionalContent() {
 	}
 	page, _ := doc.Page(0)
 	hide := onepdf.WithOptionalContent(func(group *onepdf.Dict) (visible, decided bool) {
-		name, _ := group.String("Name")
+		name, _ := group.Text("Name")
 		return false, string(name) == "Notes"
 	})
 	list, _ := page.InterpretToList(hide)

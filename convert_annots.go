@@ -24,7 +24,7 @@ func (cv *converter) annotations() (int, error) {
 				continue
 			}
 			st, _ := ad.Name("Subtype")
-			f := int(ad.Int("F", 0))
+			f := int(ad.IntOr("F", 0))
 			bad := !pdfaAnnotTypes[string(st)] || f&(1|2|32|256) != 0
 			// An attachment annotation carries an embedded file: part 2 has no place for it.
 			if st == "FileAttachment" && cv.cfg.opts.part() == 2 {
@@ -152,24 +152,24 @@ func (cv *converter) dropUndrawable() error {
 }
 
 // embeddedFiles removes embedded files in part 2 and completes them in part 3 (6.8).
-func (cv *converter) embeddedFiles(o PDFAOptions, specs []*Dict) (int, error) {
+func (cv *converter) embeddedFiles(o pdfaConfig, specs []*Dict) (int, error) {
 	d := cv.d
 	cat := d.Catalog()
 	if o.part() == 2 {
 		n := 0
 		for _, fs := range specs {
-			fs.Remove("EF")
-			fs.Remove("RF")
+			fs.Delete("EF")
+			fs.Delete("RF")
 			n++
 		}
 		if names := cat.Dict("Names"); names != nil && names.Has("EmbeddedFiles") {
-			names.Remove("EmbeddedFiles")
+			names.Delete("EmbeddedFiles")
 			if names.Len() == 0 {
-				cat.Remove("Names")
+				cat.Delete("Names")
 			}
 		}
 		if cat.Has("AF") {
-			cat.Remove("AF")
+			cat.Delete("AF")
 		}
 		cv.change(ChangeEmbeddedFilesRemoved, n, "embedded files were removed (PDF/A-2 allows none)")
 		return n, nil
@@ -199,37 +199,37 @@ func (cv *converter) embeddedFiles(o PDFAOptions, specs []*Dict) (int, error) {
 	for _, fs := range specs {
 		changed := false
 		put := func(k string, v Object) {
-			fs.Put(k, v)
+			fs.Set(k, v)
 			changed = true
 		}
 		if rel, _ := fs.Name("AFRelationship"); !pdfaAFRelationships[string(rel)] {
 			put("AFRelationship", Name("Unspecified"))
 		}
-		if _, ok := fs.String("F"); !ok {
-			if u, ok := fs.String("UF"); ok {
+		if _, ok := fs.Text("F"); !ok {
+			if u, ok := fs.Text("UF"); ok {
 				put("F", u)
 			} else {
 				put("F", String("attachment"))
 			}
 		}
-		if _, ok := fs.String("UF"); !ok {
-			f, _ := fs.String("F")
+		if _, ok := fs.Text("UF"); !ok {
+			f, _ := fs.Text("F")
 			put("UF", TextString(f.Text()))
 		}
 		if ef := fs.Dict("EF"); ef != nil {
 			if s, _ := ef.Get("F").(*Stream); s != nil {
 				if st, _ := s.dict.Name("Subtype"); st == "" {
-					s.dict.Put("Subtype", Name("application/octet-stream"))
+					s.dict.Set("Subtype", Name("application/octet-stream"))
 					changed = true
 				}
 				pr := s.dict.Dict("Params")
 				if pr == nil {
 					pr = NewDict()
-					s.dict.Put("Params", pr)
+					s.dict.Set("Params", pr)
 					changed = true
 				}
 				if !pr.Has("ModDate") {
-					pr.Put("ModDate", String(date))
+					pr.Set("ModDate", String(date))
 					changed = true
 				}
 			}
@@ -237,12 +237,12 @@ func (cv *converter) embeddedFiles(o PDFAOptions, specs []*Dict) (int, error) {
 		if !listed[fs] {
 			if af == nil {
 				af = NewArray()
-				if err := cat.Put("AF", af); err != nil {
+				if err := cat.Set("AF", af); err != nil {
 					return done, err
 				}
 				af = cat.Array("AF")
 			}
-			if err := af.Add(fs); err != nil {
+			if err := af.Append(fs); err != nil {
 				return done, err
 			}
 			listed[fs] = true
@@ -256,7 +256,7 @@ func (cv *converter) embeddedFiles(o PDFAOptions, specs []*Dict) (int, error) {
 	return done, nil
 }
 
-// syntax makes the repairs that apply with or without ConvertRemoveForbidden: optional content (6.9).
+// syntax makes the repairs that apply with or without WithConvertRemoveForbidden: optional content (6.9).
 func (cv *converter) syntax() error {
 	cat := cv.d.Catalog()
 	oc := cat.Dict("OCProperties")
@@ -277,7 +277,7 @@ func (cv *converter) syntax() error {
 	n := 0
 	names := map[string]bool{}
 	for i, cf := range cfgs {
-		nm, ok := cf.String("Name")
+		nm, ok := cf.Text("Name")
 		base := nm.Text()
 		if !ok || base == "" {
 			base = "Configuration"
@@ -291,11 +291,11 @@ func (cv *converter) syntax() error {
 		}
 		names[name] = true
 		if !ok || name != nm.Text() {
-			cf.Put("Name", TextString(name))
+			cf.Set("Name", TextString(name))
 			n++
 		}
 		if cf.Has("AS") {
-			cf.Remove("AS")
+			cf.Delete("AS")
 			n++
 		}
 	}
@@ -318,11 +318,11 @@ func (cv *converter) syntax() error {
 				continue
 			}
 			if ord == nil {
-				cf.Put("Order", NewArray())
+				cf.Set("Order", NewArray())
 				ord = cf.Array("Order")
 			}
 			for _, r := range missing {
-				ord.Add(r)
+				ord.Append(r)
 			}
 			n++
 		}

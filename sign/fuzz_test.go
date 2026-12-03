@@ -21,9 +21,9 @@ func FuzzVerify(f *testing.F) {
 		if err != nil {
 			return
 		}
-		opts := []Option{WithTrustAnchors(p.root), WithValidationTime(testEpoch)}
-		r1 := Verify(doc, opts...)
-		r2 := Verify(doc, opts...)
+		opts := []VerifyOption{WithTrustAnchors(p.root), WithValidationTime(testEpoch)}
+		r1 := verifyAll(doc, opts...)
+		r2 := verifyAll(doc, opts...)
 		if len(r1.Signatures) != len(r2.Signatures) {
 			t.Fatal("signature count differs between runs")
 		}
@@ -55,7 +55,7 @@ func FuzzFill(f *testing.F) {
 	f.Add([]byte("<>"), int64(0), int64(2), []byte{1})
 	f.Fuzz(func(t *testing.T, file []byte, start, end int64, cmsDER []byte) {
 		mem := &memFile{b: append([]byte(nil), file...)}
-		err := Fill(mem, int64(len(file)), start, end, cmsDER)
+		err := FillHole(mem, int64(len(file)), start, end, cmsDER)
 		if err != nil {
 			if !bytes.Equal(mem.b, file) {
 				t.Fatal("a refused fill wrote bytes")
@@ -86,7 +86,7 @@ func FuzzSign(f *testing.F) {
 			return
 		}
 		var out bytes.Buffer
-		res, err := Sign(doc, &out, cred, WithSigningTime(testEpoch), WithRect(onepdf.Rect{Right: 50, Top: 20}))
+		res, err := Sign(doc, &out, cred, WithSigningTime(testEpoch), WithRect(onepdf.Rect{X1: 50, Y1: 20}))
 		if err != nil {
 			if out.Len() != 0 {
 				t.Fatal("a refused signature wrote bytes")
@@ -100,7 +100,7 @@ func FuzzSign(f *testing.F) {
 		if err != nil {
 			return
 		}
-		for _, v := range Verify(signed, p.opts()...).Signatures {
+		for _, v := range verifyAll(signed, p.opts()...).Signatures {
 			// Signatures that were already in the file may be broken; the new one must hold wherever its range reads.
 			if v.Signature.FieldName() == res.FieldName && v.ByteRange == ByteRangeValid && v.Integrity == CheckInvalid {
 				t.Fatal("a fresh signature fails its integrity check")

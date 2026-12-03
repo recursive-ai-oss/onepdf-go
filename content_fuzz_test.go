@@ -112,7 +112,7 @@ func FuzzBuilderText(f *testing.F) {
 	f.Add("\u65e5\u672c\u8a9e   spaced   \r\n\r\n", 7.0)
 	f.Fuzz(func(t *testing.T, text string, width float64) {
 		d := newCreateDoc(t, 1)
-		fnt, _ := d.AddStandardFont("Helvetica")
+		fnt, _ := d.AddStandardFont(FontHelvetica)
 		pc, _ := d.BeginContent(0, PlaceOver)
 		pc.SetFont(fnt, 10)
 		lines := pc.WrapText(text, width)

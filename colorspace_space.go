@@ -256,7 +256,7 @@ func (in *interp) parseICC(v *Array, canon string, res *Dict, depth int) *colorS
 		return csDeviceRGB
 	}
 	dict := stm.Dict()
-	n := int(dict.Int("N", 0))
+	n := int(dict.IntOr("N", 0))
 	if n != 1 && n != 3 && n != 4 {
 		if alt := dict.Get("Alternate"); alt != nil {
 			if a := in.parseColorSpace(alt, res, depth+1); a != nil && (a.n == 1 || a.n == 3 || a.n == 4) {

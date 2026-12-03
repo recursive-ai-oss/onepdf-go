@@ -73,12 +73,18 @@ type WidthMatchReport struct {
 type widthMatchConfig struct{ tolerance float64 }
 
 // WidthMatchOption configures [Document.MatchEmbeddedFontWidths].
-type WidthMatchOption func(*widthMatchConfig)
+type WidthMatchOption interface {
+	applyWidthMatch(*widthMatchConfig)
+}
+
+type widthMatchOpt func(*widthMatchConfig)
+
+func (f widthMatchOpt) applyWidthMatch(c *widthMatchConfig) { f(c) }
 
 // WithWidthTolerance sets how large a difference between the PDF's width and
 // the program's, in thousandths of an em, is ignored. The default is 0.01.
 func WithWidthTolerance(t float64) WidthMatchOption {
-	return func(c *widthMatchConfig) { c.tolerance = t }
+	return widthMatchOpt(func(c *widthMatchConfig) { c.tolerance = t })
 }
 
 // MatchEmbeddedFontWidths gives the glyphs that pages show, in every embedded
@@ -106,7 +112,7 @@ func (d *Document) MatchEmbeddedFontWidthsContext(ctx context.Context, opts ...W
 	cfg := widthMatchConfig{tolerance: 0.01}
 	for _, o := range opts {
 		if o != nil {
-			o(&cfg)
+			o.applyWidthMatch(&cfg)
 		}
 	}
 	type cand struct {
@@ -260,7 +266,7 @@ func (d *Document) fontMatchWidths(e *WidthMatchEntry, host, desc *Dict, file *S
 		switch k {
 		case "Length", "Filter", "DecodeParms", "DL":
 		default:
-			ns.Dict().Set(k, file.Dict().Raw(k))
+			ns.Dict().set(k, file.Dict().Raw(k))
 		}
 	}
 	if err := ns.SetData(out, true); err != nil {
@@ -272,14 +278,14 @@ func (d *Document) fontMatchWidths(e *WidthMatchEntry, host, desc *Dict, file *S
 	}
 	nd := NewDict()
 	for _, k := range desc.Keys() {
-		nd.Set(k, desc.Raw(k))
+		nd.set(k, desc.Raw(k))
 	}
-	nd.Set("FontFile3", nref)
+	nd.set("FontFile3", nref)
 	dref, err := d.AddObject(nd)
 	if err != nil {
 		return WidthRefused, err.Error()
 	}
-	if err := host.Put("FontDescriptor", dref); err != nil {
+	if err := host.Set("FontDescriptor", dref); err != nil {
 		return WidthRefused, err.Error()
 	}
 	return WidthMatched, ""

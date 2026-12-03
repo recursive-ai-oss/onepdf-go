@@ -25,7 +25,7 @@ func FuzzRedact(f *testing.F) {
 			if err != nil {
 				return nil
 			}
-			if _, err := d.Redact([]RedactRegion{{Page: 0, Rect: NewRect(x0, y0, x1, y1)}}, RedactWithOverlay(RedactOverlay{})); err != nil {
+			if _, err := d.Redact([]RedactRegion{{Page: 0, Rect: NewRect(x0, y0, x1, y1)}}, WithRedactOverlay(RedactOverlay{})); err != nil {
 				return nil
 			}
 			var buf bytes.Buffer

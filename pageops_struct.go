@@ -167,17 +167,17 @@ func (c *pageopsCopier) importStructure() error {
 	droot := cat.Dict("StructTreeRoot")
 	if droot == nil {
 		nd := NewDict()
-		nd.Set("Type", Name("StructTreeRoot"))
-		nd.Set("K", NewArray())
+		nd.set("Type", Name("StructTreeRoot"))
+		nd.set("K", NewArray())
 		pt := NewDict()
-		pt.Set("Nums", NewArray())
-		nd.Set("ParentTree", pt)
-		nd.Set("ParentTreeNextKey", Int(0))
+		pt.set("Nums", NewArray())
+		nd.set("ParentTree", pt)
+		nd.set("ParentTreeNextKey", Int(0))
 		r, err := c.dst.AddObject(nd)
 		if err != nil {
 			return err
 		}
-		if err := cat.Put("StructTreeRoot", r); err != nil {
+		if err := cat.Set("StructTreeRoot", r); err != nil {
 			return err
 		}
 		droot = cat.Dict("StructTreeRoot")
@@ -218,7 +218,7 @@ func (c *pageopsCopier) importStructure() error {
 		if n.parent >= 0 {
 			parent = smap[n.parent]
 		}
-		d.Set("P", parent)
+		d.set("P", parent)
 		var kids []Object
 		var entries []Object
 		single := false
@@ -255,7 +255,7 @@ func (c *pageopsCopier) importStructure() error {
 						if err != nil {
 							return err
 						}
-						cd.Set("Pg", c.pageMap[pg.Ref().Number])
+						cd.set("Pg", c.pageMap[pg.Ref().Number])
 						kids = append(kids, cd)
 					}
 				case "OBJR":
@@ -268,10 +268,10 @@ func (c *pageopsCopier) importStructure() error {
 						continue
 					}
 					od := NewDict()
-					od.Set("Type", Name("OBJR"))
-					od.Set("Obj", ar)
+					od.set("Type", Name("OBJR"))
+					od.set("Obj", ar)
 					if pr, ok := c.annotPage[ar.Number]; ok {
-						od.Set("Pg", pr)
+						od.set("Pg", pr)
 					}
 					kids = append(kids, od)
 				}
@@ -279,9 +279,9 @@ func (c *pageopsCopier) importStructure() error {
 		}
 		switch {
 		case len(kids) == 1 && single:
-			d.Set("K", kids[0])
+			d.set("K", kids[0])
 		case len(kids) > 0:
-			d.Set("K", NewArray(kids...))
+			d.set("K", NewArray(kids...))
 		}
 		if err := c.dst.SetObject(smap[i].Number, d); err != nil {
 			return err
@@ -293,19 +293,19 @@ func (c *pageopsCopier) importStructure() error {
 	case *Array:
 		k = cur
 	case *Dict:
-		if err := droot.Put("K", NewArray(droot.Raw("K"))); err != nil {
+		if err := droot.Set("K", NewArray(droot.Raw("K"))); err != nil {
 			return err
 		}
 		k = droot.Array("K")
 	default:
-		if err := droot.Put("K", NewArray()); err != nil {
+		if err := droot.Set("K", NewArray()); err != nil {
 			return err
 		}
 		k = droot.Array("K")
 	}
 	for _, t := range tops {
 		if nodes[t].keep {
-			if err := k.Add(smap[t]); err != nil {
+			if err := k.Append(smap[t]); err != nil {
 				return err
 			}
 		}
@@ -316,12 +316,12 @@ func (c *pageopsCopier) importStructure() error {
 	c.mergeStructMaps(droot, sroot)
 	mi := cat.Dict("MarkInfo")
 	if mi == nil {
-		if err := cat.Put("MarkInfo", NewDict()); err != nil {
+		if err := cat.Set("MarkInfo", NewDict()); err != nil {
 			return err
 		}
 		mi = cat.Dict("MarkInfo")
 	}
-	return mi.Put("Marked", Bool(true))
+	return mi.Set("Marked", Bool(true))
 }
 
 // structParents maps the source's parent tree entries of the imported pages and annotations into new
@@ -350,7 +350,7 @@ func (c *pageopsCopier) structParents(droot *Dict, nodes []pageopsStructNode, sm
 			next = k + 1
 		}
 	}
-	if n := droot.Int("ParentTreeNextKey", 0); n > next {
+	if n := droot.IntOr("ParentTreeNextKey", 0); n > next {
 		next = n
 	}
 	mapElem := func(o Object) Object {
@@ -363,7 +363,7 @@ func (c *pageopsCopier) structParents(droot *Dict, nodes []pageopsStructNode, sm
 	}
 	var added []entry
 	for _, in := range c.instances {
-		key := int64(in.src.dict.Int("StructParents", -1))
+		key := int64(in.src.dict.IntOr("StructParents", -1))
 		if key < 0 {
 			continue
 		}
@@ -382,7 +382,7 @@ func (c *pageopsCopier) structParents(droot *Dict, nodes []pageopsStructNode, sm
 			if m != nil {
 				hit = true
 			}
-			out.Append(m)
+			out.push(m)
 		}
 		if !hit {
 			continue
@@ -392,7 +392,7 @@ func (c *pageopsCopier) structParents(droot *Dict, nodes []pageopsStructNode, sm
 		if pd == nil {
 			continue
 		}
-		if err := pd.Put("StructParents", Int(next)); err != nil {
+		if err := pd.Set("StructParents", Int(next)); err != nil {
 			return err
 		}
 		added = append(added, entry{next, out})
@@ -417,7 +417,7 @@ func (c *pageopsCopier) structParents(droot *Dict, nodes []pageopsStructNode, sm
 		if ad == nil {
 			continue
 		}
-		if err := ad.Put("StructParent", Int(next)); err != nil {
+		if err := ad.Set("StructParent", Int(next)); err != nil {
 			return err
 		}
 		added = append(added, entry{next, m})
@@ -427,15 +427,15 @@ func (c *pageopsCopier) structParents(droot *Dict, nodes []pageopsStructNode, sm
 	sort.SliceStable(all, func(i, j int) bool { return all[i].key < all[j].key })
 	nums := NewArray()
 	for _, e := range all {
-		nums.Append(Int(e.key))
-		nums.Append(e.v)
+		nums.push(Int(e.key))
+		nums.push(e.v)
 	}
 	pt := NewDict()
-	pt.Set("Nums", nums)
-	if err := droot.Put("ParentTree", pt); err != nil {
+	pt.set("Nums", nums)
+	if err := droot.Set("ParentTree", pt); err != nil {
 		return err
 	}
-	return droot.Put("ParentTreeNextKey", Int(next))
+	return droot.Set("ParentTreeNextKey", Int(next))
 }
 
 // mergeStructMaps adds the source's role and class map entries the target does not have: the target's
@@ -448,7 +448,7 @@ func (c *pageopsCopier) mergeStructMaps(droot, sroot *Dict) {
 		}
 		dm := droot.Dict(key)
 		if dm == nil {
-			if droot.Put(key, NewDict()) != nil {
+			if droot.Set(key, NewDict()) != nil {
 				continue
 			}
 			dm = droot.Dict(key)
@@ -461,7 +461,7 @@ func (c *pageopsCopier) mergeStructMaps(droot, sroot *Dict) {
 			if err != nil || v == nil {
 				continue
 			}
-			_ = dm.Put(k, v)
+			_ = dm.Set(k, v)
 		}
 	}
 }

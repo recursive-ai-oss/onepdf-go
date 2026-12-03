@@ -43,7 +43,7 @@ func (d *Document) tagMCRewrite(data []byte, res *Dict, decide tagMCDecide) ([]b
 			tag, props, named := tagMarkProps(op, res)
 			act := decide(tag, props, named)
 			stack = append(stack, open{idx, act.kind})
-			hasID := props != nil && props.Int("MCID", -1) >= 0
+			hasID := props != nil && props.IntOr("MCID", -1) >= 0
 			switch act.kind {
 			case tagMCDrop:
 				rw.drop(idx)
@@ -59,7 +59,7 @@ func (d *Document) tagMCRewrite(data []byte, res *Dict, decide tagMCDecide) ([]b
 				nd := NewDict()
 				for _, k := range []string{"ActualText"} {
 					if props != nil && props.Has(k) {
-						nd.Set(k, redCopyRaw(props.Raw(k)))
+						nd.set(k, redCopyRaw(props.Raw(k)))
 					}
 				}
 				w := &editWriter{}
@@ -158,5 +158,5 @@ func (d *Document) tagSetPageContent(p *Page, data []byte) error {
 	if err != nil {
 		return err
 	}
-	return p.dict.Put("Contents", ref)
+	return p.dict.Set("Contents", ref)
 }

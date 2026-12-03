@@ -53,68 +53,84 @@ type interpConfig struct {
 }
 
 // InterpretOption configures Interpret.
-type InterpretOption func(*interpConfig)
+type InterpretOption interface {
+	applyInterpret(*interpConfig)
+}
+
+type interpretOpt func(*interpConfig)
+
+func (f interpretOpt) applyInterpret(c *interpConfig) { f(c) }
 
 // WithBox selects the page box that defines the output area: MediaBox,
 // CropBox (the default), BleedBox, TrimBox or ArtBox. A box the page does
 // not carry reads as its default (ISO 32000-2 14.11.2): the crop box for the
 // three print boxes, the media box for the crop box.
-func WithBox(b device.PageBox) InterpretOption { return func(c *interpConfig) { c.box = b } }
+func WithBox(b device.PageBox) InterpretOption {
+	return interpretOpt(func(c *interpConfig) { c.box = b })
+}
 
 // WithRotation sets whether the page's /Rotate is applied (default true).
-func WithRotation(apply bool) InterpretOption { return func(c *interpConfig) { c.rotation = apply } }
+func WithRotation(apply bool) InterpretOption {
+	return interpretOpt(func(c *interpConfig) { c.rotation = apply })
+}
 
 // WithUserUnit sets whether the page's /UserUnit scales the output (default true).
-func WithUserUnit(apply bool) InterpretOption { return func(c *interpConfig) { c.userUnit = apply } }
+func WithUserUnit(apply bool) InterpretOption {
+	return interpretOpt(func(c *interpConfig) { c.userUnit = apply })
+}
 
 // WithScale sets the scale from default user space units to output units
 // (default 1). A value that is not positive and finite is ignored.
 func WithScale(s float64) InterpretOption {
-	return func(c *interpConfig) {
+	return interpretOpt(func(c *interpConfig) {
 		if s > 0 && !math.IsInf(s, 0) {
 			c.scale = s
 		}
-	}
+	})
 }
 
 // WithDPI sets the output resolution; a positive value replaces any scale
 // with dpi/72.
 func WithDPI(dpi float64) InterpretOption {
-	return func(c *interpConfig) {
+	return interpretOpt(func(c *interpConfig) {
 		if dpi > 0 && !math.IsInf(dpi, 0) {
 			c.dpi = dpi
 		}
-	}
+	})
 }
 
 // WithAnnotations chooses which annotation appearances are drawn after the
 // page content (default AnnotationsView).
-func WithAnnotations(m AnnotationMode) InterpretOption { return func(c *interpConfig) { c.annots = m } }
+func WithAnnotations(m AnnotationMode) InterpretOption {
+	return interpretOpt(func(c *interpConfig) { c.annots = m })
+}
 
 // WithGeneratedAppearances sets whether an annotation with no stored normal
 // appearance gets one generated from its dictionary (default true). Off, such
 // an annotation draws nothing.
 func WithGeneratedAppearances(on bool) InterpretOption {
-	return func(c *interpConfig) { c.generate = on }
+	return interpretOpt(func(c *interpConfig) { c.generate = on })
 }
 
 // WithGlyphOutlines sets whether glyph runs carry em-space outlines
 // (default true).
-func WithGlyphOutlines(on bool) InterpretOption { return func(c *interpConfig) { c.outlines = on } }
+func WithGlyphOutlines(on bool) InterpretOption {
+	return interpretOpt(func(c *interpConfig) { c.outlines = on })
+}
 
 // WithOptionalContent overrides the visibility of optional content groups.
 // fn is called with an optional content group dictionary; when it returns
 // decided true, visible replaces what the document's default configuration
 // says for that group.
 func WithOptionalContent(fn func(group *Dict) (visible, decided bool)) InterpretOption {
-	return func(c *interpConfig) { c.ocOverride = fn }
+	return interpretOpt(func(c *interpConfig) { c.ocOverride = fn })
 }
 
 func newInterpConfig(opts []InterpretOption) *interpConfig {
 	c := &interpConfig{box: device.CropBox, rotation: true, userUnit: true, scale: 1, annots: AnnotationsView, generate: true, outlines: true}
 	for _, o := range opts {
 		if o != nil {
-			o(c)
+			o.applyInterpret(c)
 		}
 	}
 	return c
@@ -158,9 +174,7 @@ func (p *Page) InterpretToList(opts ...InterpretOption) (*displaylist.List, erro
 
 // pageGeometry builds the device.Page description for the options.
 func (p *Page) pageGeometry(cfg *interpConfig) device.Page {
-	pb := map[device.PageBox]PageBox{device.MediaBox: MediaBox, device.CropBox: CropBox, device.BleedBox: BleedBox, device.TrimBox: TrimBox, device.ArtBox: ArtBox}[cfg.box]
-	r := p.Box(pb)
-	box := device.Rect{X0: r.Left, Y0: r.Bottom, X1: r.Right, Y1: r.Top}
+	box := p.Box(cfg.box)
 	rot := 0
 	if cfg.rotation {
 		rot = p.Rotate()

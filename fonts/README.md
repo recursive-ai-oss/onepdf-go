@@ -19,3 +19,5 @@ drawn with the face its descriptor flags ask for (serif, fixed pitch, else sans 
 collection gets none. `EmbedSubstituteFonts` embeds only fonts the package has a metric-compatible face for.
 
 The module has its own `go.mod`; until the root module is published, build it through a `go.work` that lists both.
+
+Installed system fonts are a separate, opt-in source (`onepdf.WithSystemFonts()`); registering this package does not turn them on.

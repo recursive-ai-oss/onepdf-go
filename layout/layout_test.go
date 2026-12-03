@@ -876,7 +876,7 @@ func TestImageElement(t *testing.T) {
 	}
 	im = &Image{Source: "pic", Width: 200, Height: 100, Fit: Contain, Decorative: true}
 	r = im.Layout(ctx, Constraint{W: 100, H: 100})
-	if !approx(r.H, 50) || !r.Node.Artifact {
+	if !approx(r.Node.H, 50) || !approx(r.Node.Y, 25) || !r.Node.Artifact {
 		t.Fatalf("contain %+v", r)
 	}
 	ctx = newCtx(t, f)

@@ -33,33 +33,45 @@ type flattenConfig struct {
 }
 
 // FlattenOption configures Flatten.
-type FlattenOption func(*flattenConfig)
+type FlattenOption interface {
+	applyFlatten(*flattenConfig)
+}
 
-// FlattenVisibility chooses which annotations are drawn: AnnotationsView (the default) draws what is
+type flattenOpt func(*flattenConfig)
+
+func (f flattenOpt) applyFlatten(c *flattenConfig) { f(c) }
+
+// WithFlattenVisibility chooses which annotations are drawn: AnnotationsView (the default) draws what is
 // not Hidden and not NoView; AnnotationsPrint draws what has the Print flag and is not Hidden.
 // AnnotationsNone is refused with ErrArgument. Annotations that are not drawn are still removed.
-func FlattenVisibility(m AnnotationMode) FlattenOption { return func(c *flattenConfig) { c.mode = m } }
+func WithFlattenVisibility(m AnnotationMode) FlattenOption {
+	return flattenOpt(func(c *flattenConfig) { c.mode = m })
+}
 
-// FlattenFields sets whether form fields are flattened (default true).
-func FlattenFields(on bool) FlattenOption { return func(c *flattenConfig) { c.fields = on } }
+// WithFlattenFields sets whether form fields are flattened (default true).
+func WithFlattenFields(on bool) FlattenOption {
+	return flattenOpt(func(c *flattenConfig) { c.fields = on })
+}
 
-// FlattenFieldNames limits field flattening to the named fields and the fields under them. Without
+// WithFlattenFieldNames limits field flattening to the named fields and the fields under them. Without
 // this option every field is flattened, widgets outside the field tree included. An unknown name is a
 // *FormError (FormUnknownField).
-func FlattenFieldNames(names ...string) FlattenOption {
-	return func(c *flattenConfig) { c.names, c.named = names, true }
+func WithFlattenFieldNames(names ...string) FlattenOption {
+	return flattenOpt(func(c *flattenConfig) { c.names, c.named = names, true })
 }
 
-// FlattenMarkup sets whether every annotation other than widgets, links and pop-ups is flattened too (default false).
-func FlattenMarkup(on bool) FlattenOption { return func(c *flattenConfig) { c.markup = on } }
+// WithFlattenMarkup also flattens every annotation other than widgets, links and pop-ups (off by default).
+func WithFlattenMarkup() FlattenOption {
+	return flattenOpt(func(c *flattenConfig) { c.markup = true })
+}
 
-// FlattenGeneratedAppearances sets whether a widget or markup annotation with no stored appearance
+// WithFlattenGeneratedAppearances sets whether a widget or markup annotation with no stored appearance
 // gets one generated and drawn (default true), as Interpret does, including the /NeedAppearances rule.
-func FlattenGeneratedAppearances(on bool) FlattenOption {
-	return func(c *flattenConfig) { c.generate = on }
+func WithFlattenGeneratedAppearances(on bool) FlattenOption {
+	return flattenOpt(func(c *flattenConfig) { c.generate = on })
 }
 
-// Flatten bakes the normal appearance of widgets (and, with FlattenMarkup, of the other annotations
+// Flatten bakes the normal appearance of widgets (and, with WithFlattenMarkup, of the other annotations
 // except links and pop-ups) into the page content and removes the annotations (ISO 32000-2 12.5.5).
 //
 // The appearance's /Matrix-transformed /BBox is fitted onto /Rect and drawn as `q a b c d e f cm
@@ -83,7 +95,7 @@ func (d *Document) FlattenContext(ctx context.Context, opts ...FlattenOption) (F
 	cfg := &flattenConfig{mode: AnnotationsView, fields: true, generate: true}
 	for _, o := range opts {
 		if o != nil {
-			o(cfg)
+			o.applyFlatten(cfg)
 		}
 	}
 	var res FlattenResult
@@ -98,7 +110,7 @@ func (d *Document) FlattenContext(ctx context.Context, opts ...FlattenOption) (F
 	widgetOwner := map[*Dict]*Field{}
 	if form != nil {
 		for _, fl := range form.all {
-			for _, w := range fl.Widgets {
+			for _, w := range fl.widgets {
 				if _, dup := widgetOwner[w]; !dup {
 					widgetOwner[w] = fl
 				}
@@ -140,7 +152,7 @@ func (d *Document) FlattenContext(ctx context.Context, opts ...FlattenOption) (F
 		fm = &AcroForm{doc: d}
 	}
 
-	pages := make([]*Page, 0, d.NumPages())
+	pages := make([]*Page, 0, d.numPages())
 	for p := range d.Pages() {
 		pages = append(pages, p)
 	}
@@ -237,7 +249,7 @@ func (f *AcroForm) formfillFlattenPage(in *interp, p *Page, cfg *flattenConfig, 
 		return flags&annotNoView == 0
 	}
 	for _, d := range drawList {
-		flags := int(d.Int("F", 0))
+		flags := int(d.IntOr("F", 0))
 		if !flagsOK(flags) || (d.Has("OC") && !in.ocVisible(d.Raw("OC"))) {
 			continue
 		}
@@ -279,7 +291,7 @@ func (f *AcroForm) formfillFlattenPage(in *interp, p *Page, cfg *flattenConfig, 
 				app, _ = f.doc.resolveAt(ref, f.doc.newest).(*Stream)
 			}
 			if t, _ := app.Dict().Name("Subtype"); t != "Form" {
-				if err := app.Dict().Put("Subtype", Name("Form")); err != nil {
+				if err := app.Dict().Set("Subtype", Name("Form")); err != nil {
 					return err
 				}
 			}
@@ -303,7 +315,7 @@ func (f *AcroForm) formfillFlattenPage(in *interp, p *Page, cfg *flattenConfig, 
 				break
 			}
 		}
-		xobjects.Set(name, ref)
+		xobjects.set(name, ref)
 		draws.WriteString("q " + canonNumber(m.A) + " " + canonNumber(m.B) + " " + canonNumber(m.C) + " " + canonNumber(m.D) + " " + canonNumber(m.E) + " " + canonNumber(m.F) + " cm /" + name + " Do Q\n")
 		res.Drawn++
 	}
@@ -320,13 +332,13 @@ func (f *AcroForm) formfillFlattenPage(in *interp, p *Page, cfg *flattenConfig, 
 			continue
 		}
 		if e.raw != nil {
-			kept.Add(e.raw)
+			kept.Append(e.raw)
 		}
 	}
 	if kept.Len() == 0 {
-		return p.dict.Remove("Annots")
+		return p.dict.Delete("Annots")
 	}
-	return p.dict.Put("Annots", kept)
+	return p.dict.Set("Annots", kept)
 }
 
 func (f *AcroForm) formfillPageHasXObject(p *Page, name string) bool {
@@ -380,10 +392,10 @@ func (f *AcroForm) formfillAppendContent(p *Page, xobjects *Dict, draws string) 
 		}
 	}
 	for _, k := range xobjects.Keys() {
-		xo.Set(k, xobjects.Raw(k))
+		xo.set(k, xobjects.Raw(k))
 	}
-	res.Set("XObject", xo)
-	if err := p.dict.Put("Resources", res); err != nil {
+	res.set("XObject", xo)
+	if err := p.dict.Set("Resources", res); err != nil {
 		return err
 	}
 	var parts []Object
@@ -407,9 +419,9 @@ func (f *AcroForm) formfillAppendContent(p *Page, xobjects *Dict, draws string) 
 		if err != nil {
 			return err
 		}
-		out.Add(open)
+		out.Append(open)
 		for _, x := range parts {
-			out.Add(x)
+			out.Append(x)
 		}
 		draws = "Q\nq\n" + draws + "Q\n"
 	}
@@ -417,8 +429,8 @@ func (f *AcroForm) formfillAppendContent(p *Page, xobjects *Dict, draws string) 
 	if err != nil {
 		return err
 	}
-	out.Add(tail)
-	return p.dict.Put("Contents", out)
+	out.Append(tail)
+	return p.dict.Set("Contents", out)
 }
 
 // formfillPruneFields takes flattened leaves out of the tree, then parents left empty, and drops the form when nothing is left.
@@ -427,20 +439,20 @@ func (f *AcroForm) formfillPruneFields(selected, signed map[*Field]bool, res *Fl
 	// Children before parents: all is parents-first, so walk it backwards.
 	for i := len(f.all) - 1; i >= 0; i-- {
 		fl := f.all[i]
-		if !selected[fl] && len(fl.Children) == 0 {
+		if !selected[fl] && len(fl.children) == 0 {
 			continue
 		}
 		if signed[fl] {
 			res.SignedKept++
 			continue
 		}
-		if len(fl.Children) == 0 {
+		if len(fl.children) == 0 {
 			gone[fl] = true
 			res.FieldsRemoved++
 			continue
 		}
 		all := true
-		for _, c := range fl.Children {
+		for _, c := range fl.children {
 			if !gone[c] {
 				all = false
 			}
@@ -454,7 +466,7 @@ func (f *AcroForm) formfillPruneFields(selected, signed map[*Field]bool, res *Fl
 		if gone[fl] {
 			continue
 		}
-		if fl.Parent == nil {
+		if fl.parent == nil {
 			remainingTop++
 		}
 	}
@@ -463,27 +475,27 @@ func (f *AcroForm) formfillPruneFields(selected, signed map[*Field]bool, res *Fl
 		if !gone[fl] {
 			continue
 		}
-		if fl.Parent != nil && gone[fl.Parent] {
+		if fl.parent != nil && gone[fl.parent] {
 			continue
 		}
 		arr := f.dict.Array("Fields")
-		if fl.Parent != nil {
-			arr = fl.Parent.Dict.Array("Kids")
+		if fl.parent != nil {
+			arr = fl.parent.dict.Array("Kids")
 		}
-		if err := formfillDropFrom(arr, fl.Dict); err != nil {
+		if err := formfillDropFrom(arr, fl.dict); err != nil {
 			return err
 		}
 	}
 	if co := f.dict.Array("CO"); co != nil {
 		for fl := range gone {
-			if err := formfillDropFrom(co, fl.Dict); err != nil {
+			if err := formfillDropFrom(co, fl.dict); err != nil {
 				return err
 			}
 		}
 	}
 	if remainingTop == 0 {
 		res.FormRemoved = true
-		return f.doc.Catalog().Remove("AcroForm")
+		return f.doc.Catalog().Delete("AcroForm")
 	}
 	return nil
 }

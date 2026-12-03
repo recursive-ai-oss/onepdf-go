@@ -121,7 +121,7 @@ func resolveSpace(obj Object, resource func(Name) Object, depth int) (ImageSpace
 			if !isStream {
 				return ImageSpace{}, false
 			}
-			n := int(st.dict.Int("N", 0))
+			n := int(st.dict.IntOr("N", 0))
 			if n != 1 && n != 3 && n != 4 {
 				return ImageSpace{}, false
 			}

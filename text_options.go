@@ -56,8 +56,8 @@ func WithDetectHeadersAndFooters(on bool) TextOption {
 
 // WithExcludeHeadersAndFooters leaves flagged blocks out of the reading-order
 // text. Default false: they keep their place and role.
-func WithExcludeHeadersAndFooters(on bool) TextOption {
-	return textOptionFunc(func(c *textConfig) { c.opts.ExcludeHeadersAndFooters = on })
+func WithExcludeHeadersAndFooters() TextOption {
+	return textOptionFunc(func(c *textConfig) { c.opts.ExcludeHeadersAndFooters = true })
 }
 
 // WithFoldCompatibilityForms sets whether presentation forms and
@@ -70,15 +70,15 @@ func WithFoldCompatibilityForms(on bool) TextOption {
 
 // WithIncludeClippedAndOffPage keeps glyphs that the clip path removes and
 // glyphs whose centre is more than a point outside the page. Default false.
-func WithIncludeClippedAndOffPage(on bool) TextOption {
-	return textOptionFunc(func(c *textConfig) { c.opts.IncludeClippedAndOffPage = on })
+func WithIncludeClippedAndOffPage() TextOption {
+	return textOptionFunc(func(c *textConfig) { c.opts.IncludeClippedAndOffPage = true })
 }
 
 // WithJoinHyphenatedWords joins a line that ends in a hyphen (-, U+00AD or
 // U+2010) after a letter to a following line that starts with a lower-case
 // letter, without the hyphen, in the reading-order text. Default false.
-func WithJoinHyphenatedWords(on bool) TextOption {
-	return textOptionFunc(func(c *textConfig) { c.opts.JoinHyphenatedWords = on })
+func WithJoinHyphenatedWords() TextOption {
+	return textOptionFunc(func(c *textConfig) { c.opts.JoinHyphenatedWords = true })
 }
 
 // WithRemoveBidiControls removes the directional formatting characters
@@ -90,8 +90,8 @@ func WithJoinHyphenatedWords(on bool) TextOption {
 // document you do not trust: bidirectional overrides and isolates can make
 // text display differently from its logical order (CVE-2021-42574). U+200C
 // and U+200D are never removed, and glyphs keep their text.
-func WithRemoveBidiControls(on bool) TextOption {
-	return textOptionFunc(func(c *textConfig) { c.opts.RemoveBidiControls = on })
+func WithRemoveBidiControls() TextOption {
+	return textOptionFunc(func(c *textConfig) { c.opts.RemoveBidiControls = true })
 }
 
 // WithUseStructureTree sets whether a tagged document is read in structure

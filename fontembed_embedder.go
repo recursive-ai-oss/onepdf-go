@@ -101,7 +101,13 @@ const (
 
 // EmbedOption configures [FontEmbedder] and [Document.EmbedFontProgram].
 // An option that means nothing to one of them is ignored by it.
-type EmbedOption func(*embedConfig)
+type EmbedOption interface {
+	applyEmbed(*embedConfig)
+}
+
+type embedOpt func(*embedConfig)
+
+func (f embedOpt) applyEmbed(c *embedConfig) { f(c) }
 
 type embedConfig struct {
 	subset          bool
@@ -123,7 +129,7 @@ func newEmbedConfig(opts []EmbedOption) embedConfig {
 	c := embedConfig{subset: true, maxWidthDiff: 1}
 	for _, o := range opts {
 		if o != nil {
-			o(&c)
+			o.applyEmbed(&c)
 		}
 	}
 	return c
@@ -132,74 +138,84 @@ func newEmbedConfig(opts []EmbedOption) embedConfig {
 // WithReplaceProgram lets EmbedFontProgram swap the program of a font that
 // already has one; without it such a font is refused with
 // [EmbedAlreadyEmbedded].
-func WithReplaceProgram(on bool) EmbedOption { return func(c *embedConfig) { c.replace = on } }
+func WithReplaceProgram() EmbedOption {
+	return embedOpt(func(c *embedConfig) { c.replace = true })
+}
 
 // WithCodes limits EmbedFontProgram to the given character codes (character
 // ids for a Type 0 font). The default is the codes the document's pages
 // show with the font, or every code of the font's /FirstChar to /LastChar
 // (the /W entries of a Type 0 font) when no page shows it.
 func WithCodes(codes ...int) EmbedOption {
-	return func(c *embedConfig) { c.codes = append([]int{}, codes...) }
+	return embedOpt(func(c *embedConfig) { c.codes = append([]int{}, codes...) })
 }
 
 // WithWidthPolicy sets what EmbedFontProgram does when advances differ.
 // tolerance is in thousandths of an em and is used by [WidthsRefuse]; zero
 // or less means 1.
 func WithWidthPolicy(p WidthPolicy, tolerance float64) EmbedOption {
-	return func(c *embedConfig) {
+	return embedOpt(func(c *embedConfig) {
 		c.widths = p
 		if tolerance > 0 {
 			c.maxWidthDiff = tolerance
 		}
-	}
+	})
 }
 
 // WithMissingGlyphs sets what EmbedFontProgram does with a code the program
 // has no glyph for. The default is [MissingUseNotdef].
 func WithMissingGlyphs(p MissingGlyphPolicy) EmbedOption {
-	return func(c *embedConfig) { c.missing = p }
+	return embedOpt(func(c *embedConfig) { c.missing = p })
 }
 
 // WithCodeToUnicode gives EmbedFontProgram the text of codes the font cannot
 // map itself. A text of one character also picks that character's glyph
 // from the program; longer text only goes to /ToUnicode.
 func WithCodeToUnicode(m map[int]string) EmbedOption {
-	return func(c *embedConfig) { c.codeToUnicode = m }
+	return embedOpt(func(c *embedConfig) { c.codeToUnicode = m })
 }
 
 // WithGlyphForCode picks the program glyph of a code. A result of 0 or less
 // leaves the choice to the usual rules.
 func WithGlyphForCode(fn func(code int) int) EmbedOption {
-	return func(c *embedConfig) { c.glyphForCode = fn }
+	return embedOpt(func(c *embedConfig) { c.glyphForCode = fn })
 }
 
 // WithCIDsAreGlyphIDs makes EmbedFontProgram read the character ids of a Type
 // 0 font as glyph indexes of the program instead of mapping them through
 // Unicode.
-func WithCIDsAreGlyphIDs(on bool) EmbedOption { return func(c *embedConfig) { c.cidsAreGlyphIDs = on } }
+func WithCIDsAreGlyphIDs() EmbedOption {
+	return embedOpt(func(c *embedConfig) { c.cidsAreGlyphIDs = true })
+}
 
 // WithOverrideToUnicode lets text from [WithCodeToUnicode] replace entries a
 // /ToUnicode map already has; by default existing entries stay.
-func WithOverrideToUnicode(on bool) EmbedOption { return func(c *embedConfig) { c.overrideToUni = on } }
+func WithOverrideToUnicode() EmbedOption {
+	return embedOpt(func(c *embedConfig) { c.overrideToUni = true })
+}
 
 // WithWriteToUnicode chooses whether EmbedFontProgram writes /ToUnicode
 // where the font's encoding does not already say what its codes mean. The
 // default is true.
-func WithWriteToUnicode(on bool) EmbedOption { return func(c *embedConfig) { c.noToUnicode = !on } }
+func WithWriteToUnicode(on bool) EmbedOption {
+	return embedOpt(func(c *embedConfig) { c.noToUnicode = !on })
+}
 
 // WithSubsetting chooses whether only the glyphs in use are written. The
 // default is true. A font whose fsType forbids subsetting is always written
 // whole, whatever this says.
-func WithSubsetting(on bool) EmbedOption { return func(c *embedConfig) { c.subset = on } }
+func WithSubsetting(on bool) EmbedOption { return embedOpt(func(c *embedConfig) { c.subset = on }) }
 
 // WithBaseFontName sets the font's base name, without subset tag. The
 // default is the program's PostScript name, or "Font" when it has none.
-func WithBaseFontName(name string) EmbedOption { return func(c *embedConfig) { c.baseName = name } }
+func WithBaseFontName(name string) EmbedOption {
+	return embedOpt(func(c *embedConfig) { c.baseName = name })
+}
 
 // WithIgnoreEmbeddingRestrictions embeds a font whose fsType forbids it. The
 // licence is then the caller's responsibility.
 func WithIgnoreEmbeddingRestrictions() EmbedOption {
-	return func(c *embedConfig) { c.ignore = true }
+	return embedOpt(func(c *embedConfig) { c.ignore = true })
 }
 
 // A FontEmbedder writes one font program into a document as a Type 0 font
@@ -395,7 +411,7 @@ func (e *FontEmbedder) write(h embedHost, at Ref) (Ref, error) {
 				return Ref{}, embedErr(EmbedUnsupportedProgram, nil, "%v", err)
 			}
 			prog = r.Data
-			fileDict.Set("Subtype", Name("CIDFontType0C"))
+			fileDict.set("Subtype", Name("CIDFontType0C"))
 		} else if f.kind == FontOpenTypeCFF {
 			prog = f.data
 			if f.face != 0 || (len(f.data) >= 4 && string(f.data[:4]) == "ttcf") {
@@ -404,10 +420,10 @@ func (e *FontEmbedder) write(h embedHost, at Ref) (Ref, error) {
 					return Ref{}, embedErr(EmbedUnsupportedProgram, nil, "%v", err)
 				}
 			}
-			fileDict.Set("Subtype", Name("OpenType"))
+			fileDict.set("Subtype", Name("OpenType"))
 		} else {
 			prog = f.data
-			fileDict.Set("Subtype", Name("CIDFontType0C"))
+			fileDict.set("Subtype", Name("CIDFontType0C"))
 		}
 	}
 
@@ -416,7 +432,7 @@ func (e *FontEmbedder) write(h embedHost, at Ref) (Ref, error) {
 		return Ref{}, err
 	}
 	if fileKey == "FontFile2" {
-		stream.Dict().Set("Length1", Int(len(prog)))
+		stream.Dict().set("Length1", Int(len(prog)))
 	}
 	progRef, err := e.slot(h, stream)
 	if err != nil {
@@ -424,24 +440,24 @@ func (e *FontEmbedder) write(h embedHost, at Ref) (Ref, error) {
 	}
 
 	desc := fontEmbedDescriptor(f, base)
-	desc.Set(fileKey, progRef)
+	desc.set(fileKey, progRef)
 	descRef, err := e.slot(h, desc)
 	if err != nil {
 		return Ref{}, err
 	}
 
 	cid := NewDict()
-	cid.Set("Type", Name("Font"))
-	cid.Set("Subtype", Name(cidSubtype))
-	cid.Set("BaseFont", Name(base))
+	cid.set("Type", Name("Font"))
+	cid.set("Subtype", Name(cidSubtype))
+	cid.set("BaseFont", Name(base))
 	sysInfo := NewDict()
-	sysInfo.Set("Registry", String("Adobe"))
-	sysInfo.Set("Ordering", String("Identity"))
-	sysInfo.Set("Supplement", Int(0))
-	cid.Set("CIDSystemInfo", sysInfo)
-	cid.Set("FontDescriptor", descRef)
-	cid.Set("DW", Int(1000))
-	cid.Set("W", fontWArray(f, gids))
+	sysInfo.set("Registry", String("Adobe"))
+	sysInfo.set("Ordering", String("Identity"))
+	sysInfo.set("Supplement", Int(0))
+	cid.set("CIDSystemInfo", sysInfo)
+	cid.set("FontDescriptor", descRef)
+	cid.set("DW", Int(1000))
+	cid.set("W", fontWArray(f, gids))
 	if cidSubtype == "CIDFontType2" {
 		if cidToGID != nil {
 			m := NewStream(NewDict(), nil)
@@ -452,9 +468,9 @@ func (e *FontEmbedder) write(h embedHost, at Ref) (Ref, error) {
 			if err != nil {
 				return Ref{}, err
 			}
-			cid.Set("CIDToGIDMap", mr)
+			cid.set("CIDToGIDMap", mr)
 		} else {
-			cid.Set("CIDToGIDMap", Name("Identity"))
+			cid.set("CIDToGIDMap", Name("Identity"))
 		}
 	}
 	cidRef, err := e.slot(h, cid)
@@ -463,11 +479,11 @@ func (e *FontEmbedder) write(h embedHost, at Ref) (Ref, error) {
 	}
 
 	t0 := NewDict()
-	t0.Set("Type", Name("Font"))
-	t0.Set("Subtype", Name("Type0"))
-	t0.Set("BaseFont", Name(base))
-	t0.Set("Encoding", Name("Identity-H"))
-	t0.Set("DescendantFonts", NewArray(cidRef))
+	t0.set("Type", Name("Font"))
+	t0.set("Subtype", Name("Type0"))
+	t0.set("BaseFont", Name(base))
+	t0.set("Encoding", Name("Identity-H"))
+	t0.set("DescendantFonts", NewArray(cidRef))
 	if cm := fontToUnicodeCMap(gids, e.text); cm != nil {
 		ts := NewStream(NewDict(), nil)
 		if err := ts.SetData(cm, true); err != nil {
@@ -477,7 +493,7 @@ func (e *FontEmbedder) write(h embedHost, at Ref) (Ref, error) {
 		if err != nil {
 			return Ref{}, err
 		}
-		t0.Set("ToUnicode", tr)
+		t0.set("ToUnicode", tr)
 	}
 	var ref Ref
 	if at.IsZero() {
@@ -581,11 +597,11 @@ func fontWArray(f *FontFile, gids []int) *Array {
 		j := i
 		run := NewArray()
 		for j < len(items) && (j == i || items[j].cid == items[j-1].cid+1) {
-			run.Append(Int(items[j].w))
+			run.push(Int(items[j].w))
 			j++
 		}
-		out.Append(Int(items[i].cid))
-		out.Append(run)
+		out.push(Int(items[i].cid))
+		out.push(run)
 		i = j
 	}
 	return out
@@ -630,9 +646,9 @@ func fontToUnicodeCMap(gids []int, text map[int]string) []byte {
 // metrics; fields a program cannot give take neutral values.
 func fontEmbedDescriptor(f *FontFile, name string) *Dict {
 	d := NewDict()
-	d.Set("Type", Name("FontDescriptor"))
-	d.Set("FontName", Name(name))
-	d.Set("Flags", Int(4)) // symbolic: the codes are glyph indexes, not characters
+	d.set("Type", Name("FontDescriptor"))
+	d.set("FontName", Name(name))
+	d.set("Flags", Int(4)) // symbolic: the codes are glyph indexes, not characters
 	scale := 1000 / float64(f.upem)
 	bbox := NewArray(Int(0), Int(-200), Int(1000), Int(900))
 	ascent, descent, cap, italic := 900.0, -200.0, 700.0, 0.0
@@ -655,11 +671,11 @@ func fontEmbedDescriptor(f *FontFile, name string) *Dict {
 			italic = float64(int32(uint32(p[4])<<24|uint32(p[5])<<16|uint32(p[6])<<8|uint32(p[7]))) / 65536
 		}
 	}
-	d.Set("FontBBox", bbox)
-	d.Set("ItalicAngle", fontNum(italic))
-	d.Set("Ascent", fontNum(ascent))
-	d.Set("Descent", fontNum(descent))
-	d.Set("CapHeight", fontNum(cap))
-	d.Set("StemV", Int(80))
+	d.set("FontBBox", bbox)
+	d.set("ItalicAngle", fontNum(italic))
+	d.set("Ascent", fontNum(ascent))
+	d.set("Descent", fontNum(descent))
+	d.set("CapHeight", fontNum(cap))
+	d.set("StemV", Int(80))
 	return d
 }

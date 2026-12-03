@@ -52,7 +52,7 @@ type Feature struct {
 // TextStyle is what text looks like. Fields left at their zero value are
 // inherited: a span takes what it does not set from its paragraph, which
 // takes from the document's default style, which takes from the engine's
-// defaults (size 12 pt, weight 400, width class 5, black, the registry's
+// defaults (size 11 pt, weight 400, width class 5, black, the registry's
 // default family). Bool fields can therefore only switch a decoration on.
 type TextStyle struct {
 	// Families lists font families in order of preference.
@@ -85,6 +85,9 @@ type TextStyle struct {
 	// Link makes the text a link; one annotation rectangle is reported per
 	// line the text covers.
 	Link *Link
+	// Palette picks the colour palette of colour glyphs; nil inherits, and
+	// the document's default is [Options.ColorPalette].
+	Palette *ColorPalette
 }
 
 // merge returns base with every field the over style sets taken from it.
@@ -120,6 +123,9 @@ func (base TextStyle) merge(over *TextStyle) TextStyle {
 	if over.Language != "" {
 		out.Language = over.Language
 	}
+	if over.Palette != nil {
+		out.Palette = over.Palette
+	}
 	if len(over.Features) > 0 {
 		fs := append([]Feature(nil), base.Features...)
 	next:
@@ -143,7 +149,7 @@ func (base TextStyle) merge(over *TextStyle) TextStyle {
 // finish fills the engine's defaults into a merged style.
 func (s *TextStyle) finish() {
 	if s.Size <= 0 {
-		s.Size = 12
+		s.Size = 11
 	}
 	if s.Weight == 0 {
 		s.Weight = 400

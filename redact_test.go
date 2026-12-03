@@ -177,7 +177,7 @@ func TestRedactFullyContainedOnly(t *testing.T) {
 	data := redTestFile("BT /F1 10 Tf 10 80 Td (ABCDEFGH) Tj ET").bytes()
 	// Glyphs A..H sit at x 10..58. The area 17..40 reaches B (16..22) and F is out of it.
 	d := redOpen(t, data)
-	res, err := d.Redact([]RedactRegion{redRegion(17, 77, 40, 91)}, RedactFullyContainedOnly())
+	res, err := d.Redact([]RedactRegion{redRegion(17, 77, 40, 91)}, WithRedactFullyContainedOnly())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestRedactVectorPaths(t *testing.T) {
 func TestRedactClipOutDoesNotGlueTokens(t *testing.T) {
 	content := "1 0 0 rg 10 10 80 30 re f"
 	d := redOpen(t, redTestFile(content).bytes())
-	res, err := d.Redact([]RedactRegion{redRegion(40, 0, 60, 100)}, RedactClipOut())
+	res, err := d.Redact([]RedactRegion{redRegion(40, 0, 60, 100)}, WithRedactClipOut())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +286,7 @@ func TestRedactTilingPatternPathGoesWhole(t *testing.T) {
 	f.resources = redTestFonts + "/Pattern<</P1 7 0 R>>"
 	f.objs = append(f.objs, "stream:/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 10 10]/XStep 10/YStep 10/Resources<<"+redTestFonts+">>\nBT /F1 8 Tf 0 0 Td (PATTERNSECRET) Tj ET")
 	d := redOpen(t, f.bytes())
-	if _, err := d.Redact([]RedactRegion{redRegion(40, 0, 60, 100)}, RedactClipOut()); err != nil {
+	if _, err := d.Redact([]RedactRegion{redRegion(40, 0, 60, 100)}, WithRedactClipOut()); err != nil {
 		t.Fatal(err)
 	}
 	raw, _ := redSave(t, d)
@@ -388,7 +388,7 @@ func TestRedactInlineImageAndUnreadableImageGoWhole(t *testing.T) {
 	f := redTestFile("q 40 0 0 40 0 0 cm /Im0 Do Q", "stream:/Type/XObject/Subtype/Image/Width 2/Height 2/ColorSpace/DeviceGray/BitsPerComponent 8/Filter/DCTDecode\nSECRETJPEG")
 	f.resources = redTestFonts + "/XObject<</Im0 7 0 R>>"
 	d = redOpen(t, f.bytes())
-	res, err = d.Redact([]RedactRegion{redRegion(0, 0, 20, 20)}, RedactDecoders(NewImageDecoders()))
+	res, err = d.Redact([]RedactRegion{redRegion(0, 0, 20, 20)}, WithRedactDecoders(NewImageDecoders()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -531,7 +531,7 @@ func TestRedactIsDeterministic(t *testing.T) {
 	var first []byte
 	for i := 0; i < 3; i++ {
 		d := redOpen(t, data)
-		if _, err := d.Redact([]RedactRegion{redRegion(40, 79, 76, 91), redRegion(9, 49, 45, 61)}, RedactWithOverlay(RedactOverlay{})); err != nil {
+		if _, err := d.Redact([]RedactRegion{redRegion(40, 79, 76, 91), redRegion(9, 49, 45, 61)}, WithRedactOverlay(RedactOverlay{})); err != nil {
 			t.Fatal(err)
 		}
 		raw, _ := redSave(t, d)
@@ -547,7 +547,7 @@ func TestRedactOverlay(t *testing.T) {
 	d := redOpen(t, redTestFile("BT /F1 10 Tf 10 80 Td (ALPHASECRET) Tj ET").bytes())
 	r := redRegion(10, 78, 77, 92)
 	r.OverlayText = "REDACTED"
-	if _, err := d.Redact([]RedactRegion{r}, RedactWithOverlay(RedactOverlay{TextSize: 9})); err != nil {
+	if _, err := d.Redact([]RedactRegion{r}, WithRedactOverlay(RedactOverlay{TextSize: 9})); err != nil {
 		t.Fatal(err)
 	}
 	raw, out := redSave(t, d)
@@ -634,7 +634,7 @@ func TestRedactAnnotationsAndFields(t *testing.T) {
 
 	// Keeping the annotations clears them and redacts their appearance.
 	d = redOpen(t, data)
-	res, err = d.Redact([]RedactRegion{redRegion(5, 5, 45, 65)}, RedactKeepAnnotations())
+	res, err = d.Redact([]RedactRegion{redRegion(5, 5, 45, 65)}, WithRedactKeepAnnotations())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -694,7 +694,7 @@ func TestRedactMetadata(t *testing.T) {
 		"<</Title (Appendix)/Parent 9 0 R/Prev 10 0 R/Dest[3 0 R/Fit]>>")
 	data := bytes.Replace(f.bytes(), []byte("/Size 64/Root 1 0 R"), []byte("/Size 64/Root 1 0 R/Info 7 0 R"), 1)
 	d := redOpen(t, data)
-	res, err := d.Redact([]RedactRegion{redRegion(5, 75, 50, 95)}, RedactMetadataTerms("JANE DOE"))
+	res, err := d.Redact([]RedactRegion{redRegion(5, 75, 50, 95)}, WithRedactMetadataTerms("JANE DOE"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -744,7 +744,7 @@ func TestRedactScriptsFilesAndThumbnails(t *testing.T) {
 		t.Error("the thumbnail of a redacted page stayed")
 	}
 	d = redOpen(t, data)
-	if _, err := d.Redact([]RedactRegion{redRegion(0, 0, 5, 5)}, RedactRemoveJavaScript(), RedactRemoveEmbeddedFiles(), RedactRemoveThumbnails()); err != nil {
+	if _, err := d.Redact([]RedactRegion{redRegion(0, 0, 5, 5)}, WithRedactRemoveJavaScript(), WithRedactRemoveEmbeddedFiles(), WithRedactRemoveThumbnails()); err != nil {
 		t.Fatal(err)
 	}
 	raw, out := redSave(t, d)

@@ -38,9 +38,9 @@ func (d *Document) redactDocument(cfg *redCfg, res *RedactResult) (bool, error) 
 		changed = changed || n > 0
 	}
 	if cfg.thumbnails {
-		for pi := 0; pi < d.NumPages() && pi < 1<<20; pi++ {
+		for pi := 0; pi < d.numPages() && pi < 1<<20; pi++ {
 			if p, err := d.Page(pi); err == nil && p.dict.Has("Thumb") {
-				p.dict.Remove("Thumb")
+				p.dict.Delete("Thumb")
 				changed = true
 			}
 		}
@@ -70,19 +70,19 @@ func redStripScripts(d *Dict, actionKeys ...string) bool {
 	changed := false
 	for _, k := range actionKeys {
 		if a := d.Dict(k); a != nil && redIsScript(a) {
-			d.Remove(k)
+			d.Delete(k)
 			changed = true
 		}
 	}
 	if aa := d.Dict("AA"); aa != nil {
 		for _, k := range aa.Keys() {
 			if a := aa.Dict(k); a != nil && redIsScript(a) {
-				aa.Remove(k)
+				aa.Delete(k)
 				changed = true
 			}
 		}
 		if aa.Len() == 0 {
-			d.Remove("AA")
+			d.Delete("AA")
 		}
 	}
 	return changed
@@ -91,17 +91,17 @@ func redStripScripts(d *Dict, actionKeys ...string) bool {
 func (d *Document) redactJavaScript(cat *Dict) bool {
 	changed := false
 	if names := cat.Dict("Names"); names != nil && names.Has("JavaScript") {
-		names.Remove("JavaScript")
+		names.Delete("JavaScript")
 		changed = true
 	}
 	if oa := cat.Dict("OpenAction"); oa != nil && redIsScript(oa) {
-		cat.Remove("OpenAction")
+		cat.Delete("OpenAction")
 		changed = true
 	}
 	if redStripScripts(cat) {
 		changed = true
 	}
-	for pi := 0; pi < d.NumPages() && pi < 1<<20; pi++ {
+	for pi := 0; pi < d.numPages() && pi < 1<<20; pi++ {
 		p, err := d.Page(pi)
 		if err != nil {
 			continue
@@ -145,20 +145,20 @@ func (d *Document) redactJavaScript(cat *Dict) bool {
 func (d *Document) redactEmbedded(cat *Dict) bool {
 	changed := false
 	if names := cat.Dict("Names"); names != nil && names.Has("EmbeddedFiles") {
-		names.Remove("EmbeddedFiles")
+		names.Delete("EmbeddedFiles")
 		changed = true
 	}
 	if cat.Has("AF") {
-		cat.Remove("AF")
+		cat.Delete("AF")
 		changed = true
 	}
-	for pi := 0; pi < d.NumPages() && pi < 1<<20; pi++ {
+	for pi := 0; pi < d.numPages() && pi < 1<<20; pi++ {
 		p, err := d.Page(pi)
 		if err != nil {
 			continue
 		}
 		if p.dict.Has("AF") {
-			p.dict.Remove("AF")
+			p.dict.Delete("AF")
 			changed = true
 		}
 		arr := p.dict.Array("Annots")
@@ -193,7 +193,7 @@ func (d *Document) redactMetadata(cat *Dict, terms []string) (int, error) {
 	if info := d.trailer.Dict("Info"); info != nil {
 		for _, k := range info.Keys() {
 			if s, ok := info.Get(k).(String); ok && redTermHit(s.Text(), terms) {
-				if err := info.Remove(k); err != nil {
+				if err := info.Delete(k); err != nil {
 					return n, err
 				}
 				n++
@@ -203,7 +203,7 @@ func (d *Document) redactMetadata(cat *Dict, terms []string) (int, error) {
 	if md := cat.Stream("Metadata"); md != nil {
 		data, err := md.Decode()
 		if err != nil {
-			return n, &RedactError{Page: -1, Reason: "the XMP metadata could not be decoded"}
+			return n, &RedactError{Page: -1, Reason: RedactMetadataUnreadable, Message: "the XMP metadata could not be decoded"}
 		}
 		out, k := redCleanXMP(data, terms)
 		if k > 0 {
@@ -222,7 +222,7 @@ func (d *Document) redactMetadata(cat *Dict, terms []string) (int, error) {
 			for c, i := cur.Dict("First"), 0; c != nil && !seen[c] && i < 1<<20; c, i = c.Dict("Next"), i+1 {
 				seen[c] = true
 				if s, ok := c.Get("Title").(String); ok && redTermHit(s.Text(), terms) {
-					if err := c.Put("Title", String("")); err != nil {
+					if err := c.Set("Title", String("")); err != nil {
 						return n, err
 					}
 					n++

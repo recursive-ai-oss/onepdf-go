@@ -13,7 +13,7 @@ import (
 // writer that knows nothing of PDF/A lacks the output intent and the identification in its metadata.
 func ExampleDocument_CheckPDFA() {
 	doc, _ := onepdf.OpenBytes(examplePDF())
-	for _, v := range doc.CheckPDFA(onepdf.PDFAOptions{}) {
+	for _, v := range doc.CheckPDFA() {
 		fmt.Println(v.Clause)
 	}
 	// Output:
@@ -24,7 +24,7 @@ func ExampleDocument_CheckPDFA() {
 // PreparePDFA makes the repairs that need no judgement and returns what is still wrong.
 func ExampleDocument_PreparePDFA() {
 	doc, _ := onepdf.OpenBytes(examplePDF(), onepdf.WithEditing())
-	left, err := doc.PreparePDFA(onepdf.PDFAOptions{})
+	left, err := doc.PreparePDFA()
 	fmt.Println(err, len(left))
 	for _, v := range left {
 		fmt.Println(v.Clause)
@@ -39,15 +39,15 @@ func ExampleDocument_PreparePDFA() {
 func ExampleWithPDFA() {
 	doc, _ := onepdf.OpenBytes(examplePDF(), onepdf.WithEditing())
 	var out bytes.Buffer
-	err := doc.Save(&out, onepdf.WithPDFA(onepdf.PDFAOptions{Part: onepdf.PDFAPart3}), onepdf.WithDocumentID(bytes.Repeat([]byte{1}, 16)))
+	err := doc.Save(&out, onepdf.WithPDFA(onepdf.WithPDFAPart(onepdf.PDFAPart3)), onepdf.WithDocumentID(bytes.Repeat([]byte{1}, 16)))
 	fmt.Println("save:", err)
 	saved, _ := onepdf.OpenBytes(out.Bytes())
 	x := saved.XMP()
-	fmt.Printf("claims PDF/A-%d%s, %d violations left\n", x.PDFAPart, x.PDFAConformance, len(saved.CheckPDFA(onepdf.PDFAOptions{Part: onepdf.PDFAPart3})))
+	fmt.Printf("claims PDF/A-%d%s, %d violations left\n", x.PDFAPart, x.PDFAConformance, len(saved.CheckPDFA(onepdf.WithPDFAPart(onepdf.PDFAPart3))))
 
 	// A file the save cannot repair is refused and nothing is written.
 	var refused bytes.Buffer
-	err = doc.Save(&refused, onepdf.WithPDFA(onepdf.PDFAOptions{Conformance: onepdf.PDFAConformanceA}))
+	err = doc.Save(&refused, onepdf.WithPDFA(onepdf.WithPDFAConformance(onepdf.PDFAConformanceA)))
 	var pe *onepdf.PDFAError
 	fmt.Println(errors.As(err, &pe), errors.Is(err, onepdf.ErrPDFA), refused.Len())
 	// Output:
@@ -60,7 +60,7 @@ func ExampleWithPDFA() {
 // conform and writes nothing for it.
 func ExampleConvertPDFA() {
 	var out bytes.Buffer
-	res, err := onepdf.ConvertPDFA(&out, examplePDF(), onepdf.ConvertDocumentID(bytes.Repeat([]byte{2}, 16)))
+	res, err := onepdf.ConvertPDFA(&out, examplePDF(), onepdf.WithConvertDocumentID(bytes.Repeat([]byte{2}, 16)))
 	if err != nil {
 		fmt.Println(err)
 		return

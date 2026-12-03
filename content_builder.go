@@ -1,9 +1,10 @@
 package onepdf
 
 import (
-	"fmt"
 	"math"
 	"strconv"
+
+	"recursiveai.org/go/onepdf/device"
 )
 
 // builderHost is what a content builder needs from the document or streaming
@@ -119,7 +120,7 @@ func (b *ContentBuilder) ok() bool {
 		return false
 	}
 	if b.done {
-		return b.fail(editErr("the content builder is closed"))
+		return b.fail(builderErr("the content builder is closed"))
 	}
 	return true
 }
@@ -235,31 +236,30 @@ func (b *ContentBuilder) Ellipse(x, y, width, height float64) {
 	b.inPath = true
 }
 
-// Fill fills the current path with the fill colour, by the nonzero winding
-// rule (ISO 32000-2 8.5.3.3.2), and ends it.
-func (b *ContentBuilder) Fill() { b.paint("f") }
-
-// FillEvenOdd fills the current path by the even-odd rule and ends it.
-func (b *ContentBuilder) FillEvenOdd() { b.paint("f*") }
+// Fill fills the current path with the fill colour by the given rule
+// (device.NonZero, the nonzero winding rule, or device.EvenOdd; ISO 32000-2
+// 8.5.3.3.2) and ends it. The zero rule is the nonzero one.
+func (b *ContentBuilder) Fill(rule device.FillRule) { b.paint(ruleOp(rule, "f", "f*")) }
 
 // Stroke strokes the current path with the stroke colour and line settings
 // and ends it.
 func (b *ContentBuilder) Stroke() { b.paint("S") }
 
-// FillStroke fills (nonzero rule) and strokes the current path and ends it.
+// FillStroke fills the current path by the given rule, strokes it and ends it.
 // The two paint as one knockout group (ISO 32000-2 11.7.4.4).
-func (b *ContentBuilder) FillStroke() { b.paint("B") }
+func (b *ContentBuilder) FillStroke(rule device.FillRule) { b.paint(ruleOp(rule, "B", "B*")) }
 
-// FillStrokeEvenOdd fills by the even-odd rule, strokes and ends the path.
-func (b *ContentBuilder) FillStrokeEvenOdd() { b.paint("B*") }
-
-// Clip intersects the clipping region with the current path (nonzero rule).
+// Clip intersects the clipping region with the current path by the given rule.
 // The path ends without painting; the clip lasts until the matching Restore.
-func (b *ContentBuilder) Clip() { b.paint("W n") }
+func (b *ContentBuilder) Clip(rule device.FillRule) { b.paint(ruleOp(rule, "W n", "W* n")) }
 
-// ClipEvenOdd intersects the clipping region with the current path by the
-// even-odd rule.
-func (b *ContentBuilder) ClipEvenOdd() { b.paint("W* n") }
+// ruleOp picks the operator for a fill rule.
+func ruleOp(rule device.FillRule, nonzero, evenOdd string) string {
+	if rule == device.EvenOdd {
+		return evenOdd
+	}
+	return nonzero
+}
 
 // EndPath ends the current path without painting it.
 func (b *ContentBuilder) EndPath() { b.paint("n") }
@@ -286,24 +286,26 @@ func (b *ContentBuilder) SetLineWidth(w float64) {
 	b.w.op("w")
 }
 
-// LineCap is the shape at the ends of open subpaths (ISO 32000-2 8.4.3.3).
-type LineCap int
+// LineCap is the shape at the ends of open subpaths (ISO 32000-2 8.4.3.3). It
+// is the device package's type; the constants keep the PDF's names.
+type LineCap = device.LineCap
 
 // The line caps.
 const (
-	CapButt LineCap = iota
-	CapRound
-	CapSquare
+	CapButt   = device.ButtCap
+	CapRound  = device.RoundCap
+	CapSquare = device.ProjectingCap
 )
 
-// LineJoin is the shape at the corners of a stroked path (ISO 32000-2 8.4.3.4).
-type LineJoin int
+// LineJoin is the shape at the corners of a stroked path (ISO 32000-2
+// 8.4.3.4). It is the device package's type; the constants keep the PDF's names.
+type LineJoin = device.LineJoin
 
 // The line joins.
 const (
-	JoinMiter LineJoin = iota
-	JoinRound
-	JoinBevel
+	JoinMiter = device.MiterJoin
+	JoinRound = device.RoundJoin
+	JoinBevel = device.BevelJoin
 )
 
 // SetLineCap sets the line cap.
@@ -394,11 +396,11 @@ func (b *ContentBuilder) Restore() {
 		return
 	}
 	if b.qDepth == 0 {
-		b.fail(editErr("Restore without a matching Save"))
+		b.fail(builderErr("Restore without a matching Save"))
 		return
 	}
 	if n := len(b.mcDepth); n > 0 && b.mcDepth[n-1] >= b.qDepth {
-		b.fail(editErr("Restore inside a marked-content sequence begun after the Save"))
+		b.fail(builderErr("Restore inside a marked-content sequence begun after the Save"))
 		return
 	}
 	b.w.op("Q")
@@ -407,21 +409,23 @@ func (b *ContentBuilder) Restore() {
 	b.stack = b.stack[:len(b.stack)-1]
 }
 
-// Transform multiplies the current transformation matrix by [a b c d e f]
-// (ISO 32000-2 8.3.4): later coordinates are mapped through it first. The
-// matrix must be finite.
-func (b *ContentBuilder) Transform(a, bb, c, d, e, f float64) {
-	if b.okNums(a, bb, c, d, e, f) {
-		b.w.nums(a, bb, c, d, e, f)
+// Transform multiplies the current transformation matrix by m (ISO 32000-2
+// 8.3.4): later coordinates are mapped through it first. The matrix must be
+// finite.
+func (b *ContentBuilder) Transform(m device.Matrix) {
+	if b.okNums(m.A, m.B, m.C, m.D, m.E, m.F) {
+		b.w.nums(m.A, m.B, m.C, m.D, m.E, m.F)
 		b.w.op("cm")
 	}
 }
 
 // Translate moves the origin by (tx, ty).
-func (b *ContentBuilder) Translate(tx, ty float64) { b.Transform(1, 0, 0, 1, tx, ty) }
+func (b *ContentBuilder) Translate(tx, ty float64) {
+	b.Transform(device.Matrix{A: 1, D: 1, E: tx, F: ty})
+}
 
 // Scale scales by (sx, sy) about the origin.
-func (b *ContentBuilder) Scale(sx, sy float64) { b.Transform(sx, 0, 0, sy, 0, 0) }
+func (b *ContentBuilder) Scale(sx, sy float64) { b.Transform(device.Matrix{A: sx, D: sy}) }
 
 // Rotate turns later coordinates counter-clockwise by degrees about the
 // origin. Multiples of 90 are exact.
@@ -430,7 +434,7 @@ func (b *ContentBuilder) Rotate(degrees float64) {
 		return
 	}
 	s, c := rotationSinCos(degrees)
-	b.Transform(c, s, -s, c, 0, 0)
+	b.Transform(device.Matrix{A: c, B: s, C: -s, D: c})
 }
 
 // rotationSinCos returns sine and cosine of an angle in degrees, exact for
@@ -516,49 +520,39 @@ func (b *ContentBuilder) registration(csOp, scOp string) {
 // of 1 to black and 0 to white.
 func registrationSpace() *Array {
 	f := NewDict()
-	f.Set("FunctionType", Int(2))
-	f.Set("Domain", NewArray(Int(0), Int(1)))
-	f.Set("C0", NewArray(Int(1)))
-	f.Set("C1", NewArray(Int(0)))
-	f.Set("N", Int(1))
+	f.set("FunctionType", Int(2))
+	f.set("Domain", NewArray(Int(0), Int(1)))
+	f.set("C0", NewArray(Int(1)))
+	f.set("C1", NewArray(Int(0)))
+	f.set("N", Int(1))
 	return NewArray(Name("Separation"), Name("All"), Name("DeviceGray"), f)
 }
 
 // ---- transparency -------------------------------------------------------------------------------------
 
-// BlendMode is a PDF blend mode (ISO 32000-2 11.3.5).
-type BlendMode int
+// BlendMode is a PDF blend mode (ISO 32000-2 11.3.5). It is the device
+// package's type; the constants keep their names.
+type BlendMode = device.BlendMode
 
 // The blend modes.
 const (
-	BlendNormal BlendMode = iota
-	BlendMultiply
-	BlendScreen
-	BlendOverlay
-	BlendDarken
-	BlendLighten
-	BlendColorDodge
-	BlendColorBurn
-	BlendHardLight
-	BlendSoftLight
-	BlendDifference
-	BlendExclusion
-	BlendHue
-	BlendSaturation
-	BlendColor
-	BlendLuminosity
+	BlendNormal     = device.BlendNormal
+	BlendMultiply   = device.BlendMultiply
+	BlendScreen     = device.BlendScreen
+	BlendOverlay    = device.BlendOverlay
+	BlendDarken     = device.BlendDarken
+	BlendLighten    = device.BlendLighten
+	BlendColorDodge = device.BlendColorDodge
+	BlendColorBurn  = device.BlendColorBurn
+	BlendHardLight  = device.BlendHardLight
+	BlendSoftLight  = device.BlendSoftLight
+	BlendDifference = device.BlendDifference
+	BlendExclusion  = device.BlendExclusion
+	BlendHue        = device.BlendHue
+	BlendSaturation = device.BlendSaturation
+	BlendColor      = device.BlendColor
+	BlendLuminosity = device.BlendLuminosity
 )
-
-var blendNames = [...]string{"Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten", "ColorDodge", "ColorBurn",
-	"HardLight", "SoftLight", "Difference", "Exclusion", "Hue", "Saturation", "Color", "Luminosity"}
-
-// String returns the mode's PDF name.
-func (m BlendMode) String() string {
-	if m >= 0 && int(m) < len(blendNames) {
-		return blendNames[m]
-	}
-	return fmt.Sprintf("BlendMode(%d)", int(m))
-}
 
 // SetFillOpacity sets the fill and image opacity (/ca), 0 to 1; values
 // outside are clamped.
@@ -585,7 +579,7 @@ func (b *ContentBuilder) SetBlendMode(m BlendMode) {
 		return
 	}
 	d := NewDict()
-	d.Set("BM", Name(m.String()))
+	d.set("BM", Name(m.String()))
 	b.useGState("BM:"+m.String(), d)
 }
 
@@ -595,13 +589,13 @@ func (b *ContentBuilder) extGState(key string, a float64) {
 	}
 	a = clamp01c(a)
 	d := NewDict()
-	d.Set(key, Real(a))
+	d.set(key, Real(a))
 	b.useGState(key+":"+string(contentNumber(nil, a)), d)
 }
 
 // useGState sets a graphics-state parameter dictionary, shared by value.
 func (b *ContentBuilder) useGState(key string, d *Dict) {
-	d.Set("Type", Name("ExtGState"))
+	d.set("Type", Name("ExtGState"))
 	name := b.resource("ExtGState", d, key)
 	b.w.name(name)
 	b.w.op("gs")
@@ -655,11 +649,11 @@ func (b *ContentBuilder) EndMarkedContent() {
 	}
 	n := len(b.mcDepth)
 	if n == 0 {
-		b.fail(editErr("EndMarkedContent without a matching begin"))
+		b.fail(builderErr("EndMarkedContent without a matching begin"))
 		return
 	}
 	if b.mcDepth[n-1] != b.qDepth {
-		b.fail(editErr("EndMarkedContent inside a Save begun after the sequence"))
+		b.fail(builderErr("EndMarkedContent inside a Save begun after the sequence"))
 		return
 	}
 	b.w.op("EMC")
@@ -721,7 +715,7 @@ func (b *ContentBuilder) BeginArtifact(t ArtifactType, sub ArtifactSubtype, bbox
 		}
 		if bbox != nil {
 			b.w.raw("/BBox [")
-			b.w.nums(bbox.Left, bbox.Bottom, bbox.Right, bbox.Top)
+			b.w.nums(bbox.X0, bbox.Y0, bbox.X1, bbox.Y1)
 			b.w.raw("] ")
 		}
 		b.w.raw(">> ")
@@ -730,10 +724,15 @@ func (b *ContentBuilder) BeginArtifact(t ArtifactType, sub ArtifactSubtype, bbox
 	b.mcDepth = append(b.mcDepth, b.qDepth)
 }
 
-// SpanOptions are the properties of a Span sequence. Empty fields are left out.
+// SpanOptions are the properties of a Span sequence. Empty fields are left out, so the
+// zero value is a span with no properties.
 type SpanOptions struct {
 	// ActualText is the text the span stands for (ISO 32000-2 14.9.4).
 	ActualText string
+	// NoText writes an empty /ActualText: the span stands for no text, as a
+	// further colour layer of a glyph already shown does. It is ignored when
+	// ActualText is set.
+	NoText bool
 	// Alt is alternate text.
 	Alt string
 	// Lang is a language tag such as "en-US".
@@ -761,6 +760,9 @@ func (b *ContentBuilder) BeginSpan(o SpanOptions) {
 		props = append(props, ' ')
 	}
 	add("ActualText", o.ActualText)
+	if o.NoText && o.ActualText == "" {
+		props = append(props, "/ActualText () "...)
+	}
 	add("Alt", o.Alt)
 	add("Lang", o.Lang)
 	add("E", o.Expansion)

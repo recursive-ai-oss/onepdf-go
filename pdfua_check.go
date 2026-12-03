@@ -150,10 +150,10 @@ func (c *uaChecker) checkDocument(cat *Dict) {
 	p2 := c.part == PDFUA2
 	// ISO 14289-1 7.1 and ISO 14289-2 6.2: /MarkInfo << /Marked true >>, /Suspects not true.
 	mi := cat.Dict("MarkInfo")
-	if !mi.Bool("Marked", false) {
+	if !mi.BoolOr("Marked", false) {
 		c.add("06", c.cl("7.1", "6.2"), "the catalog's /MarkInfo does not say /Marked true", -1, -1)
 	}
-	if mi.Bool("Suspects", false) {
+	if mi.BoolOr("Suspects", false) {
 		c.add("06", c.cl("7.1", "6.2"), "the catalog's /MarkInfo says /Suspects true", -1, -1)
 	}
 	if c.tree == nil {
@@ -175,13 +175,13 @@ func (c *uaChecker) checkDocument(cat *Dict) {
 			c.add("06", c.cl("7.1", "8.11.1"), "the XMP packet has no dc:title", -1, -1)
 		}
 	}
-	if !cat.Dict("ViewerPreferences").Bool("DisplayDocTitle", false) {
+	if !cat.Dict("ViewerPreferences").BoolOr("DisplayDocTitle", false) {
 		c.add("07", c.cl("7.1", "8.11.2"), "/ViewerPreferences /DisplayDocTitle is not true", -1, -1)
 	}
 	// ISO 14289-1 7.2 and ISO 14289-2 8.4.4: a natural language that is a language tag.
 	lang := d.Language()
 	if lang == "" {
-		c.add("11", c.cl("7.2", "8.4.4"), "the catalog has no /Lang", -1, -1)
+		c.add("11", c.cl("7.2", "8.4.4"), "the catalog has no /Lang entry (the document language)", -1, -1)
 	} else if !uaLangTag(lang) {
 		c.add("11", c.cl("7.2", "8.4.4"), "the catalog's /Lang "+strconv.Quote(lang)+" is not a language tag", -1, -1)
 	}

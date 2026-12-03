@@ -18,7 +18,7 @@ func touchModel(d *Document) {
 	d.OptionalContentGroups()
 	d.ViewerPreferences()
 	d.Structure()
-	for range d.AllEmbeddedFiles() {
+	for range d.Attachments() {
 	}
 	if f := d.Form(); f != nil {
 		f.XFA()
@@ -56,7 +56,7 @@ func FuzzModel(f *testing.F) {
 		touchModel(d)
 		// Deterministic: a second read of a fresh document agrees on the page count.
 		d2, err := OpenBytes(data)
-		if err != nil || d2.NumPages() != d.NumPages() {
+		if err != nil || d2.numPages() != d.numPages() {
 			t.Fatalf("not deterministic")
 		}
 	})

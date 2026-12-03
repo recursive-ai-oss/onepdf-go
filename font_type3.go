@@ -53,7 +53,7 @@ func loadType3Font(d *Document, font *Dict) (textFont, error) {
 		}
 	}
 	if w := font.Array("Widths"); w != nil {
-		f.first = int(font.Int("FirstChar", 0))
+		f.first = int(font.IntOr("FirstChar", 0))
 		f.widths = make([]float64, min(w.Len(), 512))
 		for i := range f.widths {
 			f.widths[i] = w.Real(i, 0)

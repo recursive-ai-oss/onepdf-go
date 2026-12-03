@@ -9,13 +9,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"recursiveai.org/go/onepdf"
 )
 
 func TestVerifyValid(t *testing.T) {
 	for _, rsaKey := range []bool{false, true} {
 		p := newTestPKI(t, rsaKey)
 		doc := openPDF(t, p.signedPDF(t, signOpts{}))
-		rep := Verify(doc, p.opts()...)
+		rep := verifyAll(doc, p.opts()...)
 		if len(rep.Signatures) != 1 {
 			t.Fatalf("rsa=%v: %d signatures", rsaKey, len(rep.Signatures))
 		}
@@ -38,16 +40,16 @@ func TestVerifyValid(t *testing.T) {
 func TestVerifyNoAnchorsIsUntrusted(t *testing.T) {
 	p := newTestPKI(t, false)
 	doc := openPDF(t, p.signedPDF(t, signOpts{}))
-	v := Verify(doc, WithValidationTime(testEpoch)).Signatures[0]
+	v := verifyAll(doc, WithValidationTime(testEpoch)).Signatures[0]
 	if v.Chain != ChainIncomplete || v.IsValid {
 		t.Fatalf("no issuer: chain %v valid %v", v.Chain, v.IsValid)
 	}
-	v = Verify(doc, WithValidationTime(testEpoch), WithExtraCertificates(p.root)).Signatures[0]
+	v = verifyAll(doc, WithValidationTime(testEpoch), WithExtraCertificates(p.root)).Signatures[0]
 	if v.Chain != ChainUntrustedRoot || v.IsValid {
 		t.Fatalf("chain %v valid %v", v.Chain, v.IsValid)
 	}
 	// With a validation time outside the signer's validity the chain is expired, even with an anchor.
-	v = Verify(doc, WithTrustAnchors(p.root), WithValidationTime(testEpoch.AddDate(3, 0, 0))).Signatures[0]
+	v = verifyAll(doc, WithTrustAnchors(p.root), WithValidationTime(testEpoch.AddDate(3, 0, 0))).Signatures[0]
 	if v.Chain != ChainExpired || v.IsValid {
 		t.Fatalf("chain %v valid %v", v.Chain, v.IsValid)
 	}
@@ -57,12 +59,12 @@ func TestVerifyTimePolicy(t *testing.T) {
 	p := newTestPKI(t, false)
 	doc := openPDF(t, p.signedPDF(t, signOpts{}))
 	// No explicit time: the signer's claimed time (2024-06-01) is the validation time.
-	v := Verify(doc, WithTrustAnchors(p.root)).Signatures[0]
+	v := verifyAll(doc, WithTrustAnchors(p.root)).Signatures[0]
 	if v.ValidationTimeSource != TimeSigningTime || !v.IsValid {
 		t.Errorf("auto: %v valid=%v", v.ValidationTimeSource, v.IsValid)
 	}
 	fixed := time.Date(2035, 1, 1, 0, 0, 0, 0, time.UTC)
-	v = Verify(doc, WithTrustAnchors(p.root), WithTimePolicy(TimeNowOnly), WithClock(func() time.Time { return fixed })).Signatures[0]
+	v = verifyAll(doc, WithTrustAnchors(p.root), WithTimePolicy(TimeNowOnly), WithClock(func() time.Time { return fixed })).Signatures[0]
 	if v.ValidationTimeSource != TimeNow || v.Chain != ChainExpired {
 		t.Errorf("now: %v %v", v.ValidationTimeSource, v.Chain)
 	}
@@ -73,7 +75,7 @@ func TestIntegrity(t *testing.T) {
 	good := p.signedPDF(t, signOpts{})
 	// A byte of the page in the signed range changes: the digest no longer matches.
 	bad := bytes.Replace(good, []byte("/MediaBox[0 0 100 100]"), []byte("/MediaBox[0 0 100 101]"), 1)
-	v := Verify(openPDF(t, bad), p.opts()...).Signatures[0]
+	v := verifyAll(openPDF(t, bad), p.opts()...).Signatures[0]
 	if v.Integrity != CheckInvalid || v.SignatureCheck != CheckValid || v.IsValid {
 		t.Fatalf("integrity %v signature %v valid %v", v.Integrity, v.SignatureCheck, v.IsValid)
 	}
@@ -87,7 +89,7 @@ func TestIntegrity(t *testing.T) {
 		}
 		b[end-10] ^= 1
 	}})
-	v = Verify(openPDF(t, flipped), p.opts()...).Signatures[0]
+	v = verifyAll(openPDF(t, flipped), p.opts()...).Signatures[0]
 	if v.IsValid || v.SignatureCheck == CheckValid && v.Integrity == CheckValid {
 		t.Fatalf("tampered signature value verified: %+v", v)
 	}
@@ -114,7 +116,10 @@ func TestByteRangeAttacks(t *testing.T) {
 		if len(sigs) != 1 {
 			t.Fatalf("%s: %d signatures", c.name, len(sigs))
 		}
-		v := sigs[0].Verify(p.opts()...)
+		v, err := sigs[0].Verify(p.opts()...)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if v.ByteRange != c.want || v.IsValid {
 			t.Errorf("%s: byte range %v (want %v), valid %v", c.name, v.ByteRange, c.want, v.IsValid)
 		}
@@ -171,14 +176,14 @@ func TestRevocationCallback(t *testing.T) {
 		}
 		return RevocationGood
 	}
-	v := Verify(doc, p.opts(WithRevocation(revoked))...).Signatures[0]
+	v := verifyAll(doc, p.opts(WithRevocation(revoked))...).Signatures[0]
 	if v.Revocation != RevocationRevoked || v.Chain != ChainRevoked || v.IsValid {
 		t.Fatalf("revocation %v chain %v valid %v", v.Revocation, v.Chain, v.IsValid)
 	}
 	if len(asked) == 0 || asked[0] != "Test Signer" {
 		t.Errorf("callback asked about %v", asked)
 	}
-	v = Verify(doc, p.opts(WithRevocation(func(_, _ *x509.Certificate) RevocationStatus { return RevocationGood }))...).Signatures[0]
+	v = verifyAll(doc, p.opts(WithRevocation(func(_, _ *x509.Certificate) RevocationStatus { return RevocationGood }))...).Signatures[0]
 	if v.Revocation != RevocationGood || !v.IsValid || len(v.Warnings) != 0 {
 		t.Errorf("good: %v valid=%v warnings=%v", v.Revocation, v.IsValid, v.Warnings)
 	}
@@ -190,11 +195,11 @@ func TestKeyUsageOption(t *testing.T) {
 	p2 := *p
 	p2.leaf = reissue(t, p, x509.KeyUsageKeyEncipherment)
 	doc := openPDF(t, p2.signedPDF(t, signOpts{}))
-	v := Verify(doc, p.opts()...).Signatures[0]
+	v := verifyAll(doc, p.opts()...).Signatures[0]
 	if v.KeyUsage != CheckInvalid || v.IsValid {
 		t.Fatalf("key usage %v valid %v", v.KeyUsage, v.IsValid)
 	}
-	v = Verify(doc, p.opts(WithKeyUsageRequired(false))...).Signatures[0]
+	v = verifyAll(doc, p.opts(WithKeyUsageRequired(false))...).Signatures[0]
 	if v.KeyUsage != CheckInvalid || !v.IsValid {
 		t.Fatalf("not required: key usage %v valid %v", v.KeyUsage, v.IsValid)
 	}
@@ -209,7 +214,7 @@ func TestChangesAfterSigning(t *testing.T) {
 		4: "<</Fields[5 0 R 8 0 R]/SigFlags 3>>",
 		8: "<</Type/Annot/Subtype/Widget/FT/Tx/T(Name)/Rect[0 0 10 10]/P 3 0 R>>",
 	}, 9, "1 0 R")
-	v := Verify(openPDF(t, field), p.opts()...).Signatures[0]
+	v := verifyAll(openPDF(t, field), p.opts()...).Signatures[0]
 	if !v.IsValid || v.Coverage != CoverageAllowedChanges || !v.Signature.HasLaterRevisions() {
 		t.Fatalf("field added: valid=%v coverage=%v changes=%+v", v.IsValid, v.Coverage, v.Changes)
 	}
@@ -218,24 +223,24 @@ func TestChangesAfterSigning(t *testing.T) {
 	}
 	// Page content is replaced: not allowed.
 	page := appendUpdate(base, map[int]string{7: "<</Length 4>>\nstream\nq Q \nendstream"}, 8, "1 0 R")
-	v = Verify(openPDF(t, page), p.opts()...).Signatures[0]
+	v = verifyAll(openPDF(t, page), p.opts()...).Signatures[0]
 	if v.IsValid || v.Coverage != CoverageDisallowedChanges || !hasCategory(v.Changes, ChangePageContent) {
 		t.Fatalf("page change: valid=%v coverage=%v changes=%+v", v.IsValid, v.Coverage, v.Changes)
 	}
 	// The same update with change analysis off is reported as nothing to judge.
-	v = Verify(openPDF(t, page), p.opts(WithChangeAnalysis(false))...).Signatures[0]
+	v = verifyAll(openPDF(t, page), p.opts(WithChangeAnalysis(false))...).Signatures[0]
 	if !v.IsValid || len(v.Changes) != 0 {
 		t.Errorf("analysis off: valid=%v changes=%v", v.IsValid, v.Changes)
 	}
 	// Rewriting an object unchanged is not a change.
 	same := appendUpdate(base, map[int]string{2: "<</Type/Pages/Kids[3 0 R]/Count 1>>"}, 8, "1 0 R")
-	v = Verify(openPDF(t, same), p.opts()...).Signatures[0]
+	v = verifyAll(openPDF(t, same), p.opts()...).Signatures[0]
 	if len(v.Changes) != 0 || !v.IsValid {
 		t.Errorf("unchanged rewrite: %+v", v.Changes)
 	}
 	// Data after the last revision is not covered by anything.
 	trailing := append(append([]byte{}, base...), []byte("1 0 obj <</Evil true>> endobj\n")...)
-	v = Verify(openPDF(t, trailing), p.opts()...).Signatures[0]
+	v = verifyAll(openPDF(t, trailing), p.opts()...).Signatures[0]
 	if v.IsValid || v.Coverage != CoverageDisallowedChanges {
 		t.Errorf("trailing data: valid=%v coverage=%v", v.IsValid, v.Coverage)
 	}
@@ -274,8 +279,9 @@ func TestListAndFields(t *testing.T) {
 	if len(f) != 1 || !f[0].Signed || f[0].Signature == nil || f[0].Name != "Sig1" {
 		t.Errorf("fields %+v", f)
 	}
-	if len(Signatures(nil)) != 0 || len(Verify(nil).Signatures) != 0 {
-		t.Error("nil document")
+	rep, err := Verify(nil)
+	if len(Signatures(nil)) != 0 || len(rep.Signatures) != 0 || !errors.Is(err, onepdf.ErrArgument) {
+		t.Errorf("nil document: %v", err)
 	}
 }
 
@@ -295,7 +301,7 @@ func TestGarbageContents(t *testing.T) {
 	b := p.signedPDF(t, signOpts{})
 	i := bytes.Index(b, []byte("/Contents<")) + len("/Contents<")
 	copy(b[i:], strings.Repeat("A", 200)) // not a CMS structure
-	v := Verify(openPDF(t, b), p.opts()...).Signatures[0]
+	v := verifyAll(openPDF(t, b), p.opts()...).Signatures[0]
 	if v.IsValid || v.Integrity != CheckNotChecked || v.SignatureCheck != CheckNotChecked || len(v.Warnings) == 0 {
 		t.Errorf("garbage: %+v", v)
 	}

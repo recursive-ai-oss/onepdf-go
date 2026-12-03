@@ -11,29 +11,61 @@ import (
 	"strings"
 )
 
-// SvgLimits bound what [ParseSVG] accepts. A zero field takes its default
-// from [DefaultSvgLimits]; exceeding one is an error wrapping [ErrLimit].
+// SvgLimits bound what [ParseSVG] accepts and what drawing does. A zero field
+// takes its default from [DefaultSvgLimits]; exceeding one is an error
+// wrapping [ErrLimit]. Every bound is checked before the work it guards.
 type SvgLimits struct {
-	// MaxBytes is the size of the document (default 4 MiB).
+	// MaxBytes is the size of the document (default 32 MiB).
 	MaxBytes int
-	// MaxElements is the number of elements (default 20000).
+	// MaxElements is the number of elements (default 500000).
 	MaxElements int
-	// MaxDepth is the nesting of elements (default 64).
+	// MaxDepth is the nesting of elements (default 256).
 	MaxDepth int
-	// MaxPathSegments is the number of path segments over the picture,
-	// after arcs are turned into curves (default 200000).
-	MaxPathSegments int
-	// MaxUseNesting is how deep use elements may refer to one another
-	// (default 8); a cycle is cut at this depth.
+	// MaxAttributesPerElement bounds the attributes of one element (default
+	// 1024).
+	MaxAttributesPerElement int
+	// MaxNameLength bounds an element or attribute name in bytes (default
+	// 256).
+	MaxNameLength int
+	// MaxNamespaceBindings bounds the xmlns declarations of the document
+	// (default 256).
+	MaxNamespaceBindings int
+	// MaxInstances is the number of elements instantiated through use
+	// (default 500000).
+	MaxInstances int
+	// MaxUseNesting is how deep references (use, gradients' href, patterns,
+	// markers) may chain (default 32).
 	MaxUseNesting int
+	// MaxLayerDepth is how deep groups with opacity, a mask or a blend mode
+	// may nest (default 32).
+	MaxLayerDepth int
+	// MaxPathSegments is the number of path segments over the picture,
+	// after arcs are turned into curves (default 4000000).
+	MaxPathSegments int
+	// MaxCSSBytes, MaxCSSRules and MaxCSSMatchSteps bound the style sheets:
+	// their size (default 1 MiB), the rules (default 20000) and the
+	// selector matching steps (default 5000000).
+	MaxCSSBytes      int
+	MaxCSSRules      int
+	MaxCSSMatchSteps int
+	// MaxImageBytes bounds one embedded picture and MaxTotalImageBytes all
+	// of them (default 16 MiB and 64 MiB).
+	MaxImageBytes      int
+	MaxTotalImageBytes int
+	// MaxTextCharacters bounds the characters of text drawn, counted again
+	// for each use copy (default 1000000).
+	MaxTextCharacters int
 	// MaxDrawn is the number of shapes drawn, use expansions counted
-	// (default 50000).
+	// (default 500000).
 	MaxDrawn int
 }
 
 // DefaultSvgLimits returns the default limits.
 func DefaultSvgLimits() SvgLimits {
-	return SvgLimits{MaxBytes: 4 << 20, MaxElements: 20000, MaxDepth: 64, MaxPathSegments: 200000, MaxUseNesting: 8, MaxDrawn: 50000}
+	return SvgLimits{MaxBytes: 32 << 20, MaxElements: 500000, MaxDepth: 256, MaxAttributesPerElement: 1024, MaxNameLength: 256,
+		MaxNamespaceBindings: 256, MaxInstances: 500000, MaxUseNesting: 32, MaxLayerDepth: 32, MaxPathSegments: 4000000,
+		MaxCSSBytes: 1 << 20, MaxCSSRules: 20000, MaxCSSMatchSteps: 5000000, MaxImageBytes: 16 << 20, MaxTotalImageBytes: 64 << 20,
+		MaxTextCharacters: 1000000, MaxDrawn: 500000}
 }
 
 func (l SvgLimits) filled() SvgLimits {
@@ -46,8 +78,19 @@ func (l SvgLimits) filled() SvgLimits {
 	pick(&l.MaxBytes, d.MaxBytes)
 	pick(&l.MaxElements, d.MaxElements)
 	pick(&l.MaxDepth, d.MaxDepth)
-	pick(&l.MaxPathSegments, d.MaxPathSegments)
+	pick(&l.MaxAttributesPerElement, d.MaxAttributesPerElement)
+	pick(&l.MaxNameLength, d.MaxNameLength)
+	pick(&l.MaxNamespaceBindings, d.MaxNamespaceBindings)
+	pick(&l.MaxInstances, d.MaxInstances)
 	pick(&l.MaxUseNesting, d.MaxUseNesting)
+	pick(&l.MaxLayerDepth, d.MaxLayerDepth)
+	pick(&l.MaxPathSegments, d.MaxPathSegments)
+	pick(&l.MaxCSSBytes, d.MaxCSSBytes)
+	pick(&l.MaxCSSRules, d.MaxCSSRules)
+	pick(&l.MaxCSSMatchSteps, d.MaxCSSMatchSteps)
+	pick(&l.MaxImageBytes, d.MaxImageBytes)
+	pick(&l.MaxTotalImageBytes, d.MaxTotalImageBytes)
+	pick(&l.MaxTextCharacters, d.MaxTextCharacters)
 	pick(&l.MaxDrawn, d.MaxDrawn)
 	return l
 }
@@ -59,6 +102,15 @@ type svgNode struct {
 	name     string
 	attrs    map[string]string
 	children []*svgNode
+	// text is the character data of a "#text" node, kept only inside text,
+	// tspan, title, desc and style elements.
+	text           string
+	parent         *svgNode
+	index          int // position among the parent's element children
+	nElems         int
+	prevEl, lastEl *svgNode // the previous element sibling, and the last element child
+	// important lists the properties a style sheet set with !important.
+	important map[string]bool
 }
 
 // SVGImage is a parsed SVG picture. It is immutable and may be placed any
@@ -76,18 +128,25 @@ type svgNode struct {
 // of to the group as a whole. The text content is never run or fetched:
 // scripts and external references are ignored.
 type SVGImage struct {
-	// Width and Height are the natural size in points: the width and height
-	// attributes when set (user units are points; percentages are not
-	// resolved), else the viewBox size, else 100 by 100.
+	// Width and Height are the natural size in points, a CSS pixel being
+	// 0.75 pt: the width and height attributes when set (percentages are not
+	// resolved), else the viewBox size, else 100 by 100 pixels.
 	Width, Height float64
 
-	root    *svgNode
-	vb      [4]float64
-	hasVB   bool
-	par     string
-	ids     map[string]*svgNode
-	limits  SvgLimits
-	nodeCnt int
+	// Title and Description come from the root's title and desc elements.
+	Title, Description string
+
+	pxW, pxH  float64  // the size in CSS pixels
+	notes     []string // what parsing dropped or approximated
+	root      *svgNode
+	vb        [4]float64
+	hasVB     bool
+	par       string
+	ids       map[string]*svgNode
+	limits    SvgLimits
+	nodeCnt   int
+	textBytes int
+	images    map[*svgNode][]byte // decoded data: pictures
 }
 
 // ParseSVG reads an SVG document under the given limits (nil means
@@ -106,8 +165,9 @@ func ParseSVG(data []byte, limits *SvgLimits) (*SVGImage, error) {
 	dec.Strict = true
 	dec.Entity = nil
 	dec.CharsetReader = func(label string, in io.Reader) (io.Reader, error) { return in, nil }
-	img := &SVGImage{ids: map[string]*svgNode{}, limits: lim}
+	img := &SVGImage{ids: map[string]*svgNode{}, limits: lim, images: map[*svgNode][]byte{}}
 	var stack []*svgNode
+	bindings, textKeep := 0, 0
 	for {
 		tok, err := dec.Token()
 		if err == io.EOF {
@@ -117,6 +177,17 @@ func ParseSVG(data []byte, limits *SvgLimits) (*SVGImage, error) {
 			return nil, fmt.Errorf("%w: %v", ErrSVG, err)
 		}
 		switch t := tok.(type) {
+		case xml.Directive:
+			// A DTD can declare entities that expand into one another; none is read.
+			return nil, fmt.Errorf("%w: document type declarations and entities are refused", ErrSVG)
+		case xml.CharData:
+			if textKeep > 0 && len(stack) > 0 {
+				if img.textBytes += len(t); img.textBytes > lim.MaxBytes {
+					return nil, fmt.Errorf("%w: %w: text beyond %d bytes", ErrSVG, ErrLimit, lim.MaxBytes)
+				}
+				p := stack[len(stack)-1]
+				p.children = append(p.children, &svgNode{name: "#text", text: string(t), parent: p, index: -1})
+			}
 		case xml.StartElement:
 			if len(stack) >= lim.MaxDepth {
 				return nil, fmt.Errorf("%w: %w: nesting deeper than %d", ErrSVG, ErrLimit, lim.MaxDepth)
@@ -125,8 +196,22 @@ func ParseSVG(data []byte, limits *SvgLimits) (*SVGImage, error) {
 			if img.nodeCnt > lim.MaxElements {
 				return nil, fmt.Errorf("%w: %w: more than %d elements", ErrSVG, ErrLimit, lim.MaxElements)
 			}
+			if len(t.Name.Local) > lim.MaxNameLength {
+				return nil, fmt.Errorf("%w: %w: an element name of %d bytes", ErrSVG, ErrLimit, len(t.Name.Local))
+			}
+			if len(t.Attr) > lim.MaxAttributesPerElement {
+				return nil, fmt.Errorf("%w: %w: %d attributes on one element", ErrSVG, ErrLimit, len(t.Attr))
+			}
 			n := &svgNode{name: asciiLower(t.Name.Local), attrs: map[string]string{}}
 			for _, a := range t.Attr {
+				if len(a.Name.Local) > lim.MaxNameLength {
+					return nil, fmt.Errorf("%w: %w: an attribute name of %d bytes", ErrSVG, ErrLimit, len(a.Name.Local))
+				}
+				if a.Name.Space == "xmlns" || a.Name.Space == "" && a.Name.Local == "xmlns" {
+					if bindings++; bindings > lim.MaxNamespaceBindings {
+						return nil, fmt.Errorf("%w: %w: more than %d namespace declarations", ErrSVG, ErrLimit, lim.MaxNamespaceBindings)
+					}
+				}
 				name := asciiLower(a.Name.Local)
 				if a.Name.Space != "" && a.Name.Space != "http://www.w3.org/1999/xlink" && a.Name.Space != "xmlns" && name != "href" {
 					continue
@@ -145,11 +230,24 @@ func ParseSVG(data []byte, limits *SvgLimits) (*SVGImage, error) {
 				img.root = n
 			} else {
 				p := stack[len(stack)-1]
+				n.parent = p
+				n.index = p.nElems
+				p.nElems++
+				n.prevEl, p.lastEl = p.lastEl, n
 				p.children = append(p.children, n)
 			}
+			switch n.name {
+			case "text", "tspan", "title", "desc", "style":
+				textKeep++
+			}
+			img.noteElement(n)
 			stack = append(stack, n)
 		case xml.EndElement:
 			if len(stack) > 0 {
+				switch stack[len(stack)-1].name {
+				case "text", "tspan", "title", "desc", "style":
+					textKeep--
+				}
 				stack = stack[:len(stack)-1]
 			}
 		}
@@ -179,7 +277,25 @@ func ParseSVG(data []byte, limits *SvgLimits) (*SVGImage, error) {
 	if !(w > 0 && h > 0 && w < 1e6 && h < 1e6) {
 		return nil, fmt.Errorf("%w: size %g x %g", ErrSVG, w, h)
 	}
-	img.Width, img.Height = w, h
+	img.pxW, img.pxH = w, h
+	img.Width, img.Height = float64(w*0.75), float64(h*0.75)
+	img.Title, img.Description = img.rootText("title"), img.rootText("desc")
+	if err := img.applyStyleSheets(); err != nil {
+		return nil, err
+	}
+	if err := img.loadImages(); err != nil {
+		return nil, err
+	}
+	// Draw once on a canvas that paints nothing, so every bound on drawing
+	// (shapes, path segments, instances, layers, references, text) is met or
+	// refused here, before layout.
+	rd := &svgRender{img: img, cv: nullCanvas{}}
+	st := defaultSvgStyle()
+	st.m = Identity
+	rd.node(img.root, st, 0, 0)
+	if rd.err != nil {
+		return nil, rd.err
+	}
 	return img, nil
 }
 
@@ -193,7 +309,8 @@ func asciiLower(s string) string {
 	return string(b)
 }
 
-// parseLength reads a number with an optional unit (px, pt, in, cm, mm, pc);
+// parseLength reads a number with an optional unit (px, pt, in, cm, mm, pc) as
+// CSS pixels, the unit of user space;
 // a percentage or em is not a length here.
 func parseLength(s string) (float64, bool) {
 	s = strings.TrimSpace(s)
@@ -203,14 +320,11 @@ func parseLength(s string) (float64, bool) {
 	units := []struct {
 		u string
 		k float64
-	}{{"px", 0.75}, {"pt", 1}, {"in", 72}, {"cm", 72 / 2.54}, {"mm", 72 / 25.4}, {"pc", 12}}
+	}{{"px", 1}, {"pt", 96.0 / 72}, {"in", 96}, {"cm", 96 / 2.54}, {"mm", 96 / 25.4}, {"pc", 16}}
 	k := 1.0
 	for _, u := range units {
 		if strings.HasSuffix(s, u.u) {
 			s, k = strings.TrimSpace(s[:len(s)-2]), u.k
-			if u.u == "px" {
-				k = 1 // user units are points in the layout
-			}
 			break
 		}
 	}
@@ -313,10 +427,19 @@ type svgStyle struct {
 	fillOp, strokeOp, op float64
 	color                Color
 	m                    Matrix
+	// Text properties; sizes are in user units.
+	families  []string
+	fontSize  float64
+	weight    int
+	italic    bool
+	anchor    string
+	letterSp  float64
+	underline bool
+	strike    bool
 }
 
 func defaultSvgStyle() svgStyle {
-	return svgStyle{fill: svgPaint{set: true, col: Color{}}, stroke: svgPaint{none: true}, strokeW: 1, miter: 4, fillOp: 1, strokeOp: 1, op: 1, m: Identity}
+	return svgStyle{fill: svgPaint{set: true, col: Color{}}, stroke: svgPaint{none: true}, strokeW: 1, miter: 4, fillOp: 1, strokeOp: 1, op: 1, m: Identity, fontSize: 16, weight: 400}
 }
 
 // svgRender is one drawing of an image onto a canvas.
@@ -326,30 +449,45 @@ type svgRender struct {
 	drawn int
 	segs  int
 	err   error
+	// eng shapes text; nil counts it without drawing.
+	eng       *Engine
+	chars     int
+	instances int
+	layers    int
 }
 
 // Draw paints the picture into r on the canvas: scaled by the viewBox and
 // preserveAspectRatio to r and clipped to it. A limit hit while drawing
 // (shapes or path segments) stops the drawing and is returned as an error
 // wrapping [ErrLimit].
-func (img *SVGImage) Draw(cv Canvas, r Rect) error {
-	rd := &svgRender{img: img, cv: cv}
+func (img *SVGImage) Draw(cv Canvas, r Rect) error { return img.draw(cv, r, img.par, nil) }
+
+// DrawWith is Draw with fonts: text is shaped by the engine, with its
+// default style and the fonts of its registry, and drawn as text. Draw, which
+// has no fonts, leaves text out.
+func (img *SVGImage) DrawWith(cv Canvas, r Rect, e *Engine) error {
+	return img.draw(cv, r, img.par, e)
+}
+
+// draw paints into r with the given preserveAspectRatio value.
+func (img *SVGImage) draw(cv Canvas, r Rect, par string, eng *Engine) error {
+	rd := &svgRender{img: img, cv: cv, eng: eng}
 	cv.Save()
 	cv.ClipRect(r)
 	st := defaultSvgStyle()
-	st.m = img.viewTransform(r)
+	st.m = img.viewTransform(r, par)
 	rd.node(img.root, st, 0, 0)
 	cv.Restore()
 	return rd.err
 }
 
-func (img *SVGImage) viewTransform(r Rect) Matrix {
-	vx, vy, vw, vh := 0.0, 0.0, img.Width, img.Height
+func (img *SVGImage) viewTransform(r Rect, parAttr string) Matrix {
+	vx, vy, vw, vh := 0.0, 0.0, img.pxW, img.pxH
 	if img.hasVB {
 		vx, vy, vw, vh = img.vb[0], img.vb[1], img.vb[2], img.vb[3]
 	}
 	sx, sy := r.W/vw, r.H/vh
-	par := strings.Fields(img.par)
+	par := strings.Fields(parAttr)
 	if len(par) > 0 && par[0] == "defer" {
 		par = par[1:]
 	}
@@ -398,17 +536,35 @@ func (rd *svgRender) node(n *svgNode, parent svgStyle, use, depth int) {
 		return
 	}
 	switch n.name {
-	case "defs", "lineargradient", "radialgradient", "clippath", "mask", "symbol", "style", "script", "title", "desc", "metadata", "text", "image", "filter", "pattern", "marker", "foreignobject":
+	case "defs", "lineargradient", "radialgradient", "clippath", "mask", "symbol", "style", "script", "title", "desc", "metadata", "filter", "pattern", "marker", "foreignobject", "#text":
 		return
 	}
+	if use > 0 {
+		if rd.instances++; rd.instances > rd.img.limits.MaxInstances {
+			rd.fail(fmt.Errorf("%w: %w: more than %d elements instantiated by use", ErrSVG, ErrLimit, rd.img.limits.MaxInstances))
+			return
+		}
+	}
 	st := rd.style(n, parent)
+	if rd.isLayer(n) {
+		if rd.layers++; rd.layers > rd.img.limits.MaxLayerDepth {
+			rd.fail(fmt.Errorf("%w: %w: groups with opacity, a mask or a blend mode nested deeper than %d", ErrSVG, ErrLimit, rd.img.limits.MaxLayerDepth))
+			return
+		}
+		defer func() { rd.layers-- }()
+	}
 	switch n.name {
 	case "svg", "g", "a", "switch":
 		for _, c := range n.children {
 			rd.node(c, st, use, depth+1)
 		}
+	case "text":
+		rd.text(n, st)
+	case "image":
+		rd.picture(n, st)
 	case "use":
 		if use >= rd.img.limits.MaxUseNesting {
+			rd.fail(fmt.Errorf("%w: %w: references nested deeper than %d", ErrSVG, ErrLimit, rd.img.limits.MaxUseNesting))
 			return
 		}
 		ref := strings.TrimPrefix(strings.TrimSpace(n.attrs["href"]), "#")
@@ -435,12 +591,21 @@ func (rd *svgRender) style(n *svgNode, parent svgStyle) svgStyle {
 		for k, v := range attrs {
 			merged[k] = v
 		}
-		for _, decl := range strings.Split(css, ";") {
-			if k, v, ok := strings.Cut(decl, ":"); ok {
-				merged[asciiLower(strings.TrimSpace(k))] = strings.TrimSpace(v)
+		for _, d := range parseDecls(css) {
+			if !n.important[d.prop] {
+				merged[d.prop] = d.val
 			}
 		}
 		attrs = merged
+	}
+	if hasInherit(attrs) {
+		m := make(map[string]string, len(attrs))
+		for k, v := range attrs {
+			if asciiLower(strings.TrimSpace(v)) != "inherit" {
+				m[k] = v
+			}
+		}
+		attrs = m
 	}
 	num := func(k string, dst *float64) {
 		if v, ok := attrs[k]; ok {
@@ -520,6 +685,7 @@ func (rd *svgRender) style(n *svgNode, parent svgStyle) svgStyle {
 		}
 	}
 	st.fillOp, st.strokeOp = min(st.fillOp, 1), min(st.strokeOp, 1)
+	svgTextStyle(&st, attrs)
 	if v, ok := attrs["transform"]; ok {
 		st.m = parseSvgTransform(v).Mul(st.m)
 	}
@@ -1107,85 +1273,4 @@ func (rd *svgRender) stops(n *svgNode, hop int) []GradientStop {
 		}
 	}
 	return out
-}
-
-// SVG places an [SVGImage] as a figure. Width and Height set the size in
-// points (one of them keeps the picture's aspect ratio; both 0 means the
-// natural size); a picture wider than the room offered is scaled down to the
-// width, keeping its aspect ratio. In tagged output it is a "Figure" with Alt;
-// without Alt a diagnostic is recorded, and Decorative makes it an artifact.
-type SVG struct {
-	Image         *SVGImage
-	Width, Height float64
-	Alt           string
-	Decorative    bool
-	// Align places a picture narrower than the room offered.
-	Align HAlign
-}
-
-// MinMax implements [MinMaxer].
-func (s *SVG) MinMax(*Context) (float64, float64) {
-	w, _ := s.size()
-	return 0, w
-}
-
-func (s *SVG) size() (float64, float64) {
-	if s.Image == nil {
-		return 0, 0
-	}
-	w, h := s.Width, s.Height
-	ar := s.Image.Width / s.Image.Height
-	switch {
-	case w > 0 && h > 0:
-	case w > 0:
-		h = w / ar
-	case h > 0:
-		w = h * ar
-	default:
-		w, h = s.Image.Width, s.Image.Height
-	}
-	return w, h
-}
-
-// Layout implements [Element].
-func (s *SVG) Layout(ctx *Context, c Constraint) Result {
-	if s.Image == nil || s.Image.root == nil {
-		ctx.Fail(fmt.Errorf("%w: %w: no image", ErrInvalid, ErrSVG))
-		return Result{Status: NoFit}
-	}
-	w, h := s.size()
-	if !(w > 0 && h > 0 && w < 1e7 && h < 1e7) {
-		ctx.Fail(fmt.Errorf("%w: SVG size %g x %g", ErrInvalid, w, h))
-		return Result{Status: NoFit}
-	}
-	if finite(c.W) && w > c.W {
-		h, w = h*c.W/w, c.W
-	}
-	if finite(c.H) && h > c.H+fitEps {
-		if c.AtTop {
-			ctx.Overflow(c, w, h)
-		}
-		return Result{Status: NoFit}
-	}
-	node := &Node{W: w, H: h, Name: "SVG"}
-	img := s.Image
-	node.Paint = func(cv Canvas, d *DrawState, x, y float64) {
-		if err := img.Draw(cv, Rect{X: x, Y: y, W: w, H: h}); err != nil {
-			ctx.Note("SVG drawing stopped: %v", err)
-		}
-	}
-	switch {
-	case s.Decorative:
-		node = &Node{W: w, H: h, Artifact: true, Children: []*Node{node}, Name: "SVG"}
-	default:
-		if s.Alt == "" {
-			ctx.Note("SVG has no alternate text")
-		}
-		if tag := ctx.newTag("Figure"); tag != nil {
-			tag.Alt = s.Alt
-			node.Tag = tag
-		}
-	}
-	node.X = alignOffset(s.Align, ctx.Direction() == RTL, c.W, w)
-	return Result{Status: Complete, W: w, H: h, Node: node}
 }

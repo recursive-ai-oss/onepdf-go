@@ -2,6 +2,7 @@ package layout
 
 import (
 	"sort"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -177,7 +178,13 @@ func (sp *Shaped) layoutFrom(width float64, from int) *ParagraphLayout {
 			}
 			l := Line{h: h, a: a, t: t, Hyphen: o.hyph, Overflows: over, ParagraphEnd: n == hl.i1, Top: top}
 			if t > a {
-				l.Start, l.End = int(sp.items[a].start), int(sp.items[t-1].end)
+				// Items of a right-to-left run are in display order, so the
+				// text range is the extent of all of them.
+				l.Start, l.End = int(sp.items[a].start), int(sp.items[a].end)
+				for k := a + 1; k < t; k++ {
+					l.Start = min(l.Start, int(sp.items[k].start))
+					l.End = max(l.End, int(sp.items[k].end))
+				}
 			} else {
 				l.Start = int(sp.items[a].start)
 				l.End = l.Start
@@ -254,22 +261,31 @@ func (sp *Shaped) box(l *Line) {
 		st := &sp.styles[it.span]
 		if it.flags&itemInline != 0 {
 			obj := sp.p.Spans[it.span].Inline
-			switch obj.Align {
-			case InlineTop:
+			// The line always holds the strut of the text the object is in.
+			fa, fd := faceBox(it.face, it.size)
+			sa, sd := fa, fd
+			if st.LineHeight > 0 {
+				extra := (float64(st.LineHeight*it.size) - (fa + fd)) / 2
+				sa, sd = fa+float64(extra), fd+float64(extra)
+			}
+			add(sa, sd)
+			if obj.FixedLine {
+				continue
+			}
+			above, below, ok := obj.extent(fa, fd)
+			switch {
+			case !ok && obj.Align == InlineTop:
 				topH = max(topH, obj.Height)
-			case InlineBottom:
+			case !ok:
 				bottomH = max(bottomH, obj.Height)
-			case InlineMiddle:
-				m := float64(inlineMiddle * it.size)
-				add(float64(obj.Height/2)+m, max(float64(obj.Height/2)-m, 0))
 			default:
-				add(obj.Height, 0)
+				add(above, below)
 			}
 			continue
 		}
 		a, d := faceBox(it.face, it.size)
 		if st.LineHeight > 0 {
-			extra := (float64(st.LineHeight*st.Size) - (a + d)) / 2
+			extra := (float64(st.LineHeight*it.size) - (a + d)) / 2
 			a, d = a+float64(extra), d+float64(extra)
 		} else {
 			a += it.raise
@@ -295,7 +311,7 @@ func (sp *Shaped) box(l *Line) {
 		st := &sp.styles[it.span]
 		a, d := faceBox(it.face, it.size)
 		if st.LineHeight > 0 {
-			extra := (float64(st.LineHeight*st.Size) - (a + d)) / 2
+			extra := (float64(st.LineHeight*it.size) - (a + d)) / 2
 			a, d = a+float64(extra), d+float64(extra)
 		}
 		add(a, d)
@@ -487,11 +503,29 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 	}
 
 	pen := ox + l.X
+	if sp.single && sp.ds != nil {
+		// A paragraph that is one line draws its page numbers as wide as their digits, so what
+		// follows them closes up; a line aligned to the end or the centre moves by what was saved.
+		saved := 0.0
+		for _, d := range order {
+			if o := sp.p.Spans[d.it.span].Inline; d.it.flags&itemInline != 0 && o != nil && o.Number != nil && sp.exactWidth(o.Number) {
+				_, w := numberGlyphs(d.it.face, d.it.size, o.Number.Kind.text(sp.ds), 0)
+				saved += d.it.adv - w
+			}
+		}
+		switch sp.align {
+		case AlignRight, AlignEnd:
+			pen += saved
+		case AlignCenter:
+			pen += float64(saved / 2)
+		}
+	}
 	baseY := oy + l.Top + l.Baseline
 	lineTop := oy + l.Top
 
 	type run struct {
 		gr      GlyphRun
+		pal     ColorPalette
 		first   *drawItem
 		lastEnd int
 		lastSt  int
@@ -500,6 +534,10 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 	var runs []*run
 	flush := func() {
 		if cur == nil {
+			return
+		}
+		if len(cur.gr.Glyphs) == 0 {
+			cur = nil
 			return
 		}
 		if cur.gr.RTL {
@@ -517,25 +555,44 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 		st      *TextStyle
 		it      *item
 		linkKey *Link
+		text    string
+		// own is a link around an inline object: it covers the object's box.
+		own    bool
+		oy, oh float64
 	}
 	var decor []seg
 	var links []seg
 	extend := func(list *[]seg, key func(s *seg) bool, x0, x1 float64, st *TextStyle, it *item, lk *Link) {
 		if n := len(*list); n > 0 {
 			s := &(*list)[n-1]
-			if key(s) && absf(s.x1-x0) < 1e-6 {
+			if key(s) && !s.own && absf(s.x1-x0) < 1e-6 {
 				s.x1 = x1
+				if lk != nil && it.flags&itemInline == 0 {
+					s.text += sp.text[it.start:it.end]
+				}
 				return
 			}
 		}
-		*list = append(*list, seg{x0, x1, st, it, lk})
+		txt := ""
+		if lk != nil && it.flags&itemInline == 0 {
+			txt = sp.text[it.start:it.end]
+		}
+		*list = append(*list, seg{x0: x0, x1: x1, st: st, it: it, linkKey: lk, text: txt})
 	}
 	for di := range order {
 		d := &order[di]
 		it := d.it
 		st := &sp.styles[it.span]
 		rtl := d.level&1 == 1
-		same := cur != nil && cur.first.it.face == it.face && cur.gr.Size == it.size && cur.gr.RTL == rtl &&
+		if it.flags&itemInline != 0 && cur != nil && !cur.gr.RTL && sp.p.Spans[it.span].Inline.Number != nil {
+			// The space before a page number is room, not text: the run ends at the word.
+			if g := &cur.gr; len(g.Glyphs) > 1 && len(g.Clusters) > 0 && strings.HasSuffix(g.Text, " ") {
+				if cl := g.Clusters[len(g.Clusters)-1]; cl.GlyphEnd-cl.GlyphStart == 1 && cl.TextEnd-cl.TextStart == 1 && cl.GlyphEnd == len(g.Glyphs) {
+					g.Glyphs, g.Clusters, g.Text = g.Glyphs[:len(g.Glyphs)-1], g.Clusters[:len(g.Clusters)-1], g.Text[:len(g.Text)-1]
+				}
+			}
+		}
+		same := cur != nil && cur.first.it.span == it.span && cur.first.it.face == it.face && cur.gr.Size == it.size && cur.gr.RTL == rtl &&
 			cur.gr.Hyphen == d.hyph && cur.gr.Raise == it.raise && *sp.styles[cur.first.it.span].Color == *st.Color
 		if same && !d.hyph {
 			if rtl {
@@ -550,6 +607,9 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 		if !same {
 			flush()
 			cur = &run{first: d}
+			if st.Palette != nil {
+				cur.pal = *st.Palette
+			}
 			cur.gr = GlyphRun{Font: it.face, Size: it.size, Color: *st.Color, Y: baseY - it.raise, RTL: rtl, Hyphen: d.hyph, Raise: it.raise}
 			cur.lastSt, cur.lastEnd = int(it.start), int(it.end)
 			if d.hyph {
@@ -560,20 +620,38 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 		if it.flags&itemInline != 0 {
 			flush()
 			obj := sp.p.Spans[it.span].Inline
-			top := baseY - obj.Height
-			switch obj.Align {
-			case InlineTop:
-				top = lineTop
-			case InlineBottom:
-				top = lineTop + l.Height - obj.Height
-			case InlineMiddle:
-				top = baseY - float64(inlineMiddle*it.size) - float64(obj.Height/2)
+			if obj.Number != nil {
+				room := it.adv
+				if sp.exactWidth(obj.Number) {
+					_, room = numberGlyphs(it.face, it.size, obj.Number.Kind.text(sp.ds), 0)
+				}
+				sp.drawNumber(c, it, st, obj.Number, pen, baseY, room)
+				pen += room
+				continue
 			}
-			obj.draw(c, Rect{X: pen, Y: top, W: obj.Width, H: obj.Height})
+			if obj.Number != nil {
+				room := it.adv
+				if sp.exactWidth(obj.Number) {
+					_, room = numberGlyphs(it.face, it.size, obj.Number.Kind.text(sp.ds), 0)
+				}
+				sp.drawNumber(c, it, st, obj.Number, pen, baseY, room)
+				pen += room
+				continue
+			}
+			fa, fd := faceBox(it.face, it.size)
+			top := obj.top(baseY, lineTop, l.Height, fa, fd)
+			var alt *GlyphRun
+			if obj.Alt != "" && !obj.Artifact && obj.AltAsText {
+				if id := it.face.Font.GlyphIndex(' '); id != 0 {
+					alt = &GlyphRun{Font: it.face, Size: it.size, Color: *st.Color, Y: baseY - it.raise, Raise: it.raise,
+						Glyphs: []Glyph{{ID: uint16(id), X: pen}}}
+				}
+			}
+			obj.draw(c, Rect{X: pen, Y: top, W: obj.Width, H: obj.Height}, alt)
 			pen += it.adv
 			if st.Link != nil {
 				lk := st.Link
-				extend(&links, func(s *seg) bool { return s.linkKey == lk }, x0, pen, st, it, lk)
+				links = append(links, seg{x0: x0, x1: pen, st: st, it: it, linkKey: lk, own: true, oy: top, oh: obj.Height})
 			}
 			continue
 		}
@@ -636,7 +714,7 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 	}
 	flush()
 	for _, r := range runs {
-		for _, part := range splitColorLayers(&r.gr) {
+		for _, part := range splitColorLayersIn(&r.gr, r.pal) {
 			c.GlyphRun(part)
 		}
 	}
@@ -654,7 +732,7 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 			if m.UnderlinePosition == 0 {
 				pos = -0.1 * s.it.size
 			}
-			c.FillRect(Rect{X: s.x0, Y: by - pos - float64(th/2), W: s.x1 - s.x0, H: th}, *s.st.Color)
+			c.FillRect(Rect{X: s.x0, Y: by - pos, W: s.x1 - s.x0, H: th}, *s.st.Color)
 		}
 		if s.st.Strike {
 			th := float64(m.StrikeoutSize) * k
@@ -666,11 +744,17 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 			if m.StrikeoutPosition == 0 {
 				pos = 0.3 * s.it.size
 			}
-			c.FillRect(Rect{X: s.x0, Y: by - pos - float64(th/2), W: s.x1 - s.x0, H: th}, *s.st.Color)
+			c.FillRect(Rect{X: s.x0, Y: by - pos, W: s.x1 - s.x0, H: th}, *s.st.Color)
 		}
 	}
 	for _, s := range links {
-		c.Link(Rect{X: s.x0, Y: lineTop, W: s.x1 - s.x0, H: l.Height}, *s.linkKey)
+		lk := *s.linkKey
+		lk.Contents = strings.TrimSpace(s.text)
+		if s.own {
+			c.Link(Rect{X: s.x0, Y: s.oy, W: s.x1 - s.x0, H: s.oh}, lk)
+			continue
+		}
+		c.Link(Rect{X: s.x0, Y: lineTop, W: s.x1 - s.x0, H: l.Height}, lk)
 	}
 }
 
@@ -679,4 +763,16 @@ func absf(f float64) float64 {
 		return -f
 	}
 	return f
+}
+
+// words returns the text of every line joined by single spaces.
+func (pl *ParagraphLayout) words() string {
+	var b strings.Builder
+	for i := range pl.Lines {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(pl.Text(i))
+	}
+	return b.String()
 }

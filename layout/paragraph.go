@@ -83,6 +83,10 @@ func (e *Engine) chainFor(st *TextStyle) (*chainEntry, error) {
 	for i, f := range faces {
 		fs[i] = f.Font
 	}
+	if faces[0].Standard != "" {
+		faces = faces[:1] // a standard font takes no fallback
+		fs = fs[:1]
+	}
 	ce := &chainEntry{faces: faces, chain: onefont.NewFallbackChain(fs...)}
 	e.chains[key] = ce
 	return ce, nil
@@ -146,11 +150,21 @@ type Shaped struct {
 	// Warnings lists characters no font of their style had; they are drawn
 	// as the first font's missing-glyph box.
 	Warnings []string
+	// Notes are the diagnostics of the paragraph's inline objects.
+	Notes []string
 
 	align  Alignment
 	dir    Direction
 	indent float64
 	jls    bool
+
+	// totals is true when a page number of the text needs the page count.
+	totals bool
+	// ds and single are set while the text is drawn: the page, and whether
+	// the whole paragraph is one line (page numbers are then as wide as their
+	// digits).
+	ds     *DrawState
+	single bool
 
 	minContent, maxContent float64
 	haveContent            bool
@@ -246,6 +260,10 @@ func groupKey(s *TextStyle) string {
 	return b.String()
 }
 
+// Text is the normalised text of the paragraph: line ends are '\n', tabs are
+// spaces, other controls and soft hyphens are gone. Line offsets index it.
+func (sp *Shaped) Text() string { return sp.text }
+
 // Shape normalises, itemises and shapes a paragraph. It returns an error
 // wrapping [ErrFontNotRegistered] when a style resolves to no font and
 // [ErrLimit] for a paragraph over [MaxParagraphChars].
@@ -257,10 +275,14 @@ func (e *Engine) Shape(p *Paragraph) (*Shaped, error) {
 	if total > 4*MaxParagraphChars {
 		return nil, fmt.Errorf("%w: paragraph of %d bytes", ErrLimit, total)
 	}
+	var notes []string
 	for i := range p.Spans {
 		if o := p.Spans[i].Inline; o != nil {
 			if err := o.validate(); err != nil {
 				return nil, err
+			}
+			if o.Note != "" {
+				notes = append(notes, o.Note)
 			}
 		}
 	}
@@ -269,6 +291,7 @@ func (e *Engine) Shape(p *Paragraph) (*Shaped, error) {
 		return nil, fmt.Errorf("%w: paragraph of more than %d characters", ErrLimit, MaxParagraphChars)
 	}
 	sp := &Shaped{p: p, text: string(textB), spanEnds: ends, align: p.Align, dir: p.Direction, indent: p.FirstLineIndent, jls: p.JustifyWithLetterSpacing}
+	sp.Notes = notes
 	base := e.Defaults.merge(&p.Style)
 	sp.items = make([]item, 0, min(len(sp.text)+4, 1<<20))
 	sp.glyphs = make([]glyphRec, 0, min(len(sp.text)+4, 1<<20))
@@ -277,6 +300,11 @@ func (e *Engine) Shape(p *Paragraph) (*Shaped, error) {
 	keys := map[string]int{}
 	for i := range p.Spans {
 		st := base.merge(&p.Spans[i].Style)
+		if st.Palette != nil {
+			if err := st.Palette.validate(); err != nil {
+				return nil, err
+			}
+		}
 		st.finish()
 		sp.styles[i] = st
 		k := groupKey(&st)
@@ -363,6 +391,10 @@ func (e *Engine) shapeLine(sp *Shaped, hs, he int, gids []int, shy []int) error 
 	for r := range e.bidi.Runs(0, len(line)) {
 		bruns = append(bruns, brun{r.Start, r.End, uint8(r.Level)})
 	}
+	// Runs come in visual order; items are kept in logical order, which line
+	// breaking, trailing-space trimming and the reordering of a drawn line
+	// (rule L2) all expect.
+	sort.SliceStable(bruns, func(i, j int) bool { return bruns[i].s < bruns[j].s })
 	for _, br := range bruns {
 		// Split at group changes of the spans.
 		a := br.s
@@ -413,6 +445,13 @@ func (e *Engine) shapeLine(sp *Shaped, hs, he int, gids []int, shy []int) error 
 		}
 		return -1
 	}
+	// No break next to an object that asks to stay with its neighbours.
+	keep := map[int]bool{}
+	for si, s := range sp.p.Spans {
+		if s.Inline != nil && s.Inline.KeepWithNeighbours {
+			keep[sp.spanEnds[si]-3], keep[sp.spanEnds[si]] = true, true
+		}
+	}
 	bi, ei := 0, 0
 	last := -1
 	for bi < len(e.breaks) || ei < len(extra) {
@@ -430,7 +469,7 @@ func (e *Engine) shapeLine(sp *Shaped, hs, he int, gids []int, shy []int) error 
 			continue
 		}
 		k := itemAt(pos)
-		if k < 0 || k <= last {
+		if k < 0 || k <= last || keep[hs+pos] {
 			continue
 		}
 		last = k
@@ -487,6 +526,18 @@ func featureList(st *TextStyle, extra string) []onefont.Feature {
 	if extra != "" {
 		if f, err := onefont.ParseFeature(extra); err == nil {
 			fs = append(fs, f)
+		}
+	}
+	return fs
+}
+
+// standardOff switches off the features a standard font does not have:
+// kerning and ligatures.
+func standardOff() []onefont.Feature {
+	var fs []onefont.Feature
+	for _, t := range []string{"kern", "liga", "clig", "calt"} {
+		if tag, err := onefont.ParseTag(t); err == nil {
+			fs = append(fs, onefont.Feature{Tag: tag, Value: 0})
 		}
 	}
 	return fs
@@ -568,7 +619,9 @@ func (e *Engine) shapePiece(sp *Shaped, hs, a, b, si int, level uint8) error {
 				}
 			}
 		default:
-			if len(st.Features) > 0 {
+			if face.Standard != "" {
+				opts = append(opts, onefont.WithFeatures(append(standardOff(), featureList(st, "")...)...))
+			} else if len(st.Features) > 0 {
 				opts = append(opts, onefont.WithFeatures(featureList(st, "")...))
 			}
 			if err := e.shaper.Shape(&e.run, sub, face.Font, opts...); err != nil {
@@ -631,6 +684,12 @@ func (e *Engine) itemsFromRun(sp *Shaped, face *FontFace, off, n, si int, level 
 			it.flags |= itemInline
 			it.g1 = it.g0
 			it.adv = sp.p.Spans[sIdx].Inline.Width
+			if n := sp.p.Spans[sIdx].Inline.Number; n != nil {
+				it.adv = float64(n.reserved()) * digitAdvance(face, size)
+				if n.Kind.needsTotals() {
+					sp.totals = true
+				}
+			}
 			sp.items = append(sp.items, it)
 			continue
 		}

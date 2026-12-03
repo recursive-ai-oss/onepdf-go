@@ -27,7 +27,10 @@ func ExampleVerify() {
 	if err != nil {
 		panic(err)
 	}
-	report := Verify(doc, WithTrustAnchors(p.root), WithValidationTime(testEpoch.AddDate(0, 0, 1)))
+	report, err := Verify(doc, WithTrustAnchors(p.root), WithValidationTime(testEpoch.AddDate(0, 0, 1)))
+	if err != nil {
+		panic(err)
+	}
 	fmt.Println(report.Summary())
 	for _, v := range report.Signatures {
 		fmt.Println(v.Signature.FieldName(), v.Integrity, v.SignatureCheck, v.Chain, v.Coverage)
@@ -81,7 +84,7 @@ func ExampleSign() {
 		panic(err)
 	}
 	signed, _ := onepdf.OpenBytes(out.Bytes())
-	v := Verify(signed, WithTrustAnchors(p.root), WithValidationTime(testEpoch.AddDate(0, 0, 1))).Signatures[0]
+	v := verifyAll(signed, WithTrustAnchors(p.root), WithValidationTime(testEpoch.AddDate(0, 0, 1))).Signatures[0]
 	fmt.Println(res.FieldName, v.IsValid, bytes.HasPrefix(out.Bytes(), signBase()), res.SignedLength == int64(out.Len()))
 	// Output:
 	// Approval true true true
@@ -105,21 +108,38 @@ func ExampleAddPlaceholder() {
 		panic(err)
 	}
 	signed, _ := onepdf.OpenBytes(file)
-	v := Verify(signed, WithTrustAnchors(p.root), WithValidationTime(testEpoch.AddDate(0, 0, 1))).Signatures[0]
+	v := verifyAll(signed, WithTrustAnchors(p.root), WithValidationTime(testEpoch.AddDate(0, 0, 1))).Signatures[0]
 	fmt.Println(ph.FieldName, ph.ContentsReserve, v.IsValid)
 	// Output:
 	// Approval 6000 true
 }
 
-// ComputeDigest hashes the file without the hole, reading it in pieces.
-func ExampleComputeDigest() {
+// Digest hashes the file without the hole, reading it in pieces, the way a
+// signer that only holds the file does.
+func ExamplePlaceholder_Digest() {
 	doc, _ := onepdf.OpenBytes(signBase(), onepdf.WithEditing())
 	var out bytes.Buffer
 	ph, _ := AddPlaceholder(doc, &out, 1000)
-	d, err := ComputeDigest(bytes.NewReader(out.Bytes()), int64(out.Len()), ph.HoleStart, ph.HoleEnd, crypto.SHA256)
-	fmt.Println(err, bytes.Equal(d, ph.Digest))
+	d, err := ph.Digest(bytes.NewReader(out.Bytes()), int64(out.Len()))
+	fmt.Println(err, bytes.Equal(d, ph.ByteRangeDigest))
 	// Output:
 	// <nil> true
+}
+
+// HoleDigest and FillHole work from offsets alone, for a file that another
+// process wrote.
+func ExampleFillHole() {
+	doc, _ := onepdf.OpenBytes(signBase(), onepdf.WithEditing())
+	var out bytes.Buffer
+	ph, _ := AddPlaceholder(doc, &out, 1000)
+	file := out.Bytes()
+	d, err := HoleDigest(bytes.NewReader(file), int64(len(file)), ph.HoleStart, ph.HoleEnd, crypto.SHA256)
+	fmt.Println(err, bytes.Equal(d, ph.ByteRangeDigest))
+	err = FillHole(&byteFile{file}, int64(len(file)), ph.HoleStart, ph.HoleEnd, []byte{0x30, 0x00})
+	fmt.Println(err, string(file[ph.HoleStart:ph.HoleStart+7]))
+	// Output:
+	// <nil> true
+	// <nil> <300000
 }
 
 // byteFile is an in-memory HoleFile.

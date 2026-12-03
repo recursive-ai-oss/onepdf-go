@@ -147,7 +147,7 @@ func (u Unconstrained) Layout(ctx *Context, c Constraint) Result {
 		return r
 	}
 	if r.Status != Complete {
-		noSplit(ctx, "Unconstrained")
+		noSplit(ctx, "Unconstrained", c.W)
 		return Result{Status: NoFit}
 	}
 	node := &Node{W: r.W, H: r.H, Name: "Unconstrained"}
@@ -210,7 +210,7 @@ func (s ScaleToFit) Layout(ctx *Context, c Constraint) Result {
 		return natural
 	}
 	if natural.Status != Complete {
-		noSplit(ctx, "ScaleToFit")
+		noSplit(ctx, "ScaleToFit", c.W)
 		return Result{Status: NoFit}
 	}
 	tooWide := finite(c.W) && natural.W > c.W+fitEps
@@ -276,3 +276,34 @@ func (s ScaleToFit) MinMax(ctx *Context) (float64, float64) {
 	_, mx := ctx.minMax("ScaleToFit", -1, s.Child)
 	return 0, mx
 }
+
+// WithStyle sets the text style its child's text starts from: fields the
+// style leaves at their zero value keep what the document's default style (or
+// an enclosing WithStyle) sets, and text that sets a field itself keeps its
+// own. It changes no geometry of its own.
+type WithStyle struct {
+	Style TextStyle
+	Child Element
+}
+
+// Layout implements [Element].
+func (w WithStyle) Layout(ctx *Context, c Constraint) Result {
+	old := ctx.Engine.Defaults
+	ctx.Engine.Defaults = old.merge(&w.Style)
+	r := ctx.Layout("WithStyle", -1, w.Child, c)
+	ctx.Engine.Defaults = old
+	if r.Next != nil {
+		r.Next = WithStyle{Style: w.Style, Child: r.Next}
+	}
+	return r
+}
+
+// MinMax implements [MinMaxer].
+func (w WithStyle) MinMax(ctx *Context) (float64, float64) {
+	old := ctx.Engine.Defaults
+	ctx.Engine.Defaults = old.merge(&w.Style)
+	mn, mx := ctx.minMax("WithStyle", -1, w.Child)
+	ctx.Engine.Defaults = old
+	return mn, mx
+}
+func (w WithStyle) keepWithNext() bool { return isKeepWithNext(w.Child) }

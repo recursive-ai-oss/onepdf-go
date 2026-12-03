@@ -133,7 +133,7 @@ func (sp *Shaped) kpBreak(h, a int, first bool, width float64) []int {
 	passes = append(passes,
 		passCfg{true, opt.Tolerance, 0, false},
 		passCfg{true, opt.Tolerance, opt.EmergencyStretch, false},
-		passCfg{true, kpInfBad, opt.EmergencyStretch, true})
+		passCfg{true, kpInfBad, 0, true})
 	for _, ps := range passes {
 		if r, ok, tooBig := sp.kpPass(h, a, first, width, &opt, ss, sk, justify, ps.hyph, ps.tol, ps.emergency, ps.last); ok {
 			return r
@@ -205,15 +205,18 @@ func (sp *Shaped) kpPass(h, a int, first bool, width float64, opt *KnuthPlassOpt
 			}
 			stretch += float64(emergency * width)
 			var r float64
-			bad := 0
+			bad := 0.0
 			slack := avail - w
+			if slack < 0 && slack > -fitEps {
+				slack = 0
+			}
 			tooTight := false
 			switch {
-			case final && slack >= 0:
+			case final && slack >= 0, slack == 0:
 				r, bad = 0, 0
 			case slack >= 0:
 				if stretch <= 0 {
-					r, bad = math.Inf(1), kpInfBad
+					r, bad = math.Inf(1), float64(kpInfBad)
 				} else {
 					r = slack / stretch
 					bad = kpBadness(r)
@@ -233,12 +236,12 @@ func (sp *Shaped) kpPass(h, a int, first bool, width float64, opt *KnuthPlassOpt
 					continue
 				}
 				// Last resort: set the overfull piece alone.
-				bad = kpInfBad
+				bad = float64(kpInfBad)
 				r = -1
 				nd.retired = true
 			}
 			next = append(next, ai)
-			if bad > tol && !(tooTight && last) {
+			if bad > float64(tol) && !(tooTight && last) {
 				continue
 			}
 			cl := int8(1)
@@ -252,7 +255,7 @@ func (sp *Shaped) kpPass(h, a int, first bool, width float64, opt *KnuthPlassOpt
 			case bad > 12:
 				cl = 2
 			}
-			d := float64(opt.LinePenalty + bad)
+			d := float64(opt.LinePenalty) + bad
 			d = float64(d * d)
 			if pen > 0 {
 				d += float64(float64(pen) * float64(pen))
@@ -350,16 +353,36 @@ func (sp *Shaped) isExplicitHyphenBreak(b int) bool {
 	return c == '-' || (e >= 3 && sp.text[e-3:e] == "\u2010")
 }
 
-func kpBadness(r float64) int {
+// kpBadness is 100|r|^3 capped at 10000, in plain double arithmetic.
+func kpBadness(r float64) float64 {
 	a := math.Abs(r)
 	if a > 10 {
 		return kpInfBad
 	}
-	b := float64(float64(float64(100*a)*a) * a)
-	if b > kpInfBad {
-		return kpInfBad
-	}
-	return int(float64(b) + 0.5)
+	return min(float64(100*kpCube(a)), kpInfBad)
+}
+
+// twoProduct returns x*y as a rounded product and its exact rounding error
+// (Dekker's splitting, so no fused multiply-add is involved).
+func twoProduct(x, y float64) (p, e float64) {
+	const split = 134217729 // 2^27 + 1
+	p = float64(x * y)
+	cx := float64(split * x)
+	xh := cx - (cx - x)
+	xl := x - xh
+	cy := float64(split * y)
+	yh := cy - (cy - y)
+	yl := y - yh
+	e = float64(float64(xh*yh)-p) + float64(xh*yl) + float64(xl*yh) + float64(xl*yl)
+	return p, e
+}
+
+// kpCube is a*a*a rounded once, so the result does not depend on how a
+// platform evaluates the two products.
+func kpCube(a float64) float64 {
+	p, pe := twoProduct(a, a)
+	h, he := twoProduct(p, a)
+	return h + (he + float64(pe*a))
 }
 
 func absInt(a int) int {

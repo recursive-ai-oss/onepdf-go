@@ -439,6 +439,39 @@ func (c *uaChecker) preparePart2() error {
 			}
 		}
 	}
+	return c.outlineStructDests()
+}
+
+// outlineStructDests turns the destination of each outline item that names a structure element (/SE) into a
+// structure destination, whose first item is that element (ISO 32000-2 12.3.2.3; ISO 14289-2 8.8). The page
+// position stays the old destination's.
+func (c *uaChecker) outlineStructDests() error {
+	first := c.d.Catalog().Dict("Outlines")
+	if first == nil {
+		return nil
+	}
+	seen := map[any]bool{}
+	stack := []*Dict{first.Dict("First")}
+	for len(stack) > 0 && len(seen) < 1<<16 {
+		it := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		for it != nil && !seen[nodeID(it)] && len(seen) < 1<<16 {
+			seen[nodeID(it)] = true
+			if se := it.Dict("SE"); se != nil && isStructElem(se) {
+				if old := it.Array("Dest"); old != nil {
+					if _, page := old.Get(0).(*Dict); page {
+						if err := it.Set("Dest", NewArray(se.Ref(), Name("XYZ"), old.Get(1+1), old.Get(1+2), old.Get(1+3))); err != nil {
+							return err
+						}
+					}
+				}
+			}
+			if ch := it.Dict("First"); ch != nil {
+				stack = append(stack, ch)
+			}
+			it = it.Dict("Next")
+		}
+	}
 	return nil
 }
 

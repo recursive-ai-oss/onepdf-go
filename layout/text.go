@@ -1,6 +1,11 @@
 package layout
 
-import "sort"
+import (
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+)
 
 // TextBlock is the paragraph element: styled inline text that fills the width
 // it is offered and splits over pages between lines, by the widow and orphan
@@ -25,13 +30,25 @@ type textCache struct {
 	pl *ParagraphLayout
 }
 
+// DefaultLineHeight is the line height, in ems, of a [TextBlock] whose style
+// and surrounding default style set none: 1.2, so a 10 pt line is 12 pt tall.
+// The paragraph engine on its own uses the font's own ascent, descent and line
+// gap instead.
+const DefaultLineHeight = 1.2
+
 func (t *TextBlock) shaped(ctx *Context) (*Shaped, bool) {
 	if tc := ctx.texts[t]; tc != nil {
 		return tc.sp, true
 	}
 	p := t.Paragraph
-	if p.Direction == Auto && ctx.Direction() == RTL {
-		p.Direction = RTL
+	if p.Style.LineHeight == 0 && ctx.Engine.Defaults.LineHeight == 0 {
+		p.Style.LineHeight = DefaultLineHeight
+	}
+	// The base direction of text in a document is the direction of its
+	// surroundings (left to right unless the document or an enclosing element
+	// says otherwise), not the first strong character of each line.
+	if p.Direction == Auto {
+		p.Direction = ctx.Direction()
 	}
 	sp, err := ctx.Engine.Shape(&p)
 	if err != nil {
@@ -42,6 +59,9 @@ func (t *TextBlock) shaped(ctx *Context) (*Shaped, bool) {
 		if len(ctx.warnings) < 64 && !containsStr(ctx.warnings, w) {
 			ctx.warnings = append(ctx.warnings, w)
 		}
+	}
+	for _, n := range sp.Notes {
+		ctx.Note("%s", n)
 	}
 	ctx.texts[t] = &textCache{sp: sp}
 	return sp, true
@@ -130,7 +150,16 @@ func textPiece(ctx *Context, c Constraint, t *TextBlock, sp *Shaped, pl *Paragra
 		first, rest = pl.Split(k)
 	}
 	node := &Node{W: w, H: first.Height, Name: "Text", Tag: ctx.paraTag(t)}
-	node.Paint = func(cv Canvas, d *DrawState, x, y float64) { first.Draw(cv, x, y, 0, len(first.Lines)) }
+	node.Text = first.words()
+	if sp.totals {
+		ctx.totals = true
+	}
+	single := firstPiece && rest == nil && n == 1
+	node.Paint = func(cv Canvas, d *DrawState, x, y float64) {
+		sp.ds, sp.single = d, single
+		first.Draw(cv, x, y, 0, len(first.Lines))
+		sp.ds, sp.single = nil, false
+	}
 	if rest == nil {
 		delete(ctx.texts, t)
 		delete(ctx.tags, t)
@@ -265,9 +294,18 @@ func (k KeepWithNext) keepWithNext() bool { return true }
 // heading never ends a page. Text inside it is the heading's own content.
 type Heading struct {
 	Level int
-	Child Element
+	// NoContents leaves the heading out of the table of contents. By default
+	// a heading is listed there, at its level, under its text. A heading
+	// inside a header, footer, background, foreground or table cell is never
+	// listed.
+	NoContents bool
+	// ListedAs is the text the table of contents lists the heading under,
+	// when it is not the heading's own text.
+	ListedAs string
+	Child    Element
 
-	tag *Tag
+	tag  *Tag
+	cont bool
 }
 
 // Layout implements [Element].
@@ -282,9 +320,30 @@ func (h Heading) Layout(ctx *Context, c Constraint) Result {
 	ctx.noPara--
 	if r.Node != nil {
 		r.Node = &Node{W: r.W, H: r.H, Tag: tag, Children: []*Node{r.Node}, Name: "Heading"}
+		if !h.cont && r.Status != NoFit && !r.skip {
+			// The heading is a bookmark under its own text; a table of
+			// contents lists it under that text or ListedAs. Its anchor is
+			// named by order.
+			ctx.headingN++
+			name, title := "heading-"+strconv.Itoa(ctx.headingN), strings.TrimSpace(r.Node.words())
+			listed := h.ListedAs
+			if listed == "" {
+				listed = title
+			}
+			list := !h.NoContents && ctx.noContents == 0
+			r.Node.Paint = func(cv Canvas, d *DrawState, x, y float64) {
+				px, py := d.PagePoint(x, y)
+				d.defineAnchor(name)
+				cv.Anchor(name, px, py)
+				cv.Bookmark(title, lvl, px, py)
+				if list {
+					d.listed(listed, lvl, name)
+				}
+			}
+		}
 	}
 	if r.Next != nil {
-		r.Next = Heading{Level: h.Level, Child: r.Next, tag: tag}
+		r.Next = Heading{Level: h.Level, NoContents: h.NoContents, ListedAs: h.ListedAs, Child: r.Next, tag: tag, cont: true}
 	}
 	return r
 }
@@ -340,7 +399,10 @@ func (t Tagged) Layout(ctx *Context, c Constraint) Result {
 	tag := t.tag
 	if tag == nil {
 		if tag = ctx.newTag(t.Role); tag != nil {
-			tag.Alt, tag.Lang = t.Alt, t.Lang
+			tag.Alt = t.Alt
+			if t.Lang != "" {
+				tag.Lang = t.Lang
+			}
 		}
 	}
 	ctx.noPara++
@@ -358,6 +420,75 @@ func (t Tagged) Layout(ctx *Context, c Constraint) Result {
 // MinMax implements [MinMaxer].
 func (t Tagged) MinMax(ctx *Context) (float64, float64) { return ctx.minMax("Tagged", -1, t.Child) }
 func (t Tagged) keepWithNext() bool                     { return isKeepWithNext(t.Child) }
+
+// Language sets the language, a BCP 47 tag, of the structure elements made
+// inside it. It adds no element of its own; the tag is left out of an element
+// when it equals the document language.
+type Language struct {
+	Tag   string
+	Child Element
+}
+
+// Layout implements [Element].
+func (l Language) Layout(ctx *Context, c Constraint) Result {
+	prev := ctx.lang
+	ctx.lang = l.Tag
+	r := ctx.Layout("Language", -1, l.Child, c)
+	ctx.lang = prev
+	if r.Next != nil {
+		r.Next = Language{l.Tag, r.Next}
+	}
+	return r
+}
+
+// MinMax implements [MinMaxer].
+func (l Language) MinMax(ctx *Context) (float64, float64) { return ctx.minMax("Language", -1, l.Child) }
+func (l Language) keepWithNext() bool                     { return isKeepWithNext(l.Child) }
+
+// StructureGroups are the grouping types [Group] takes (ISO 32000-2 14.8.4.3).
+// Aside, FENote and Title exist in PDF 2.0 only, so a PDF/UA-1 save refuses
+// them.
+var StructureGroups = []string{"Div", "Part", "Sect", "BlockQuote", "Aside", "FENote", "Title"}
+
+// Group wraps its child in a grouping structure element of the given Type.
+// The paragraphs, lists and tables inside keep their own elements and become
+// the group's children. An unknown Type is an error wrapping [ErrInvalid].
+type Group struct {
+	Type  string
+	Child Element
+
+	tag *Tag
+}
+
+// Layout implements [Element].
+func (g Group) Layout(ctx *Context, c Constraint) Result {
+	tag := g.tag
+	if tag == nil {
+		if !containsStr(StructureGroups, g.Type) {
+			ctx.Fail(fmt.Errorf("%w: unknown structure group %q", ErrInvalid, g.Type))
+			return Result{Status: NoFit}
+		}
+		tag = ctx.newTag(g.Type)
+	}
+	if g.Type == "Title" {
+		ctx.noPara++ // the title's own text is its content
+	}
+	r := ctx.Layout("Group", -1, g.Child, c)
+	if g.Type == "Title" {
+		ctx.noPara--
+	}
+	if r.Node != nil && tag != nil {
+		r.Node = &Node{W: r.W, H: r.H, Tag: tag, Children: []*Node{r.Node}, Name: "Group"}
+	}
+	if r.Next != nil {
+		r.Next = Group{g.Type, r.Next, tag}
+	}
+	return r
+}
+
+// MinMax implements [MinMaxer].
+func (g Group) MinMax(ctx *Context) (float64, float64) { return ctx.minMax("Group", -1, g.Child) }
+func (g Group) keepWithNext() bool                     { return isKeepWithNext(g.Child) }
 
 func containsStr(l []string, s string) bool {
 	for _, x := range l {

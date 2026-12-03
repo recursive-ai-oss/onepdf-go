@@ -3,8 +3,10 @@ package layout
 import (
 	"errors"
 	"fmt"
+	"strconv"
 
 	"recursiveai.org/go/onefont"
+	"recursiveai.org/go/onepdf"
 )
 
 // Errors returned by the engine. Match them with errors.Is.
@@ -33,15 +35,26 @@ type OverflowError struct {
 	Path           string
 	AvailW, AvailH float64
 	NeedW, NeedH   float64
+	// Reason, when set, says why the element could not be placed other than
+	// being too big, for example that it cannot split over pages.
+	Reason error
 }
 
 func (e *OverflowError) Error() string {
+	if e.Reason != nil {
+		return fmt.Sprintf("layout: %s does not fit: %v", e.Path, e.Reason)
+	}
 	return fmt.Sprintf("layout: %s does not fit: offered %.2f x %.2f pt, needs %.2f x %.2f pt",
 		e.Path, e.AvailW, e.AvailH, e.NeedW, e.NeedH)
 }
 
 // Unwrap lets errors.Is(err, ErrOverflow) match.
-func (e *OverflowError) Unwrap() error { return ErrOverflow }
+func (e *OverflowError) Unwrap() []error {
+	if e.Reason != nil {
+		return []error{ErrOverflow, e.Reason}
+	}
+	return []error{ErrOverflow}
+}
 
 // FontFace is a registered font: the parsed face plus the properties styles
 // select by.
@@ -56,6 +69,12 @@ type FontFace struct {
 	Font  *onefont.Face
 	Data  []byte
 	Index int
+
+	// Standard is the PDF base font name ("Helvetica-Bold") of a face added by
+	// [Fonts.AddStandard]; empty for every other face. Text in a standard face
+	// is unshaped: no kerning, no ligatures, no fallback, and a PDF writer
+	// shows it with the standard font instead of embedding one.
+	Standard string
 
 	id int
 
@@ -95,7 +114,56 @@ type Fonts struct {
 	// Fallback lists families tried after the style's own.
 	Fallback []string
 
-	faces []*FontFace
+	faces   []*FontFace
+	aliases map[string]string
+
+	provider onepdf.FontProvider
+	// asked remembers the families and styles the provider was asked for, so
+	// that it is asked once for each.
+	asked map[string]*FontFace
+}
+
+// UseProvider makes the registry ask p for a family no registered face has,
+// before it falls back to Default. The answer is parsed and registered under
+// the requested family, weight and style, so the provider is asked once for
+// each. A provider is the way to reach installed fonts (see
+// [onepdf.SystemFontProvider]); the engine never reads them by itself, so output
+// does not depend on the machine unless a provider is set.
+func (f *Fonts) UseProvider(p onepdf.FontProvider) { f.provider = p }
+
+// fromProvider asks the provider for a face of family, or returns nil.
+func (f *Fonts) fromProvider(family string, weight, width int, italic bool) *FontFace {
+	if f.provider == nil || family == "" {
+		return nil
+	}
+	key := asciiFold(family) + "/" + strconv.Itoa(weight) + "/" + strconv.FormatBool(italic)
+	if ff, ok := f.asked[key]; ok {
+		return ff
+	}
+	if f.asked == nil {
+		f.asked = map[string]*FontFace{}
+	}
+	f.asked[key] = nil
+	sub, ok := f.provider.FindFont(onepdf.FontRequest{Name: family, Family: family, Bold: weight >= 600, Italic: italic})
+	if !ok || sub == nil || len(sub.Data) == 0 {
+		return nil
+	}
+	ff, err := f.Add(sub.Data, FontSpec{Family: family, Weight: weight, Width: width, Italic: italic, Index: sub.FaceIndex})
+	if err != nil {
+		return nil
+	}
+	f.asked[key] = ff
+	return ff
+}
+
+// AddAlias makes alias another name for a family: a style that asks for
+// alias gets the faces of target. Names are compared ignoring ASCII case. An
+// alias never hides a registered family of the same name.
+func (f *Fonts) AddAlias(alias, target string) {
+	if f.aliases == nil {
+		f.aliases = map[string]string{}
+	}
+	f.aliases[asciiFold(alias)] = asciiFold(target)
 }
 
 // NewFonts returns an empty registry.
@@ -129,6 +197,18 @@ func (f *Fonts) Add(data []byte, spec FontSpec) (*FontFace, error) {
 	}
 	f.faces = append(f.faces, ff)
 	return ff, nil
+}
+
+// AddStandard registers one of the PDF standard fonts under family, with the
+// weight and italic flag of measure, the face whose advances it takes: use a
+// metric-compatible face (Liberation Sans for Helvetica, Serif for Times,
+// Mono for Courier). baseFont is the standard name, such as "Times-Roman".
+// Text in the face is unshaped and a PDF writer does not embed it.
+func (f *Fonts) AddStandard(family, baseFont string, measure *FontFace) *FontFace {
+	ff := &FontFace{Family: family, Weight: measure.Weight, Width: measure.Width, Italic: measure.Italic,
+		Font: measure.Font, Data: measure.Data, Index: measure.Index, Standard: baseFont, id: len(f.faces)}
+	f.faces = append(f.faces, ff)
+	return ff
 }
 
 // Faces returns the registered faces in registration order.
@@ -167,7 +247,10 @@ func (f *Fonts) pick(family string, weight, width int, italic bool) *FontFace {
 		}
 	}
 	if len(cands) == 0 {
-		return nil
+		if t, ok := f.aliases[fam]; ok && t != fam {
+			return f.pick(t, weight, width, italic)
+		}
+		return f.fromProvider(family, weight, width, italic)
 	}
 	// Italic first: faces with the right flag win outright if any exist.
 	var same []*FontFace

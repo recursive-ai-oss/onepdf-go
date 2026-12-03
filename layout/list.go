@@ -79,8 +79,10 @@ type List struct {
 	Style    NumberStyle
 	// Start is the first number; 0 means 1.
 	Start int
-	// Suffix follows a number; "." when empty. Use " " for none.
+	// Suffix follows a number; "." when empty. Set NoSuffix for none.
 	Suffix string
+	// NoSuffix writes numbers with nothing after them.
+	NoSuffix bool
 	// Bullet is the marker of a bulleted list; by default a bullet at depth 0
 	// and an en dash at depth 1, alternating.
 	Bullet string
@@ -128,7 +130,9 @@ func (l *List) markerText(ctx *Context, i int) string {
 	}
 	if l.Numbered {
 		suf := l.Suffix
-		if suf == "" {
+		if l.NoSuffix {
+			suf = ""
+		} else if suf == "" {
 			suf = "."
 		}
 		return FormatNumber(n, l.Style) + suf
@@ -177,7 +181,34 @@ func (l *List) build(ctx *Context) (items []*listItem, mw, gap float64, lt *Tag)
 		it.lbl = ctx.newTag("Lbl")
 		it.body = ctx.newTag("LBody")
 	}
-	return items, mw, gap, ctx.newTag("L")
+	lt = ctx.newTag("L")
+	if lt != nil {
+		lt.ListNumbering = l.numbering(ctx)
+	}
+	return items, mw, gap, lt
+}
+
+// numbering is the list's /ListNumbering (ISO 32000-2 Table 380).
+func (l *List) numbering(ctx *Context) string {
+	switch {
+	case l.MarkerFormat != nil:
+		return "Ordered"
+	case l.Numbered:
+		switch l.Style {
+		case LowerRoman:
+			return "LowerRoman"
+		case UpperRoman:
+			return "UpperRoman"
+		case LowerAlpha:
+			return "LowerAlpha"
+		case UpperAlpha:
+			return "UpperAlpha"
+		}
+		return "Decimal"
+	case l.Bullet == "" && ctx.listDepth%2 == 0:
+		return "Disc"
+	}
+	return "Unordered"
 }
 
 // Layout implements [Element].
@@ -221,10 +252,6 @@ func (it *listItem) Layout(ctx *Context, c Constraint) Result {
 	if rtl {
 		cx = 0
 	}
-	if cr.Node != nil {
-		body := &Node{X: cx, W: cr.W, H: cr.H, Tag: it.body, Children: []*Node{cr.Node}, Name: "LBody"}
-		node.Children = append(node.Children, body)
-	}
 	if !it.cont && it.marker != nil {
 		ctx.noPara++
 		mr := ctx.Layout("Marker", -1, it.marker, Constraint{W: it.mw, H: Inf})
@@ -242,6 +269,10 @@ func (it *listItem) Layout(ctx *Context, c Constraint) Result {
 			node.Children = append(node.Children, mr.Node)
 			h = max(h, mr.H)
 		}
+	}
+	if cr.Node != nil {
+		body := &Node{X: cx, W: cr.W, H: cr.H, Tag: it.body, Children: []*Node{cr.Node}, Name: "LBody"}
+		node.Children = append(node.Children, body)
 	}
 	w := cr.W + off
 	if finite(c.W) {

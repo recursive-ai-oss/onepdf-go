@@ -8,7 +8,7 @@ import (
 )
 
 // Format selects the profile of a signature.
-type Format int
+type Format uint8
 
 // Signature profiles.
 const (
@@ -54,12 +54,26 @@ type Appearance struct {
 	Image onepdf.Ref
 }
 
-// SignOption configures Sign, AddDocumentTimestamp and AddPlaceholder.
-type SignOption interface{ applySign(*signConfig) }
+// PlaceholderOption configures AddPlaceholder. Every SignOption is one, and
+// WithSubFilter is one that Sign and AddDocumentTimestamp do not take. The
+// interface is sealed.
+type PlaceholderOption interface{ applyPlaceholder(*signConfig) }
+
+// SignOption configures Sign, AddDocumentTimestamp and AddPlaceholder. Values
+// come from the With... constructors; the interface is sealed.
+type SignOption interface {
+	PlaceholderOption
+	applySign(*signConfig)
+}
 
 type signOptionFunc func(*signConfig)
 
-func (f signOptionFunc) applySign(c *signConfig) { f(c) }
+func (f signOptionFunc) applySign(c *signConfig)        { f(c) }
+func (f signOptionFunc) applyPlaceholder(c *signConfig) { f(c) }
+
+type placeholderOptionFunc func(*signConfig)
+
+func (f placeholderOptionFunc) applyPlaceholder(c *signConfig) { f(c) }
 
 type signConfig struct {
 	fieldName   string
@@ -81,13 +95,24 @@ type signConfig struct {
 	reserve     int
 	appearance  *Appearance
 	timestamp   TimestampFunc
+	clock       func() time.Time
 }
 
 func newSignConfig(opts []SignOption) *signConfig {
-	c := &signConfig{hash: crypto.SHA256}
+	c := &signConfig{hash: crypto.SHA256, clock: time.Now}
 	for _, o := range opts {
 		if o != nil {
 			o.applySign(c)
+		}
+	}
+	return c
+}
+
+func newPlaceholderConfig(opts []PlaceholderOption) *signConfig {
+	c := &signConfig{hash: crypto.SHA256, clock: time.Now}
+	for _, o := range opts {
+		if o != nil {
+			o.applyPlaceholder(c)
 		}
 	}
 	return c
@@ -117,8 +142,9 @@ func WithSignerName(s string) SignOption {
 }
 
 // WithSigningTime sets /M and, for FormatPKCS7, the signingTime attribute.
-// The default is the current time, the only thing in a signature that is not
-// a function of the input.
+// The default is time.Now(), or the clock given with WithClock: the only thing
+// in a signature that is not a function of the input. Pass a time (or a clock)
+// for reproducible output.
 func WithSigningTime(t time.Time) SignOption {
 	return signOptionFunc(func(c *signConfig) { c.signingTime, c.hasTime = t, true })
 }
@@ -134,12 +160,13 @@ func WithRect(r onepdf.Rect) SignOption { return signOptionFunc(func(c *signConf
 // WithFormat selects the profile; the default is FormatPAdES.
 func WithFormat(f Format) SignOption { return signOptionFunc(func(c *signConfig) { c.format = f }) }
 
-// WithSubFilter sets /SubFilter for AddPlaceholder, where the CMS
-// is built elsewhere and may be any name. A name starting with "ETSI." also
-// declares the ESIC extension on a first signature of a file older than PDF 2.0.
-// Sign and AddDocumentTimestamp ignore it: the format decides.
-func WithSubFilter(name string) SignOption {
-	return signOptionFunc(func(c *signConfig) { c.subFilter = name })
+// WithSubFilter sets /SubFilter for AddPlaceholder, where the CMS is built
+// elsewhere and may be any name. A name starting with "ETSI." also declares
+// the ESIC extension on a first signature of a file older than PDF 2.0.
+// Sign and AddDocumentTimestamp do not take it: for them the format decides
+// (see WithFormat), and the compiler refuses the option there.
+func WithSubFilter(name string) PlaceholderOption {
+	return placeholderOptionFunc(func(c *signConfig) { c.subFilter = name })
 }
 
 // WithHash selects the digest: crypto.SHA256 (the default), SHA384 or SHA512.

@@ -15,24 +15,25 @@ import (
 	"recursiveai.org/go/onepdf/internal/der"
 )
 
-// Verify checks every signature in the document. It never fails on a bad
-// signature: each verdict is in the report. See the package documentation
-// for what is checked and the options for what is trusted.
-func Verify(doc *onepdf.Document, opts ...Option) *Report {
-	r, _ := VerifyContext(context.Background(), doc, opts...)
-	return r
+// Verify checks every signature in the document. A bad signature is not an
+// error: each verdict, good or bad, is in the report. The error is
+// onepdf.ErrArgument for a nil document (VerifyContext adds the context's
+// error). See the package documentation for what is checked and the options
+// for what is trusted.
+func Verify(doc *onepdf.Document, opts ...VerifyOption) (*Report, error) {
+	return VerifyContext(context.Background(), doc, opts...)
 }
 
 // VerifyContext is Verify with cancellation, checked between signatures and
 // while the signed bytes are hashed. On cancellation it returns the verdicts
 // made so far and the context's error.
-func VerifyContext(ctx context.Context, doc *onepdf.Document, opts ...Option) (*Report, error) {
+func VerifyContext(ctx context.Context, doc *onepdf.Document, opts ...VerifyOption) (*Report, error) {
 	cfg := newConfig(opts)
 	cfg.ctx = ctx
 	v := &verifier{cfg: cfg, doc: doc}
 	rep := &Report{}
 	if doc == nil {
-		return rep, nil
+		return rep, argument("nil document")
 	}
 	v.sigs = Signatures(doc)
 	if len(v.sigs) == 0 && doc.Catalog().Dict("AcroForm") == nil && len(doc.Revisions()) > 1 {
@@ -48,13 +49,12 @@ func VerifyContext(ctx context.Context, doc *onepdf.Document, opts ...Option) (*
 }
 
 // Verify checks this signature alone, with the same options as the package function.
-func (s *Signature) Verify(opts ...Option) *Verification {
-	v, _ := s.VerifyContext(context.Background(), opts...)
-	return v
+func (s *Signature) Verify(opts ...VerifyOption) (*Verification, error) {
+	return s.VerifyContext(context.Background(), opts...)
 }
 
 // VerifyContext is Verify with cancellation.
-func (s *Signature) VerifyContext(ctx context.Context, opts ...Option) (*Verification, error) {
+func (s *Signature) VerifyContext(ctx context.Context, opts ...VerifyOption) (*Verification, error) {
 	cfg := newConfig(opts)
 	cfg.ctx = ctx
 	v := &verifier{cfg: cfg, doc: s.doc, sigs: Signatures(s.doc)}
@@ -80,7 +80,7 @@ func (v *verifier) nowTime() time.Time {
 func (v *verifier) checkRange(s *Signature, out *Verification) []byte {
 	cms := s.contents
 	switch {
-	case s.rangeState != "":
+	case s.rangeFailed:
 		out.ByteRange = s.rangeState
 		return cms
 	case !s.geometry:

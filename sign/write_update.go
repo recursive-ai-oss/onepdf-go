@@ -90,9 +90,9 @@ func buildUpdate(ctx context.Context, doc *onepdf.Document, kind sigKind, cfg *s
 			return nil, argument("the lock permission must be 1 to 3")
 		}
 		switch l.Action {
-		case LockAll, LockInclude, LockExclude, "":
+		case LockAll, LockInclude, LockExclude:
 		default:
-			return nil, argument("unknown lock action %q", l.Action)
+			return nil, argument("unknown lock action %v", l.Action)
 		}
 	}
 	existing := Signatures(doc)
@@ -175,7 +175,7 @@ func buildUpdate(ctx context.Context, doc *onepdf.Document, kind sigKind, cfg *s
 	subFilter := signSubFilter(kind, cfg)
 	when := cfg.signingTime
 	if !cfg.hasTime {
-		when = time.Now()
+		when = cfg.clock()
 	}
 	when = when.UTC().Truncate(time.Second)
 

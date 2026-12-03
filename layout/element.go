@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"strconv"
@@ -103,6 +104,28 @@ type Node struct {
 	// origin).
 	Paint    func(c Canvas, d *DrawState, x, y float64)
 	Children []*Node
+	// Text is the words the node paints itself, for descriptions of what a
+	// link covers.
+	Text string
+	// values are the amounts and markers recorded by the node itself.
+	values []valueEntry
+}
+
+// words returns the text painted by the node and its descendants, in order,
+// separated by single spaces.
+func (n *Node) words() string {
+	var parts []string
+	var walk func(*Node)
+	walk = func(m *Node) {
+		if t := strings.TrimSpace(m.Text); t != "" {
+			parts = append(parts, t)
+		}
+		for _, ch := range m.Children {
+			walk(ch)
+		}
+	}
+	walk(n)
+	return strings.Join(parts, " ")
 }
 
 // DrawState is what painting knows about the page being drawn.
@@ -112,8 +135,93 @@ type DrawState struct {
 	// the section; both are known when a page is drawn.
 	Total, SectionTotal int
 	art                 int
+	ctx                 *Context
+	// deferred is true when counts are drawn through [DeferredCanvas.Deferred].
+	deferred bool
+	// toc is set while the page is drawn to collect the table of contents.
+	toc func(ContentsEntry)
 	// stack holds the transforms of the nodes being drawn, outermost first.
 	stack []Matrix
+}
+
+// note records a diagnostic found while painting, at the path of the element
+// that painted.
+func (d *DrawState) note(path, format string, args ...any) {
+	if d.ctx != nil {
+		d.ctx.noteAt(path, fmt.Sprintf(format, args...))
+	}
+}
+
+// draw paints a box that shows a page count: at once when the counts are
+// known, otherwise through the canvas's deferred drawing, which calls paint
+// again with the counts (and the page this box is on) when they are. r is the
+// box in the coordinates of cv; paint is given the top-left corner of the box.
+func (d *DrawState) draw(cv Canvas, key string, r Rect, paint func(cv Canvas, d *DrawState, x, y float64)) {
+	if dc, ok := cv.(DeferredCanvas); ok && d.deferred {
+		page, ctx := d.Page, d.ctx
+		dc.Deferred(key, r, func(fcv Canvas, total int, sections []int) {
+			sec := 0
+			if page.Section >= 0 && page.Section < len(sections) {
+				sec = sections[page.Section]
+			}
+			paint(fcv, &DrawState{Page: page, Total: total, SectionTotal: sec, ctx: ctx}, 0, 0)
+		})
+		return
+	}
+	paint(cv, d, r.X, r.Y)
+}
+
+// noLinkCanvas drops the links drawn inside a rotation or scale, with a note.
+type noLinkCanvas struct {
+	Canvas
+	d     *DrawState
+	name  string
+	noted bool
+}
+
+// Deferred passes a deferred drawing on, when the canvas underneath takes one.
+func (c *noLinkCanvas) Deferred(key string, r Rect, paint func(cv Canvas, total int, sections []int)) {
+	if dc, ok := c.Canvas.(DeferredCanvas); ok {
+		dc.Deferred(key, r, paint)
+	}
+}
+
+func (c *noLinkCanvas) Link(Rect, Link) {
+	if !c.noted {
+		c.noted = true
+		c.d.note(c.name, "a link inside a rotation or scale is not recorded")
+	}
+}
+
+// defineAnchor notes a name drawn a second time, which keeps its first place.
+func (d *DrawState) defineAnchor(name string) {
+	if d.ctx == nil || name == "" {
+		return
+	}
+	if d.ctx.anchors == nil {
+		d.ctx.anchors = map[string]bool{}
+	}
+	if d.ctx.anchors[name] {
+		d.ctx.noteAt("Anchor", fmt.Sprintf("anchor %q is defined more than once: the first one is kept", name))
+		return
+	}
+	d.ctx.anchors[name] = true
+}
+
+// linkAnchor remembers a link to a name, checked against the anchors drawn
+// when the document is done.
+func (d *DrawState) linkAnchor(name string) {
+	if d.ctx != nil && name != "" {
+		d.ctx.linked = append(d.ctx.linked, name)
+	}
+}
+
+// listed records an entry of the table of contents, if one is being
+// collected.
+func (d *DrawState) listed(title string, level int, anchor string) {
+	if d.toc != nil && title != "" {
+		d.toc(ContentsEntry{Title: title, Level: level, Anchor: anchor})
+	}
 }
 
 // PagePoint maps a point given in the coordinates a node's Paint function
@@ -164,6 +272,10 @@ func (n *Node) Draw(c Canvas, d *DrawState, ox, oy float64) {
 		if n.Transform != nil {
 			m := n.Transform.Mul(Matrix{1, 0, 0, 1, ax, ay})
 			c.Concat(m)
+			if t := n.Transform; t.A != 1 || t.B != 0 || t.C != 0 || t.D != 1 {
+				// A rotated or scaled link would need a quadrilateral: none is recorded.
+				c = &noLinkCanvas{Canvas: c, d: d, name: n.Name}
+			}
 			d.stack = append(d.stack, m)
 			defer func() { d.stack = d.stack[:len(d.stack)-1] }()
 			ax, ay = 0, 0
@@ -201,6 +313,9 @@ type Options struct {
 	Untagged bool
 	// MaxDiagnostics bounds the diagnostics kept; 0 means 1000.
 	MaxDiagnostics int
+	// ColorPalette is the palette of colour glyphs in text that does not
+	// choose one with [TextStyle.Palette]. The zero value is palette 0.
+	ColorPalette ColorPalette
 	// Debug draws the box and name of every placed element in red, as
 	// artifacts, over the page.
 	Debug bool
@@ -259,9 +374,27 @@ type Context struct {
 	diags []Diagnostic
 	page  PageInfo
 
-	texts     map[*TextBlock]*textCache
-	tags      map[any]*Tag
-	noPara    int
+	texts  map[*TextBlock]*textCache
+	tags   map[any]*Tag
+	noPara int
+	// noContents is above zero inside a header, footer, background,
+	// foreground or table cell, where headings are not listed.
+	noContents int
+	anchors    map[string]bool // anchor names drawn
+	linked     []string        // anchor names linked to, in drawing order
+	lastBM     int             // level of the last bookmark laid out, for the jump note
+	bmNoted    map[*Bookmark]bool
+	headingN   int    // headings placed so far, naming their anchors
+	lang       string // language of the enclosing Language element
+
+	// pv is what the body of the page being laid out recorded; nil while
+	// the header and footer are measured, before the body is placed.
+	pv         *pageData
+	usesValues bool // a header or footer asked for page values
+	state      pageState
+
+	done      context.Context // the caller's context, checked every few elements
+	ticks     int
 	totals    bool
 	listDepth int
 	warnings  []string
@@ -309,6 +442,10 @@ func (ctx *Context) Fail(err error) {
 
 // Note records a diagnostic at the current element path.
 func (ctx *Context) Note(format string, args ...any) {
+	ctx.noteAt(ctx.pathString(), fmt.Sprintf(format, args...))
+}
+
+func (ctx *Context) noteAt(path, msg string) {
 	limit := ctx.opts.MaxDiagnostics
 	if limit <= 0 {
 		limit = 1000
@@ -316,7 +453,18 @@ func (ctx *Context) Note(format string, args ...any) {
 	if len(ctx.diags) >= limit {
 		return
 	}
-	ctx.diags = append(ctx.diags, Diagnostic{Path: ctx.pathString(), Message: fmt.Sprintf(format, args...)})
+	ctx.diags = append(ctx.diags, Diagnostic{Path: path, Message: msg})
+}
+
+// checkAnchors notes every link to a name no anchor of the document has.
+func (ctx *Context) checkAnchors() {
+	seen := map[string]bool{}
+	for _, n := range ctx.linked {
+		if !ctx.anchors[n] && !seen[n] {
+			seen[n] = true
+			ctx.noteAt("Linked", fmt.Sprintf("a link points at anchor %q, which the document does not have", n))
+		}
+	}
 }
 
 // Diagnostics returns the notes recorded so far.
@@ -380,17 +528,28 @@ func (ctx *Context) Layout(label string, idx int, e Element, c Constraint) Resul
 	if ctx.err != nil || e == nil {
 		return Result{Status: NoFit}
 	}
+	if ctx.done != nil {
+		if ctx.ticks++; ctx.ticks&127 == 0 {
+			if err := ctx.done.Err(); err != nil {
+				ctx.Fail(err)
+				return Result{Status: NoFit}
+			}
+		}
+	}
 	n := ctx.enter(label, idx, e)
 	if n < 0 {
 		return Result{Status: NoFit}
 	}
 	r := e.Layout(ctx, c)
 	ctx.leave(n)
+	if r.Node != nil && r.Node.Tag != nil {
+		r.Node.Tag.final = r.Status == Complete
+	}
 	if ctx.err != nil {
 		return Result{Status: NoFit}
 	}
 	if ctx.opts.Debug && r.Node != nil && !r.skip {
-		ctx.addDebug(&r, label)
+		ctx.addDebug(&r, label, e)
 	}
 	return r
 }
@@ -423,7 +582,7 @@ func (ctx *Context) tagFor(key any, role string) *Tag {
 	if t := ctx.tags[key]; t != nil {
 		return t
 	}
-	t := &Tag{Role: role}
+	t := &Tag{Role: role, Lang: ctx.lang}
 	ctx.tags[key] = t
 	return t
 }
@@ -433,7 +592,7 @@ func (ctx *Context) newTag(role string) *Tag {
 	if ctx.opts.Untagged {
 		return nil
 	}
-	return &Tag{Role: role}
+	return &Tag{Role: role, Lang: ctx.lang}
 }
 
 func isKeepWithNext(e Element) bool {

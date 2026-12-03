@@ -9,7 +9,7 @@ import (
 var ErrSigning = errors.New("sign: signing refused")
 
 // Reason says why signing was refused.
-type Reason int
+type Reason uint8
 
 // Reasons for refusing to sign. A bad option value (a page index out of
 // range, a malformed rectangle) is reported as onepdf.ErrArgument instead.
@@ -57,7 +57,7 @@ func (r Reason) String() string {
 	if s, ok := reasonNames[r]; ok {
 		return s
 	}
-	return fmt.Sprintf("reason(%d)", int(r))
+	return fmt.Sprintf("reason(%d)", uint8(r))
 }
 
 // SigningError is the error of a refused signing call. It matches ErrSigning.

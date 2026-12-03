@@ -100,7 +100,10 @@ func monoFonts(t testing.TB) *Fonts {
 	return f
 }
 
-func monoStyle(size float64) TextStyle { return TextStyle{Size: size, Families: []string{"Mono"}} }
+// monoStyle sets the line height to the test font's own (1 em), which a text element would otherwise replace with its default.
+func monoStyle(size float64) TextStyle {
+	return TextStyle{Size: size, Families: []string{"Mono"}, LineHeight: 1}
+}
 
 func newCtx(t testing.TB, f *Fonts) *Context {
 	return NewContext(NewEngine(f), Options{})

@@ -181,7 +181,7 @@ func (c *uaChecker) checkDocument(cat *Dict) {
 	// ISO 14289-1 7.2 and ISO 14289-2 8.4.4: a natural language that is a language tag.
 	lang := d.Language()
 	if lang == "" {
-		c.add("11", c.cl("7.2", "8.4.4"), "the catalog has no /Lang", -1, -1)
+		c.add("11", c.cl("7.2", "8.4.4"), "the catalog has no /Lang entry (the document language)", -1, -1)
 	} else if !uaLangTag(lang) {
 		c.add("11", c.cl("7.2", "8.4.4"), "the catalog's /Lang "+strconv.Quote(lang)+" is not a language tag", -1, -1)
 	}

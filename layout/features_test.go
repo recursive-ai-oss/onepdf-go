@@ -205,7 +205,7 @@ func TestScaleToFit(t *testing.T) {
 }
 
 func TestGradientBackground(t *testing.T) {
-	g := &Gradient{Stops: []GradientStop{{0, Color{255, 0, 0}}, {1, Color{0, 0, 255}}}}
+	g := &Gradient{Stops: []GradientStop{{Pos: 0, Color: Color{255, 0, 0}}, {Pos: 1, Color: Color{0, 0, 255}}}}
 	if err := g.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestGradientBackground(t *testing.T) {
 	if !approx(x0, 50) || !approx(y0, 0) || !approx(x1, 50) || !approx(y1, 50) {
 		t.Errorf("vertical axis %v %v %v %v", x0, y0, x1, y1)
 	}
-	for _, bad := range []*Gradient{{}, {Stops: []GradientStop{{0.6, Black}, {0.4, Black}}}, {Stops: []GradientStop{{0, Black}, {2, Black}}}} {
+	for _, bad := range []*Gradient{{}, {Stops: []GradientStop{{Pos: 0.6, Color: Black}, {Pos: 0.4, Color: Black}}}, {Stops: []GradientStop{{Pos: 0, Color: Black}, {Pos: 2, Color: Black}}}} {
 		if err := bad.Validate(); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%v accepted", bad)
 		}
@@ -245,12 +245,12 @@ func TestGradientBackground(t *testing.T) {
 func TestTableOfContentsResolvesPageLabels(t *testing.T) {
 	f := monoFonts(t)
 	var items []Element
-	items = append(items, &TableOfContents{Indent: 10, Gap: 6})
+	items = append(items, &TableOfContents{Indent: 10, Gap: 6, Spacing: -1})
 	items = append(items, PageBreak{})
 	for i := 0; i < 3; i++ {
 		items = append(items,
-			&Bookmark{Title: fmt.Sprintf("Chapter %d", i+1), Level: 1, Child: Text(fmt.Sprintf("Heading %d", i+1))},
-			&Bookmark{Title: fmt.Sprintf("Section %d.1", i+1), Level: 2, Child: Text("sub")},
+			Heading{Level: 1, ListedAs: fmt.Sprintf("Chapter %d", i+1), Child: Text(fmt.Sprintf("Heading %d", i+1))},
+			Heading{Level: 2, ListedAs: fmt.Sprintf("Section %d.1", i+1), Child: Text("sub")},
 			PageBreak{})
 	}
 	d := testDoc(f, 300, 200, 20, &Column{Items: items})
@@ -296,11 +296,11 @@ func TestDynamicTextAndDebug(t *testing.T) {
 	if len(tg.pages) != 2 || tg.pages[0].runs[0].Text != "page 1" || tg.pages[1].runs[0].Text != "page 2" {
 		t.Fatalf("dynamic text: %d pages", len(tg.pages))
 	}
-	plain := tg.pages[0].lines
+	plain := len(tg.pages[0].paths)
 	d.Options.Debug = true
 	tg = renderDoc(t, d)
-	if tg.pages[0].lines <= plain {
-		t.Errorf("debug drew no boxes: %d lines", tg.pages[0].lines)
+	if len(tg.pages[0].paths) <= plain {
+		t.Errorf("debug drew no boxes: %d paths", len(tg.pages[0].paths))
 	}
 }
 
@@ -313,10 +313,19 @@ func TestAnchorBookmarkAndLinkedAreRecorded(t *testing.T) {
 		ScaleToFit{Child: Linked{Link: Link{URI: "u"}, Child: &Box{Width: 200, Height: 10}}},
 	}}
 	tg := &navTarget{}
-	if _, err := testDoc(f, 100, 100, 10, col).Render(tg); err != nil {
+	diags, err := testDoc(f, 100, 100, 10, col).Render(tg)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(tg.calls, ";") != "anchor top 10,10;anchor bm 10,20;bookmark B 2;link {top} 10.0,30.0,80.0,10.0;link {u} 10.0,40.0,80.0,4.0" {
+	found := false
+	for _, d := range diags {
+		found = found || strings.Contains(d.Message, "rotation or scale")
+	}
+	if !found {
+		t.Errorf("no note about the link in the scale: %v", diags)
+	}
+	// A link inside a scale is not recorded: it would need a quadrilateral.
+	if strings.Join(tg.calls, ";") != "anchor top 10,10;anchor bm 10,20;bookmark B 2;link {top} 10.0,30.0,80.0,10.0" {
 		t.Errorf("calls %q", tg.calls)
 	}
 }

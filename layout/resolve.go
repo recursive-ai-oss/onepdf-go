@@ -12,13 +12,12 @@ const maxPasses = 4
 type contentsCollector struct {
 	CanvasBase
 	page    PageInfo
-	anchor  string
 	entries []ContentsEntry
 }
 
-func (c *contentsCollector) Anchor(name string, x, y float64) { c.anchor = name }
-func (c *contentsCollector) Bookmark(title string, level int, x, y float64) {
-	c.entries = append(c.entries, ContentsEntry{Title: title, Level: level, Anchor: c.anchor, Page: c.page.Label})
+func (c *contentsCollector) add(e ContentsEntry) {
+	e.Page = c.page.Label
+	c.entries = append(c.entries, e)
 }
 
 // resolvedPages lays the document out until the bookmarks settle, then yields
@@ -29,7 +28,7 @@ func (r *Run) resolvedPages() iter.Seq2[*Page, error] {
 		names := map[*Bookmark]string{}
 		for pass := 0; ; pass++ {
 			sub := r.doc.Start()
-			sub.ctx.toc, sub.ctx.bmNames = entries, names
+			sub.ctx.toc, sub.ctx.bmNames, sub.ctx.done = entries, names, r.ctx.done
 			var pages []*Page
 			for p, err := range sub.pages() {
 				if err != nil {

@@ -251,10 +251,10 @@ type saveItem struct {
 
 // objPack is the object stream being filled.
 type objPack struct {
-	num   int
-	nums  []int
-	offs  []int
-	body  []byte
+	num  int
+	nums []int
+	offs []int
+	body []byte
 }
 
 const (

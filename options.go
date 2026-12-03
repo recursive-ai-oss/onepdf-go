@@ -11,6 +11,7 @@ type config struct {
 	limits   Limits
 	password string
 	editing  bool
+	decoders *ImageDecoders
 }
 
 type optionFunc func(*config)

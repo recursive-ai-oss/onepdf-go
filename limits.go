@@ -1,0 +1,91 @@
+package onepdf
+
+// Limits bound what a document may make the library do. They are checked
+// before memory is allocated and apply to every document opened with them.
+//
+// A zero field takes the default shown; a negative field removes that bound.
+// Hostile input is the reason the defaults are on: raise them only for files
+// you trust.
+type Limits struct {
+	// MaxDecodedStream is the most bytes one stream may decode to. Default 256 MiB.
+	MaxDecodedStream int64
+	// MaxExpansionRatio is the largest decoded-to-stored size ratio allowed for
+	// Flate and LZW once the output passes 16 MiB. Default 1100.
+	MaxExpansionRatio int64
+	// MaxNesting is the deepest nesting of arrays and dictionaries inside one object. Default 256.
+	MaxNesting int
+	// MaxRecursion is the deepest chain of form XObjects, patterns, Type 3
+	// glyphs and annotations that one page may follow. Default 32.
+	MaxRecursion int
+	// MaxObjects is the most indirect objects a file may hold: the highest
+	// object number plus one, and the number of cross-reference entries. Default 2^23.
+	MaxObjects int
+	// MaxOperators is the most content-stream operators one page may run. Default 2^24.
+	MaxOperators int
+	// MaxFunctionOps is the most operations one evaluation of a PostScript
+	// calculator function may run. Default 100,000.
+	MaxFunctionOps int
+	// MaxImagePixels is the most pixels one image may have. Default 2^28.
+	MaxImagePixels int64
+	// MaxMetadata is the most bytes of XMP metadata read. Default 64 MiB.
+	MaxMetadata int64
+}
+
+// DefaultLimits returns the limits a document gets when none are given.
+func DefaultLimits() Limits {
+	return Limits{
+		MaxDecodedStream:  256 << 20,
+		MaxExpansionRatio: 1100,
+		MaxNesting:        256,
+		MaxRecursion:      32,
+		MaxObjects:        1 << 23,
+		MaxOperators:      1 << 24,
+		MaxFunctionOps:    100_000,
+		MaxImagePixels:    1 << 28,
+		MaxMetadata:       64 << 20,
+	}
+}
+
+// expansionFloor is the output size below which the expansion ratio is not applied.
+const expansionFloor = 16 << 20
+
+// withDefaults fills zero fields with the defaults. Negative fields stay negative: no bound.
+func (l Limits) withDefaults() Limits {
+	d := DefaultLimits()
+	if l.MaxDecodedStream == 0 {
+		l.MaxDecodedStream = d.MaxDecodedStream
+	}
+	if l.MaxExpansionRatio == 0 {
+		l.MaxExpansionRatio = d.MaxExpansionRatio
+	}
+	if l.MaxNesting == 0 {
+		l.MaxNesting = d.MaxNesting
+	}
+	if l.MaxRecursion == 0 {
+		l.MaxRecursion = d.MaxRecursion
+	}
+	if l.MaxObjects == 0 {
+		l.MaxObjects = d.MaxObjects
+	}
+	if l.MaxOperators == 0 {
+		l.MaxOperators = d.MaxOperators
+	}
+	if l.MaxFunctionOps == 0 {
+		l.MaxFunctionOps = d.MaxFunctionOps
+	}
+	if l.MaxImagePixels == 0 {
+		l.MaxImagePixels = d.MaxImagePixels
+	}
+	if l.MaxMetadata == 0 {
+		l.MaxMetadata = d.MaxMetadata
+	}
+	return l
+}
+
+// bound returns the effective bound for a field: 0 (none) for a negative value.
+func bound(v int64) int64 {
+	if v < 0 {
+		return 0
+	}
+	return v
+}

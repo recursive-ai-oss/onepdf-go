@@ -1,0 +1,313 @@
+package onepdf
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"os"
+	"sync"
+)
+
+// Document is an open PDF. It is safe for concurrent use: any number of
+// goroutines may read objects, pages and streams at the same time. Objects
+// load lazily from the cross-reference data and are cached.
+//
+// A Document built from OpenFile holds the file open until Close.
+type Document struct {
+	src    source
+	cfg    config
+	limits Limits
+
+	hdrOff  int64  // offset of "%PDF-" in the source
+	base    int64  // added to every offset the file states (junk before the header)
+	hdrVer  string // version from the header, "" when absent
+	objects int    // object count: the larger of /Size and the highest entry number plus one
+
+	// sections are the cross-reference sections, oldest first. A hybrid
+	// section's /XRefStm entries are already merged into it.
+	sections []*xrefSection
+	merged   map[int]xrefEntry // newest view: object number to entry
+	newest   int               // index of the newest section
+	trailer  *Dict
+
+	sec securityHandler // nil unless the document is encrypted
+
+	mu       sync.Mutex
+	cache    map[objKey]Object
+	cacheLen int64
+	objstms  map[objKey]*objStream
+	stmLen   int64
+	diags    []Diagnostic
+	version  string
+	verOnce  sync.Once
+	pages    map[int]int // page count per revision
+	closed   bool
+}
+
+// Diagnostic records something unusual the reader worked around.
+type Diagnostic struct {
+	// Severity is DiagWarning for a repair that lost nothing or DiagError for data that could not be used.
+	Severity DiagSeverity
+	// Object is the object number concerned, or -1.
+	Object int
+	// Offset is a byte offset in the source, or -1.
+	Offset int64
+	// Message describes the problem in plain words.
+	Message string
+}
+
+// DiagSeverity ranks a Diagnostic.
+type DiagSeverity int
+
+// Diagnostic severities.
+const (
+	DiagWarning DiagSeverity = iota
+	DiagError
+)
+
+// maxDiagnostics bounds the list so that a hostile file cannot grow it without end.
+const maxDiagnostics = 1000
+
+func (d *Document) note(sev DiagSeverity, obj int, off int64, format string, args ...any) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.diags) < maxDiagnostics {
+		d.diags = append(d.diags, Diagnostic{Severity: sev, Object: obj, Offset: off, Message: sprintf(format, args...)})
+	}
+}
+
+// Diagnostics returns what the reader noticed and worked around, in the order found.
+func (d *Document) Diagnostics() []Diagnostic {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]Diagnostic(nil), d.diags...)
+}
+
+// Open reads the document in r, which holds size bytes. The Document reads
+// from r on demand and keeps it until it is garbage; r must stay readable and
+// unchanged. A read that finds r shorter than size fails with ErrSourceChanged.
+//
+// Open reads the cross-reference data, not the objects: a large file opens fast.
+// The returned error matches ErrFormat, ErrLimit, ErrPassword or ErrEncryption
+// (errors.Is), or comes from r.
+func Open(r io.ReaderAt, size int64, opts ...Option) (*Document, error) {
+	if size < 0 {
+		return nil, formatErr(-1, -1, "negative size")
+	}
+	return openSource(&readerSource{r: r, n: size}, newConfig(opts))
+}
+
+// OpenBytes reads the document in data. The Document refers to data without
+// copying it, so the caller must not modify it while the Document is in use.
+func OpenBytes(data []byte, opts ...Option) (*Document, error) {
+	return openSource(&memSource{data: data}, newConfig(opts))
+}
+
+// OpenReader reads all of r into memory and opens it. Use it for a stream that
+// cannot seek. Reading stops with ErrLimit at 2 GiB.
+func OpenReader(r io.Reader, opts ...Option) (*Document, error) {
+	const maxRead = 2 << 30
+	data, err := io.ReadAll(io.LimitReader(r, maxRead+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxRead {
+		return nil, limitErr("input size", maxRead)
+	}
+	return OpenBytes(data, opts...)
+}
+
+// OpenFile opens the file at path. The file stays open until Close. If the
+// file's length changes while the Document is open, reads fail with ErrSourceChanged.
+func OpenFile(path string, opts ...Option) (*Document, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	src, err := fileSource(f)
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	doc, err := openSource(src, newConfig(opts))
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return doc, nil
+}
+
+// Close releases the file a Document from OpenFile holds. It is safe to call
+// more than once and on any Document; the Document must not be used after.
+func (d *Document) Close() error {
+	d.mu.Lock()
+	if d.closed {
+		d.mu.Unlock()
+		return nil
+	}
+	d.closed = true
+	d.mu.Unlock()
+	return d.src.close()
+}
+
+func openSource(src source, cfg config) (doc *Document, err error) {
+	d := &Document{src: src, cfg: cfg, limits: cfg.limits}
+	// Nothing below should panic on any input. If something does, it is a bug
+	// in this package; report it as damage rather than take the caller down.
+	defer func() {
+		if r := recover(); r != nil {
+			doc, err = nil, formatErr(-1, -1, "internal error while opening: %v", r)
+		}
+	}()
+	if src.size() == 0 {
+		return nil, formatErr(-1, -1, "empty file")
+	}
+	if err := d.readHeader(); err != nil {
+		return nil, err
+	}
+	if err := d.readStructure(); err != nil {
+		if rerr := d.repairStructure(err); rerr != nil {
+			return nil, rerr
+		}
+	}
+	if err := d.setupSecurity(); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// readHeader finds "%PDF-x.y" in the first 1024 bytes (ISO 32000-2 7.5.2). A
+// file may begin with junk; offsets in the file then count either from the
+// start of the file or from the header, which readStructure settles.
+func (d *Document) readHeader() error {
+	n := 1024 + 8
+	buf, err := d.src.window(0, n)
+	if err != nil {
+		return err
+	}
+	i := bytes.Index(buf, []byte("%PDF-"))
+	if i < 0 {
+		return nil // no header; the structure may still be readable
+	}
+	d.hdrOff = int64(i)
+	v := buf[i+5:]
+	if len(v) > 3 {
+		v = v[:3]
+	}
+	if len(v) == 3 && v[0] >= '0' && v[0] <= '9' && v[1] == '.' && v[2] >= '0' && v[2] <= '9' {
+		d.hdrVer = string(v)
+	} else if len(v) >= 1 && v[0] >= '0' && v[0] <= '9' {
+		// "%PDF-1" or a version cut short: keep the digits that are there.
+		j := 0
+		for j < len(v) && (v[j] >= '0' && v[j] <= '9' || v[j] == '.') {
+			j++
+		}
+		d.hdrVer = string(v[:j])
+	}
+	return nil
+}
+
+// Version returns the document's PDF version such as "1.7" or "2.0": the
+// header's, raised to the catalog's /Version entry when that is later
+// (ISO 32000-2 7.2.2, Table 29). It is "" for a file with neither.
+func (d *Document) Version() string {
+	d.verOnce.Do(func() {
+		v := d.hdrVer
+		if cat := d.Catalog(); cat != nil {
+			if n, ok := cat.Name("Version"); ok && versionLess(v, string(n)) {
+				v = string(n)
+			}
+		}
+		d.version = v
+	})
+	return d.version
+}
+
+// versionLess reports whether version a is earlier than b; either may be empty or malformed.
+func versionLess(a, b string) bool {
+	pa, oka := parseVersion(a)
+	pb, okb := parseVersion(b)
+	if !okb {
+		return false
+	}
+	return !oka || pa < pb
+}
+
+func parseVersion(s string) (int, bool) {
+	if len(s) != 3 || s[1] != '.' || s[0] < '0' || s[0] > '9' || s[2] < '0' || s[2] > '9' {
+		return 0, false
+	}
+	return int(s[0]-'0')*10 + int(s[2]-'0'), true
+}
+
+// Trailer returns the newest trailer dictionary (ISO 32000-2 7.5.5): the
+// trailer of the last cross-reference section, or the cross-reference stream's
+// dictionary. It is never nil.
+func (d *Document) Trailer() *Dict { return d.trailer }
+
+// Catalog returns the document catalog the trailer's /Root names, or nil if it is not a dictionary.
+func (d *Document) Catalog() *Dict { return d.trailer.Dict("Root") }
+
+// ObjectCount returns the number of object numbers the file allots: the larger
+// of the trailer's /Size and the highest number in the cross-reference data plus one.
+func (d *Document) ObjectCount() int { return d.objects }
+
+// Encrypted reports whether the trailer has an /Encrypt entry.
+func (d *Document) Encrypted() bool { return d.trailer.Has("Encrypt") }
+
+// Resolve follows references until it reaches a value that is not one, using
+// the newest revision. A reference to a missing, free or null object, and a
+// chain that loops, give nil. Objects that cannot be read give nil too; Object
+// reports why.
+func (d *Document) Resolve(o Object) Object { return d.resolveAt(o, d.newest) }
+
+func (d *Document) resolveAt(o Object, rev int) Object {
+	for hops := 0; hops < 32; hops++ {
+		r, ok := o.(Ref)
+		if !ok {
+			return o
+		}
+		if d == nil {
+			return nil
+		}
+		o, _ = d.loadObject(r.Number, rev, 0)
+	}
+	return nil
+}
+
+// Object returns object number num as the newest revision has it. A number
+// that is free, absent or null gives nil with no error; an object that exists
+// but cannot be read gives an error matching ErrFormat or ErrLimit.
+func (d *Document) Object(num int) (Object, error) { return d.loadObject(num, d.newest, 0) }
+
+// Lookup returns the cross-reference entry for object number num in the newest revision.
+func (d *Document) Lookup(num int) (XRefEntry, bool) { return d.lookupAt(num, d.newest) }
+
+func sprintf(format string, args ...any) string {
+	if len(args) == 0 {
+		return format
+	}
+	return fmt.Sprintf(format, args...)
+}
+
+// Source returns a reader over the bytes the document was opened from,
+// exactly as they are in the file: edits to the document never change them.
+// It reads from the document's source, so it fails with ErrSourceChanged if a
+// file changed after open.
+func (d *Document) Source() io.Reader {
+	return io.NewSectionReader(sourceReaderAt{d.src}, 0, d.src.size())
+}
+
+type sourceReaderAt struct{ s source }
+
+func (r sourceReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	buf, err := r.s.window(off, len(p))
+	n := copy(p, buf)
+	if err != nil {
+		return n, err
+	}
+	if n < len(p) {
+		return n, io.EOF
+	}
+	return n, nil
+}

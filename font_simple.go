@@ -69,7 +69,7 @@ func loadSimpleFont(d *Document, font *Dict, subtype string) (textFont, error) {
 			Italic: flags&64 != 0 || containsFold(f.base, "italic") || containsFold(f.base, "oblique"),
 			Serif:  flags&2 != 0, FixedPitch: flags&1 != 0, Symbolic: flags&4 != 0,
 		}
-		if p := findSubstitute(req); p != nil {
+		if p := findSubstitute(d, req); p != nil {
 			f.prog, f.subst = p, true
 		}
 	}

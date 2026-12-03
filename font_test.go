@@ -170,9 +170,9 @@ func TestEmbeddedTrueTypeWithoutEncoding(t *testing.T) {
 
 type memProvider struct{ prog []byte }
 
-func (p memProvider) FindFont(r FontRequest) ([]byte, bool) {
+func (p memProvider) FindFont(r FontRequest) (*Substitute, bool) {
 	if r.Standard14 == "Helvetica" {
-		return p.prog, true
+		return &Substitute{Name: "mem", Data: p.prog}, true
 	}
 	return nil, false
 }

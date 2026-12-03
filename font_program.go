@@ -23,11 +23,14 @@ type fontProgram struct {
 
 // parseFontProgram reads a program by looking at its bytes, not at what the
 // PDF says it is: producers mislabel them often.
-func parseFontProgram(data []byte) (*fontProgram, error) {
+func parseFontProgram(data []byte) (*fontProgram, error) { return parseFontProgramFace(data, 0) }
+
+// parseFontProgramFace reads font number face of a collection.
+func parseFontProgramFace(data []byte, face int) (*fontProgram, error) {
 	switch {
 	case len(data) >= 4 && (string(data[:4]) == "OTTO" || string(data[:4]) == "true" || string(data[:4]) == "ttcf" ||
 		string(data[:4]) == "\x00\x01\x00\x00" || string(data[:4]) == "typ1"):
-		tt, err := truetype.Parse(data)
+		tt, err := truetype.ParseFace(data, face)
 		if err != nil {
 			return nil, err
 		}

@@ -456,7 +456,7 @@ func TestPageopsPrintGeometry(t *testing.T) {
 	if got := (PrinterMarks{Crop: true, Registration: true}).MinimumSlug(); got != 18.125 {
 		t.Errorf("minimum slug %v", got)
 	}
-	if err := p.SetPrintGeometry(trim, Margins{1, 2, 3, 4}, Margins{5, 6, 7, 8}, &PrinterMarks{Crop: true, Registration: true, Length: 5, RegistrationSize: 5}); !errors.Is(err, ErrArgument) {
+	if err := p.SetPrintGeometry(trim, PrintMargins{1, 2, 3, 4}, PrintMargins{5, 6, 7, 8}, &PrinterMarks{Crop: true, Registration: true, Length: 5, Circle: 5}); !errors.Is(err, ErrArgument) {
 		t.Fatalf("a slug of 5 on the left: %v", err)
 	}
 	if err := p.SetPrintGeometry(trim, UniformMargins(9), UniformMargins(20), &PrinterMarks{Crop: true, Registration: true}); err != nil {

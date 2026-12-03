@@ -308,15 +308,9 @@ func (d *Document) pageopsPage(index int) (*Page, error) {
 
 // ---- print geometry -----------------------------------------------------------------------------
 
-// Margins are widths on the four sides of a rectangle, in points.
-type Margins struct {
-	Left, Bottom, Right, Top float64
-}
+func pageopsMarksOn(m *PrinterMarks) bool { return m != nil && (m.Crop || m.Registration) }
 
-// UniformMargins is the same width on every side.
-func UniformMargins(w float64) Margins { return Margins{w, w, w, w} }
-
-func (m Margins) valid() bool {
+func pageopsMarginsValid(m PrintMargins) bool {
 	for _, v := range [...]float64{m.Left, m.Bottom, m.Right, m.Top} {
 		if !(v >= 0) || math.IsInf(v, 0) {
 			return false
@@ -325,68 +319,15 @@ func (m Margins) valid() bool {
 	return true
 }
 
-func (m Margins) grow(r Rect) Rect {
+func pageopsGrow(m PrintMargins, r Rect) Rect {
 	return Rect{r.Left - m.Left, r.Bottom - m.Bottom, r.Right + m.Right, r.Top + m.Top}
 }
 
-// PrinterMarks asks for printer's marks drawn in the slug (ISO 32000-2 14.11.3 names them; they are drawn
-// as content). Crop marks are a horizontal and a vertical line at each trim corner, reaching away from the
-// page; registration marks are a circle with a cross hair centred on each side's trim edge. All of it lies
-// in the slug, Offset away from the bleed box, in registration colour (a /Separation /All colour space),
-// as one artifact of type Page, so tagged output and PDF/UA ignore it.
-type PrinterMarks struct {
-	// Crop and Registration switch the two kinds on.
-	Crop, Registration bool
-	// Length is the length of a crop mark; the default is 15 pt.
-	Length float64
-	// RegistrationSize is the diameter of a registration mark; the default is 12 pt.
-	RegistrationSize float64
-	// LineWidth is the stroke width; the default is 0.25 pt.
-	LineWidth float64
-	// Offset is the gap between the bleed box and a mark; the default is 3 pt.
-	Offset float64
-}
-
-func (m PrinterMarks) defaults() PrinterMarks {
-	if m.Length <= 0 {
-		m.Length = 15
-	}
-	if m.RegistrationSize <= 0 {
-		m.RegistrationSize = 12
-	}
-	if m.LineWidth <= 0 {
-		m.LineWidth = 0.25
-	}
-	if m.Offset <= 0 {
-		m.Offset = 3
-	}
-	return m
-}
-
-// MinimumSlug is the slug width every side needs for the marks: the gap, the longest mark and half the
-// line width (18.125 pt with the defaults and both kinds on). A kind that is off needs no room.
-func (m PrinterMarks) MinimumSlug() float64 {
-	m = m.defaults()
-	longest := 0.0
-	if m.Crop {
-		longest = m.Length
-	}
-	if m.Registration {
-		longest = max(longest, m.RegistrationSize)
-	}
-	if longest == 0 {
-		return 0
-	}
-	return m.Offset + longest + float64(m.LineWidth/2)
-}
-
-func (m *PrinterMarks) active() bool { return m != nil && (m.Crop || m.Registration) }
-
-func (m *PrinterMarks) check(slug Margins) error {
-	if !m.active() {
+func (m *PrinterMarks) check(slug PrintMargins) error {
+	if !pageopsMarksOn(m) {
 		return nil
 	}
-	for _, v := range [...]float64{m.Length, m.RegistrationSize, m.LineWidth, m.Offset} {
+	for _, v := range [...]float64{m.Length, m.Circle, m.LineWidth, m.Offset} {
 		if v < 0 || math.IsInf(v, 0) || math.IsNaN(v) {
 			return argErr("printer's mark sizes must be finite and not negative")
 		}
@@ -406,7 +347,7 @@ func (m *PrinterMarks) check(slug Margins) error {
 //
 // trim must be finite with an area, bleed and slug finite and not negative, and a slug must be at least
 // marks.MinimumSlug() on every side when marks are asked for; else ErrArgument and nothing changes.
-func (p *Page) SetPrintGeometry(trim Rect, bleed, slug Margins, marks *PrinterMarks) error {
+func (p *Page) SetPrintGeometry(trim Rect, bleed, slug PrintMargins, marks *PrinterMarks) error {
 	if err := p.pageopsEditable(); err != nil {
 		return err
 	}
@@ -416,20 +357,20 @@ func (p *Page) SetPrintGeometry(trim Rect, bleed, slug Margins, marks *PrinterMa
 	return p.pageopsApplyGeometry(trim, bleed, slug, marks)
 }
 
-func (p *Page) pageopsCheckGeometry(trim Rect, bleed, slug Margins, marks *PrinterMarks) error {
+func (p *Page) pageopsCheckGeometry(trim Rect, bleed, slug PrintMargins, marks *PrinterMarks) error {
 	if _, err := normalRect(trim); err != nil {
 		return err
 	}
-	if !bleed.valid() || !slug.valid() {
+	if !pageopsMarginsValid(bleed) || !pageopsMarginsValid(slug) {
 		return argErr("bleed and slug must be finite and not negative")
 	}
 	return marks.check(slug)
 }
 
-func (p *Page) pageopsApplyGeometry(trim Rect, bleed, slug Margins, marks *PrinterMarks) error {
+func (p *Page) pageopsApplyGeometry(trim Rect, bleed, slug PrintMargins, marks *PrinterMarks) error {
 	trim, _ = normalRect(trim)
-	bl := bleed.grow(trim)
-	media := slug.grow(bl)
+	bl := pageopsGrow(bleed, trim)
+	media := pageopsGrow(slug, bl)
 	if err := p.dict.Put("MediaBox", pageopsRectArray(media)); err != nil {
 		return err
 	}
@@ -443,19 +384,19 @@ func (p *Page) pageopsApplyGeometry(trim Rect, bleed, slug Margins, marks *Print
 	if err := p.ClearBox(CropBox); err != nil {
 		return err
 	}
-	if marks.active() {
-		return p.pageopsDrawMarks(trim, bl, marks.defaults())
+	if pageopsMarksOn(marks) {
+		return p.pageopsDrawMarks(trim, bl, marks.resolved())
 	}
 	return nil
 }
 
 // SetPrintGeometry applies Page.SetPrintGeometry to every page, keeping the trim box each page reports.
 // Nothing changes when the arguments are refused.
-func (d *Document) SetPrintGeometry(bleed, slug Margins, marks *PrinterMarks) error {
+func (d *Document) SetPrintGeometry(bleed, slug PrintMargins, marks *PrinterMarks) error {
 	if err := d.editCheck(d.newest); err != nil {
 		return err
 	}
-	if !bleed.valid() || !slug.valid() {
+	if !pageopsMarginsValid(bleed) || !pageopsMarginsValid(slug) {
 		return argErr("bleed and slug must be finite and not negative")
 	}
 	if err := marks.check(slug); err != nil {
@@ -537,7 +478,7 @@ func (p *Page) pageopsDrawMarks(trim, bl Rect, m PrinterMarks) error {
 		}
 	}
 	if m.Registration {
-		r := float64(m.RegistrationSize / 2)
+		r := float64(m.Circle / 2)
 		cx, cy := (trim.Left+trim.Right)/2, (trim.Bottom+trim.Top)/2
 		centres := [...][2]float64{
 			{bl.Left - m.Offset - r, cy}, {bl.Right + m.Offset + r, cy},

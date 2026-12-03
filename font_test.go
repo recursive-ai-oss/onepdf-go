@@ -264,3 +264,16 @@ func testFontSeed(name string) []byte {
 }
 
 var _ = device.Identity
+
+// First use of a font: build it from its dictionary and read one glyph.
+func BenchmarkLoadFontFirstGlyph(b *testing.B) {
+	ttf := testFont(b, "kit-tt.ttf")
+	d := fontDoc("<</Type /Font/Subtype /TrueType/BaseFont /T/FirstChar 65/Widths [610 700 800]/FontDescriptor <</Type /FontDescriptor/Flags 32/FontFile2 6 0 R>>/Encoding /WinAnsiEncoding>>", ttf)
+	if g := loadF1(b, d).glyph('A'); g.Outline == nil {
+		b.Fatal("no outline")
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		loadF1(b, d).glyph('A')
+	}
+}

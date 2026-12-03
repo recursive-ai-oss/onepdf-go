@@ -299,7 +299,7 @@ func (f *FontFile) advanceThousandths(gid int) (int, bool) {
 	}
 	if f.cff != nil {
 		if g, err := f.cff.Outline(gid); err == nil {
-			return int(math.Floor(g.Width*1000 + 0.5)), true
+			return int(math.Floor(float64(g.Width*1000) + 0.5)), true
 		}
 	}
 	return 0, false

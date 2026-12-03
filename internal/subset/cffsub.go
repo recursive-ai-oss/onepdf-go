@@ -261,7 +261,7 @@ func formatReal(v float64) string {
 	if frac > 0 {
 		s += "."
 		for i := 0; i < 9 && frac > 1e-9; i++ {
-			frac *= 10
+			frac = float64(frac * 10)
 			d := int(frac)
 			s += string(rune('0' + d))
 			frac -= float64(d)

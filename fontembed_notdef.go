@@ -433,7 +433,7 @@ func notdefReplacement(op string, ops []operand, tf textFont, tc, tw, size float
 				spacing += tw
 			}
 			if size != 0 {
-				adj := -(w*1000 + spacing*1000/size)
+				adj := -(float64(w*1000) + float64(spacing*1000)/size)
 				if !math.IsNaN(adj) && !math.IsInf(adj, 0) && adj != 0 {
 					out = notdefNum(out, adj)
 					out = append(out, ' ')

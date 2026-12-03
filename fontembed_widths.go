@@ -226,7 +226,7 @@ func (d *Document) fontMatchWidths(e *WidthMatchEntry, host, desc *Dict, file *S
 			continue
 		}
 		w0, _ := tf.advance(uint32(code))
-		pdfW := w0 * 1000
+		pdfW := float64(w0 * 1000)
 		cur, err := subset.GlyphWidth(f, int(g.GID))
 		if err != nil {
 			if errors.Is(err, subset.ErrWidthViaSubr) {
@@ -234,7 +234,7 @@ func (d *Document) fontMatchWidths(e *WidthMatchEntry, host, desc *Dict, file *S
 			}
 			return WidthRefused, "a charstring cannot be read"
 		}
-		progW := cur * unit
+		progW := float64(cur * unit)
 		diff := math.Abs(pdfW - progW)
 		if diff > tol {
 			e.WidthChanges = append(e.WidthChanges, FontWidthChange{Code: code, PDFWidth: pdfW, ProgramWidth: progW})

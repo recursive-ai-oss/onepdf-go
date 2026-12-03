@@ -1,6 +1,7 @@
 package onepdf
 
 import (
+	"context"
 	"math"
 	"strings"
 
@@ -72,6 +73,13 @@ func FlattenGeneratedAppearances(on bool) FlattenOption {
 // dropped when no field is left. Signed signature fields stay with their widgets. Structure tree entries
 // that point at removed widgets are left as they are. Pages and Form values taken before the call are stale.
 func (d *Document) Flatten(opts ...FlattenOption) (FlattenResult, error) {
+	return d.FlattenContext(context.Background(), opts...)
+}
+
+// FlattenContext is Flatten that stops with ctx.Err() when ctx is done, between pages. The
+// document then holds the pages already flattened and still lists the others' annotations; close it
+// and reopen the source, or call Flatten again, which finishes the job.
+func (d *Document) FlattenContext(ctx context.Context, opts ...FlattenOption) (FlattenResult, error) {
 	cfg := &flattenConfig{mode: AnnotationsView, fields: true, generate: true}
 	for _, o := range opts {
 		if o != nil {
@@ -137,6 +145,9 @@ func (d *Document) Flatten(opts ...FlattenOption) (FlattenResult, error) {
 		pages = append(pages, p)
 	}
 	for _, p := range pages {
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
 		if err := fm.formfillFlattenPage(in, p, cfg, selected, signed, widgetOwner, fonts, &res); err != nil {
 			return res, err
 		}

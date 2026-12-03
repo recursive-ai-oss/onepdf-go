@@ -3,6 +3,8 @@ package onepdf
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strconv"
 
 	"recursiveai.org/go/onepdf/internal/fontdata"
 )
@@ -208,7 +210,7 @@ func (d *Document) EmbedSubstituteFontsContext(ctx context.Context, opts ...Subs
 			shown[open[i]] = m
 		}
 	}
-	parsed := map[*byte]*FontFile{}
+	parsed := map[string]*FontFile{}
 	for _, c := range cands {
 		if err := ctx.Err(); err != nil {
 			return rep, err
@@ -230,22 +232,35 @@ func (d *Document) EmbedSubstituteFontsContext(ctx context.Context, opts ...Subs
 		var chain []*FontFile
 		var sub *Substitute
 		if prov != nil {
-			if s, ok := prov.FindFont(req); ok && s != nil && len(s.Data) > 0 {
+			if s, ok := prov.FindFont(req); ok && s.usable() {
 				sub = s
 			}
 		}
 		if sub != nil {
 			for _, s := range append([]*Substitute{sub}, sub.Fallbacks...) {
-				if s == nil || len(s.Data) == 0 {
+				if !s.usable() {
 					continue
 				}
-				ff := parsed[&s.Data[0]]
+				// Equal cache keys mean equal programs, so a face is read and parsed once.
+				key := s.CacheKey
+				if key == "" {
+					key = s.Name
+				}
+				if key == "" {
+					key = fmt.Sprintf("%p", s)
+				}
+				key += "#" + strconv.Itoa(s.FaceIndex)
+				ff := parsed[key]
 				if ff == nil {
-					ff, err = OpenFontFile(s.Data, s.FaceIndex)
+					data := s.Bytes()
+					if len(data) == 0 {
+						continue
+					}
+					ff, err = OpenFontFile(data, s.FaceIndex)
 					if err != nil {
 						continue
 					}
-					parsed[&s.Data[0]] = ff
+					parsed[key] = ff
 				}
 				chain = append(chain, ff)
 			}

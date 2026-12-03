@@ -1,5 +1,7 @@
 package onepdf
 
+import "context"
+
 // UntaggedGraphicsResult says what ArtifactUntaggedGraphics did.
 type UntaggedGraphicsResult struct {
 	// Wrapped counts the painting operations wrapped as artifacts.
@@ -44,11 +46,21 @@ type UntaggedGraphicsPage struct {
 // The document needs WithEditing. A full save invalidates signatures; an incremental save
 // keeps the signed revision.
 func (d *Document) ArtifactUntaggedGraphics() (*UntaggedGraphicsResult, error) {
+	return d.ArtifactUntaggedGraphicsContext(context.Background())
+}
+
+// ArtifactUntaggedGraphicsContext is ArtifactUntaggedGraphics that stops when
+// ctx is done, between pages, and returns ctx's error with the result so far.
+// Pages already done keep their change; running it again does the rest.
+func (d *Document) ArtifactUntaggedGraphicsContext(ctx context.Context) (*UntaggedGraphicsResult, error) {
 	if err := d.editCheck(d.newest); err != nil {
 		return nil, err
 	}
 	res := &UntaggedGraphicsResult{}
 	for i := 0; i < d.NumPages(); i++ {
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
 		p, err := d.Page(i)
 		if err != nil {
 			continue

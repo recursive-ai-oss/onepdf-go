@@ -13,6 +13,8 @@ type config struct {
 	strict   bool
 	editing  bool
 	decoders *ImageDecoders
+	// cacheBytes is the cache budget; zero is the default, negative is unbounded.
+	cacheBytes int64
 }
 
 type optionFunc func(*config)
@@ -46,6 +48,18 @@ func WithStrict() Option {
 // SaveIncremental still work and write what was read).
 func WithEditing() Option {
 	return optionFunc(func(c *config) { c.editing = true })
+}
+
+// WithObjectCacheBytes sets the approximate number of bytes the document's
+// cache may hold: parsed objects, decoded object streams and decoded stream
+// data. When the cache is full the least recently used entries go first, and
+// a value larger than a quarter of the budget is not kept (decoded stream
+// data) or larger than the budget (anything else). Zero keeps the default,
+// 128 MiB; a negative value removes the bound. The figure counts what the
+// library can measure, not the Go heap's overhead. A document opened with
+// WithEditing also keeps every object it has read, outside the cache.
+func WithObjectCacheBytes(n int64) Option {
+	return optionFunc(func(c *config) { c.cacheBytes = n })
 }
 
 func newConfig(opts []Option) config {

@@ -1,6 +1,7 @@
 package onepdf
 
 import (
+	"context"
 	"math"
 	"strings"
 )
@@ -13,9 +14,17 @@ import (
 // does not say which stream a glyph came from. It returns "" for an element with
 // no readable content.
 func (e *StructElem) Text() string {
+	s, _ := e.TextContext(context.Background())
+	return s
+}
+
+// TextContext is Text that stops when ctx is done, between pages, and returns
+// ctx's error with the text read so far. Reading the text of a page is the
+// costly step; each page is read once per call.
+func (e *StructElem) TextContext(ctx context.Context) (string, error) {
 	t := e.tree()
 	if t == nil {
-		return ""
+		return "", nil
 	}
 	type frame struct {
 		kids []StructChild
@@ -46,6 +55,9 @@ func (e *StructElem) Text() string {
 		}
 		gs, ok := glyphs[c.Page]
 		if !ok {
+			if err := ctx.Err(); err != nil {
+				return strings.TrimSpace(sb.String()), err
+			}
 			if p, err := t.doc.Page(c.Page); err == nil {
 				if pt, err := p.Text(WithRetainGlyphs(true), WithUseStructureTree(false), WithDetectHeadersAndFooters(false)); err == nil {
 					gs = pt.Glyphs()
@@ -69,7 +81,7 @@ func (e *StructElem) Text() string {
 			sb.WriteByte(' ')
 		}
 	}
-	return strings.TrimSpace(sb.String())
+	return strings.TrimSpace(sb.String()), nil
 }
 
 // structGap reports whether a space belongs between two consecutive glyphs of one run.

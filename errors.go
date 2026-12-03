@@ -58,10 +58,20 @@ type LimitError struct {
 	Limit string
 	// Max is the bound that was reached.
 	Max int64
+	// Object is the number of the object whose data hit the bound, or 0 when
+	// the bound is not about one object.
+	Object int
+	// Offset is the byte offset in the source where that object's data
+	// starts; it means something only when Object is not 0.
+	Offset int64
 }
 
 func (e *LimitError) Error() string {
-	return fmt.Sprintf("onepdf: limit %s (%d) exceeded", e.Limit, e.Max)
+	s := fmt.Sprintf("onepdf: limit %s (%d) exceeded", e.Limit, e.Max)
+	if e.Object > 0 {
+		s += fmt.Sprintf(" (object %d, offset %d)", e.Object, e.Offset)
+	}
+	return s
 }
 
 // Is reports a match with ErrLimit.

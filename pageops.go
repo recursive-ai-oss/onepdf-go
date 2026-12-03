@@ -584,6 +584,11 @@ func SplitContext(ctx context.Context, src *Document, ranges ...PageRange) ([]*D
 // SplitEvery splits src into parts of perPart pages, the last one possibly shorter. perPart below 1 is
 // ErrArgument. A document with no pages gives no parts.
 func SplitEvery(src *Document, perPart int) ([]*Document, error) {
+	return SplitEveryContext(context.Background(), src, perPart)
+}
+
+// SplitEveryContext is SplitEvery that stops with ctx.Err() when ctx is done.
+func SplitEveryContext(ctx context.Context, src *Document, perPart int) ([]*Document, error) {
 	if src == nil {
 		return nil, argErr("no source document")
 	}
@@ -595,7 +600,7 @@ func SplitEvery(src *Document, perPart int) ([]*Document, error) {
 	for s := 0; s < n; s += perPart {
 		ranges = append(ranges, PageRange{s, min(perPart, n-s)})
 	}
-	return Split(src, ranges...)
+	return SplitContext(ctx, src, ranges...)
 }
 
 // ---- page labels -----------------------------------------------------------------------------------

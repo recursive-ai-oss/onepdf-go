@@ -1,6 +1,7 @@
 package onepdf
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -234,6 +235,12 @@ func (f *AcroForm) Reset(name string, opts ...FillOption) error {
 // ResetAll resets every terminal field and returns how many it reset. Read-only fields are
 // skipped unless FillOverrideReadOnly is given; push buttons and signature fields are always skipped.
 func (f *AcroForm) ResetAll(opts ...FillOption) (int, error) {
+	return f.ResetAllContext(context.Background(), opts...)
+}
+
+// ResetAllContext is ResetAll that stops with ctx.Err() when ctx is done, between
+// fields, returning how many it had reset.
+func (f *AcroForm) ResetAllContext(ctx context.Context, opts ...FillOption) (int, error) {
 	if err := f.formfillEditable(); err != nil {
 		return 0, err
 	}
@@ -244,6 +251,9 @@ func (f *AcroForm) ResetAll(opts ...FillOption) (int, error) {
 		}
 		if fl.IsReadOnly() && !newFillConfig(opts).override {
 			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return n, err
 		}
 		if err := fl.Reset(opts...); err != nil {
 			return n, err

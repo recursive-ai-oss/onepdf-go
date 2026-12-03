@@ -224,10 +224,10 @@ func (p *fontProgram) byUnicode(r int) (int, glyphOutline, bool) {
 	}
 	p.fbOnce.Do(func() {
 		for _, s := range p.fbSubs {
-			if s == nil || len(s.Data) == 0 {
+			if !s.usable() {
 				continue
 			}
-			if fp, err := parseFontProgramFace(s.Data, s.FaceIndex); err == nil {
+			if fp, err := parseFontProgramFace(s.Bytes(), s.FaceIndex); err == nil {
 				p.fallbacks = append(p.fallbacks, fp)
 			}
 		}

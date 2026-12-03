@@ -1,6 +1,7 @@
 package onepdf
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -487,25 +488,35 @@ func (s *systemFonts) findGeneric(req FontRequest) (*Substitute, bool) {
 	return nil, false
 }
 
-func (s *systemFonts) substitute(f sysFace) (*Substitute, bool) {
+// faceData reads the file of an installed face once and keeps it within the cache bound.
+func (s *systemFonts) faceData(f sysFace) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	data, ok := s.data[f.path]
-	if !ok {
-		b, err := os.ReadFile(f.path)
-		if err != nil || int64(len(b)) != f.size {
-			return nil, false
-		}
-		if s.data == nil || s.bytes+len(b) > sysMaxCache {
-			s.data, s.bytes = map[string][]byte{}, 0
-		}
-		s.data[f.path] = b
-		s.bytes += len(b)
-		data = b
+	if data, ok := s.data[f.path]; ok {
+		return data, nil
 	}
+	b, err := os.ReadFile(f.path)
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) != f.size {
+		return nil, fmt.Errorf("onepdf: font file %s changed since it was listed", f.path)
+	}
+	if s.data == nil || s.bytes+len(b) > sysMaxCache {
+		s.data, s.bytes = map[string][]byte{}, 0
+	}
+	s.data[f.path] = b
+	s.bytes += len(b)
+	return b, nil
+}
+
+// substitute offers an installed face. The file is read on first use, not when
+// the face is found: a lookup that is only asking does not cost a read.
+func (s *systemFonts) substitute(f sysFace) (*Substitute, bool) {
 	name := f.ps
 	if name == "" {
 		name = f.full
 	}
-	return &Substitute{Name: name, CacheKey: "system:" + f.path + "#" + strconv.Itoa(f.face), Data: data, FaceIndex: f.face}, true
+	return &Substitute{Name: name, CacheKey: "system:" + f.path + "#" + strconv.Itoa(f.face), FaceIndex: f.face,
+		Load: func() ([]byte, error) { return s.faceData(f) }}, true
 }

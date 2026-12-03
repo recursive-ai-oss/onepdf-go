@@ -2,6 +2,7 @@ package onepdf
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -36,10 +37,7 @@ type Document struct {
 	ed  *editState      // nil unless the document was opened with WithEditing
 
 	mu         sync.Mutex
-	cache      map[objKey]Object
-	cacheLen   int64
-	objstms    map[objKey]*objStream
-	stmLen     int64
+	cache      objCache // loaded objects, object streams and decoded stream data, within the cache budget
 	diags      []Diagnostic
 	version    string
 	verOnce    sync.Once
@@ -149,35 +147,73 @@ func (d *Document) Diagnostics() []Diagnostic {
 // The returned error matches ErrFormat, ErrLimit, ErrPassword or ErrEncryption
 // (errors.Is), or comes from r.
 func Open(r io.ReaderAt, size int64, opts ...Option) (*Document, error) {
+	return OpenContext(context.Background(), r, size, opts...)
+}
+
+// OpenContext is Open that stops when ctx is done: reading the structure, and
+// above all rebuilding a large damaged file, checks ctx between reads and then
+// returns ctx's error. Once Open returns, ctx no longer matters.
+func OpenContext(ctx context.Context, r io.ReaderAt, size int64, opts ...Option) (*Document, error) {
 	if size < 0 {
 		return nil, formatErr(-1, -1, "negative size")
 	}
-	return openSource(&readerSource{r: r, n: size}, newConfig(opts))
+	return openSourceContext(ctx, &readerSource{r: r, n: size}, newConfig(opts))
 }
 
 // OpenBytes reads the document in data. The Document refers to data without
 // copying it, so the caller must not modify it while the Document is in use.
 func OpenBytes(data []byte, opts ...Option) (*Document, error) {
-	return openSource(&memSource{data: data}, newConfig(opts))
+	return OpenBytesContext(context.Background(), data, opts...)
+}
+
+// OpenBytesContext is OpenBytes that stops when ctx is done, as OpenContext does.
+func OpenBytesContext(ctx context.Context, data []byte, opts ...Option) (*Document, error) {
+	return openSourceContext(ctx, &memSource{data: data}, newConfig(opts))
 }
 
 // OpenReader reads all of r into memory and opens it. Use it for a stream that
 // cannot seek. Reading stops with ErrLimit at 2 GiB.
 func OpenReader(r io.Reader, opts ...Option) (*Document, error) {
+	return OpenReaderContext(context.Background(), r, opts...)
+}
+
+// OpenReaderContext is OpenReader that stops when ctx is done, both while
+// reading r and while opening the data. It returns ctx's error then.
+func OpenReaderContext(ctx context.Context, r io.Reader, opts ...Option) (*Document, error) {
 	const maxRead = 2 << 30
-	data, err := io.ReadAll(io.LimitReader(r, maxRead+1))
+	data, err := io.ReadAll(io.LimitReader(ctxReader{ctx, r}, maxRead+1))
 	if err != nil {
 		return nil, err
 	}
 	if len(data) > maxRead {
 		return nil, limitErr("input size", maxRead)
 	}
-	return OpenBytes(data, opts...)
+	return OpenBytesContext(ctx, data, opts...)
+}
+
+// ctxReader fails a read once ctx is done.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 // OpenFile opens the file at path. The file stays open until Close. If the
 // file's length changes while the Document is open, reads fail with ErrSourceChanged.
 func OpenFile(path string, opts ...Option) (*Document, error) {
+	return OpenFileContext(context.Background(), path, opts...)
+}
+
+// OpenFileContext is OpenFile that stops when ctx is done, as OpenContext does.
+// The file's modification time is compared with the one seen at open at most
+// every 100 ms, besides its length on every read; a change gives ErrSourceChanged.
+func OpenFileContext(ctx context.Context, path string, opts ...Option) (*Document, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -187,7 +223,7 @@ func OpenFile(path string, opts ...Option) (*Document, error) {
 		f.Close()
 		return nil, err
 	}
-	doc, err := openSource(src, newConfig(opts))
+	doc, err := openSourceContext(ctx, src, newConfig(opts))
 	if err != nil {
 		f.Close()
 		return nil, err
@@ -208,13 +244,25 @@ func (d *Document) Close() error {
 	return d.src.close()
 }
 
-func openSource(src source, cfg config) (doc *Document, err error) {
+func openSourceContext(ctx context.Context, src source, cfg config) (doc *Document, err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	orig := src
+	if ctx.Done() != nil {
+		src = ctxSource{src, ctx}
+	}
 	d := &Document{src: src, cfg: cfg, limits: cfg.limits}
+	d.cache.budget = cfg.cacheBytes
 	// Nothing below should panic on any input. If something does, it is a bug
 	// in this package; report it as damage rather than take the caller down.
 	defer func() {
 		if r := recover(); r != nil {
 			doc, err = nil, formatErr(-1, -1, "internal error while opening: %v", r)
+		}
+		// A read refused because ctx is done can surface as damage further up; say what happened.
+		if err != nil && ctx.Err() != nil {
+			doc, err = nil, ctx.Err()
 		}
 	}()
 	if src.size() == 0 {
@@ -224,6 +272,9 @@ func openSource(src source, cfg config) (doc *Document, err error) {
 		return nil, err
 	}
 	if err := d.readStructure(); err != nil {
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, cerr
+		}
 		if rerr := d.repairStructure(err); rerr != nil {
 			return nil, rerr
 		}
@@ -234,6 +285,10 @@ func openSource(src source, cfg config) (doc *Document, err error) {
 	if err := d.ensureCatalog(); err != nil {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	d.src = orig
 	if cfg.editing {
 		d.ed = newEditState(d)
 		editSetOwner(d.trailer, trailerOwner, d, d.newest)

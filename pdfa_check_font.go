@@ -173,6 +173,16 @@ func (c *pdfaCheck) cidFont(f, cid, desc *Dict, num int) {
 			c.add("6.2.11.3.3", "cmap", num, "the embedded CMap refers to /%s, which is not predefined", uc)
 		}
 		c.cmapChecks(e, c.refNumOr(f.Raw("Encoding"), num))
+		// 6.2.11.3.1: an embedded CMap and the CIDFont name the same character collection, supplement included.
+		if cs, fs := e.dict.Dict("CIDSystemInfo"), cid.Dict("CIDSystemInfo"); cs != nil && fs != nil {
+			cr, _ := cs.String("Registry")
+			co, _ := cs.String("Ordering")
+			fr, _ := fs.String("Registry")
+			fo, _ := fs.String("Ordering")
+			if cr != fr || co != fo || cs.Int("Supplement", 0) != fs.Int("Supplement", 0) {
+				c.add("6.2.11.3.1", "cidsysteminfo", num, "the embedded CMap's CIDSystemInfo (%s-%s-%d) differs from the CIDFont's (%s-%s-%d)", string(cr), string(co), cs.Int("Supplement", 0), string(fr), string(fo), fs.Int("Supplement", 0))
+			}
+		}
 	case nil:
 		c.add("6.2.11.3.3", "cmap", num, "the Type 0 font has no /Encoding")
 	}
@@ -482,6 +492,13 @@ func (c *pdfaCheck) widthsShown() {
 		bn, _ := f.Name("BaseFont")
 		if wf, ok := c.d.fontWidthFix(f, func(code int) bool { return codes[code] }); ok && wf.max > 1 {
 			c.add("6.2.11.5", "widths", c.fontObj[f], "the widths of the font %s differ from its program by up to %.0f units for codes the pages show", bn, wf.max)
+		}
+		if wf, ok := c.d.fontWidthFix(f, func(code int) bool { return codes[code] }); !ok || wf.max == 0 {
+			if st == "Type1" || st == "MMType1" || st == "Type0" {
+				if m, ok := c.d.cffWidthDiff(f, codes); ok && m > 1 {
+					c.add("6.2.11.5", "widths", c.fontObj[f], "the widths of the font %s differ from its program by up to %.0f units for codes the pages show", bn, m)
+				}
+			}
 		}
 	}
 }

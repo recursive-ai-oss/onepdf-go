@@ -176,6 +176,9 @@ func (d *Document) readIndirectAt(abs int64, want, rev, depth int) (Object, Ref,
 			return true, nil
 		}
 		obj = v
+		if p.latinName {
+			d.markLatinName(ref.Number)
+		}
 		if p.recovered {
 			if werr := d.warn(ref.Number, abs, "object %d has damaged syntax in an array or dictionary (not closed, a stray closer, or a key without a value)", ref.Number); werr != nil {
 				return false, werr
@@ -426,6 +429,9 @@ func (d *Document) loadCompressed(num int, e xrefEntry, rev, depth int) (Object,
 	v, _, err := p.next()
 	if err != nil && err != errEnd {
 		return nil, err
+	}
+	if p.latinName {
+		d.markLatinName(num)
 	}
 	return withIdentity(v, Ref{Number: num}), nil
 }

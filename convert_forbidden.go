@@ -56,9 +56,6 @@ func (cv *converter) each(fn func(n cvNode)) error {
 	return nil
 }
 
-var pdfaForbiddenActions = map[string]bool{"Launch": true, "Sound": true, "Movie": true, "ResetForm": true, "ImportData": true,
-	"JavaScript": true, "Hide": true, "SetOCGState": true, "Rendition": true, "Trans": true, "GoTo3DView": true}
-
 func pdfaActionForbidden(a *Dict) bool {
 	s, ok := a.Name("S")
 	if !ok {

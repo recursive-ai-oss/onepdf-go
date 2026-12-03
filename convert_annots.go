@@ -75,8 +75,7 @@ func (cv *converter) dropFields(gone map[int]bool, goneD map[*Dict]bool) {
 		return
 	}
 	seen := map[*Dict]bool{}
-	var walk func(a *Array)
-	walk = func(a *Array) {
+	walk := func(a *Array) {
 		stack := []fr{{kids: a, i: a.Len() - 1}}
 		for len(stack) > 0 {
 			f := &stack[len(stack)-1]

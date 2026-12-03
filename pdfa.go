@@ -135,9 +135,19 @@ func (e *PDFAError) Is(target error) bool { return target == ErrPDFA }
 // proof of conformance: the library is not a validator, and the clauses it does not check are listed in its
 // documentation. Violations come in document order.
 func (d *Document) CheckPDFA(o PDFAOptions) []PDFAViolation {
-	d.createBeforeSave() // embedded fonts and the like are finished at save; check what the save would write
-	vs, _ := d.pdfaRun(context.Background(), o, false, false, false)
+	vs, _ := d.CheckPDFAContext(context.Background(), o)
 	return vs
+}
+
+// CheckPDFAContext is CheckPDFA with cancellation, checked between objects and pages. A cancelled check
+// returns what it had found and the context's error.
+func (d *Document) CheckPDFAContext(ctx context.Context, o PDFAOptions) ([]PDFAViolation, error) {
+	d.createBeforeSave() // embedded fonts and the like are finished at save; check what the save would write
+	vs, err := d.pdfaRun(ctx, o, false, false, false)
+	if err == nil {
+		err = ctx.Err()
+	}
+	return vs, err
 }
 
 // PreparePDFA makes the repairs that need no judgement (the output intent and its generated sRGB profile, the
@@ -145,10 +155,20 @@ func (d *Document) CheckPDFA(o PDFAOptions) []PDFAViolation {
 // subsets for standard fonts, the language of a level A file) and returns what is still wrong. Calling it again
 // changes nothing more. It needs an editable document (ErrNotEditable otherwise).
 func (d *Document) PreparePDFA(o PDFAOptions) ([]PDFAViolation, error) {
+	return d.PreparePDFAContext(context.Background(), o)
+}
+
+// PreparePDFAContext is PreparePDFA with cancellation. A cancelled preparation returns the context's error and
+// leaves the repairs made so far in the document.
+func (d *Document) PreparePDFAContext(ctx context.Context, o PDFAOptions) ([]PDFAViolation, error) {
 	if !d.Editable() {
 		return nil, ErrNotEditable
 	}
-	return d.pdfaRun(context.Background(), o, true, false, false)
+	vs, err := d.pdfaRun(ctx, o, true, false, false)
+	if err == nil {
+		err = ctx.Err()
+	}
+	return vs, err
 }
 
 // WithPDFA makes a full save write PDF/A: it prepares the document as PreparePDFA does, checks it as

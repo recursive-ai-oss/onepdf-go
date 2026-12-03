@@ -35,22 +35,23 @@ type Document struct {
 	sec securityHandler // nil unless the document is encrypted
 	ed  *editState      // nil unless the document was opened with WithEditing
 
-	mu        sync.Mutex
-	cache     map[objKey]Object
-	cacheLen  int64
-	objstms   map[objKey]*objStream
-	stmLen    int64
-	diags     []Diagnostic
-	version   string
-	verOnce   sync.Once
-	pages     map[int]int // page count per revision
-	rep       repairState
-	closed    bool
-	strictErr error
-	pageTab   pageTable    // the page tree, flattened on first use
-	model     modelCache   // lazily read catalog data (labels, names, outlines)
-	create    *createState // content creation: shared streams and work to finish before a save
-	redacted  bool         // Redact or ApplyRedactAnnotations changed the document
+	mu         sync.Mutex
+	cache      map[objKey]Object
+	cacheLen   int64
+	objstms    map[objKey]*objStream
+	latinNames map[int]bool // objects that held a name read as Latin-1 (guarded by mu)
+	stmLen     int64
+	diags      []Diagnostic
+	version    string
+	verOnce    sync.Once
+	pages      map[int]int // page count per revision
+	rep        repairState
+	closed     bool
+	strictErr  error
+	pageTab    pageTable    // the page tree, flattened on first use
+	model      modelCache   // lazily read catalog data (labels, names, outlines)
+	create     *createState // content creation: shared streams and work to finish before a save
+	redacted   bool         // Redact or ApplyRedactAnnotations changed the document
 }
 
 // Diagnostic records something unusual the reader worked around.

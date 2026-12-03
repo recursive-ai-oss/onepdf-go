@@ -2,7 +2,6 @@ package onepdf
 
 import (
 	"bytes"
-	"strings"
 )
 
 func (c *pdfaCheck) refNum(o Object) int {
@@ -189,13 +188,14 @@ func (c *pdfaCheck) metadata(cat *Dict) {
 		c.add("6.6.2.1", "metadata", mnum, "the metadata stream is not well-formed XML")
 		return
 	}
-	if x.PDFAPart != c.o.part() || !strings.EqualFold(x.PDFAConformance, c.conformanceLetter()) {
+	if x.PDFAPart != c.o.part() || !asciiEqualFold(x.PDFAConformance, c.conformanceLetter()) {
 		if x.PDFAPart == 0 {
 			c.add("6.6.4", "identification", mnum, "the XMP has no PDF/A identification (pdfaid:part)")
 		} else {
 			c.add("6.6.4", "identification", mnum, "the XMP claims PDF/A-%d%s, not %s", x.PDFAPart, lowerASCIIByte(x.PDFAConformance), c.o.Name())
 		}
 	}
+	c.xmpChecks(x.Raw, mnum)
 }
 
 // conformanceLetter is the level letter the XMP states: level U is declared "U", level A "A", level B "B".
@@ -490,6 +490,36 @@ func (c *pdfaCheck) fileSpec(o Object, num int) {
 	}
 }
 
+// associatedFiles collects the objects that some /AF array of a reachable dictionary names. ISO 19005-3 6.8:
+// an embedded file is associated with the part of the document it belongs to.
+func (c *pdfaCheck) associatedFiles() map[int]bool {
+	out := map[int]bool{}
+	for n := range c.seenObj {
+		o, err := c.d.Object(n)
+		if err != nil {
+			continue
+		}
+		var dict *Dict
+		switch v := o.(type) {
+		case *Dict:
+			dict = v
+		case *Stream:
+			dict = v.dict
+		}
+		if dict == nil {
+			continue
+		}
+		if af := dict.Array("AF"); af != nil {
+			for i := 0; i < af.Len(); i++ {
+				if r, ok := af.Raw(i).(Ref); ok {
+					out[r.Number] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
 // embeddedFiles looks at the name tree and the /AF array for embedded files.
 func (c *pdfaCheck) embeddedFiles() {
 	cat := c.d.Catalog()
@@ -503,6 +533,10 @@ func (c *pdfaCheck) embeddedFiles() {
 	ef := names.Dict("EmbeddedFiles")
 	if ef == nil {
 		return
+	}
+	var assoc map[int]bool
+	if c.o.part() == 3 {
+		assoc = c.associatedFiles()
 	}
 	stack := []*Dict{ef}
 	for n := 0; len(stack) > 0 && n < 1<<16; n++ {
@@ -519,6 +553,9 @@ func (c *pdfaCheck) embeddedFiles() {
 			for i := 1; i < arr.Len(); i += 2 {
 				num := c.refNum(arr.Raw(i))
 				c.fileSpec(arr.Get(i), num)
+				if fs, _ := arr.Get(i).(*Dict); assoc != nil && fs != nil && fs.Has("EF") && !assoc[num] {
+					c.add("6.8", "af", num, "the embedded file's specification is not listed in any /AF array (ISO 19005-3 6.8)")
+				}
 			}
 		}
 	}

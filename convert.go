@@ -135,48 +135,70 @@ func ConvertDocumentID(id []byte) ConvertOption {
 // converter never writes a file that claims PDF/A and fails the library's own check; the library is still
 // not a validator.
 func ConvertPDFA(w io.Writer, src []byte, opts ...ConvertOption) (*PDFAConversion, error) {
-	cfg := newConvertConfig(opts)
-	if cfg.opts.Conformance == PDFAConformanceA {
-		return nil, argErr("level A needs a logical structure the converter does not invent: tag the file first")
-	}
-	oo := []Option{WithEditing()}
-	if cfg.hasPassword {
-		oo = append(oo, WithPassword(cfg.password))
+	return ConvertPDFAContext(context.Background(), w, src, opts...)
+}
+
+// ConvertPDFAContext is ConvertPDFA with cancellation, checked between fonts, pages and objects. A cancelled
+// conversion returns the context's error and writes nothing to w.
+func ConvertPDFAContext(ctx context.Context, w io.Writer, src []byte, opts ...ConvertOption) (*PDFAConversion, error) {
+	cfg, oo, err := convertSetup(opts)
+	if err != nil {
+		return nil, err
 	}
 	d, err := OpenBytes(src, oo...)
 	if err != nil {
 		return nil, err
 	}
 	defer d.Close()
-	return d.convertPDFA(context.Background(), w, cfg)
+	return d.convertPDFA(ctx, w, cfg)
 }
 
 // ConvertPDFAReader is ConvertPDFA reading from r, which has size bytes.
 func ConvertPDFAReader(w io.Writer, r io.ReaderAt, size int64, opts ...ConvertOption) (*PDFAConversion, error) {
-	cfg := newConvertConfig(opts)
-	if cfg.opts.Conformance == PDFAConformanceA {
-		return nil, argErr("level A needs a logical structure the converter does not invent: tag the file first")
-	}
-	oo := []Option{WithEditing()}
-	if cfg.hasPassword {
-		oo = append(oo, WithPassword(cfg.password))
+	return ConvertPDFAReaderContext(context.Background(), w, r, size, opts...)
+}
+
+// ConvertPDFAReaderContext is ConvertPDFAReader with cancellation, as ConvertPDFAContext has it.
+func ConvertPDFAReaderContext(ctx context.Context, w io.Writer, r io.ReaderAt, size int64, opts ...ConvertOption) (*PDFAConversion, error) {
+	cfg, oo, err := convertSetup(opts)
+	if err != nil {
+		return nil, err
 	}
 	d, err := Open(r, size, oo...)
 	if err != nil {
 		return nil, err
 	}
 	defer d.Close()
-	return d.convertPDFA(context.Background(), w, cfg)
+	return d.convertPDFA(ctx, w, cfg)
+}
+
+// convertSetup reads the options and the open options a conversion of a file needs.
+func convertSetup(opts []ConvertOption) (convertConfig, []Option, error) {
+	cfg := newConvertConfig(opts)
+	if cfg.opts.Conformance == PDFAConformanceA {
+		return cfg, nil, argErr("level A needs a logical structure the converter does not invent: tag the file first")
+	}
+	oo := []Option{WithEditing()}
+	if cfg.hasPassword {
+		oo = append(oo, WithPassword(cfg.password))
+	}
+	return cfg, oo, nil
 }
 
 // ConvertPDFAFile converts the file at src into dst. The output goes to a temporary file beside dst and is
 // moved into place only when the conversion succeeded, so a refusal leaves an existing dst untouched.
 func ConvertPDFAFile(dst, src string, opts ...ConvertOption) (*PDFAConversion, error) {
+	return ConvertPDFAFileContext(context.Background(), dst, src, opts...)
+}
+
+// ConvertPDFAFileContext is ConvertPDFAFile with cancellation, as ConvertPDFAContext has it; a cancelled
+// conversion leaves dst untouched.
+func ConvertPDFAFileContext(ctx context.Context, dst, src string, opts ...ConvertOption) (*PDFAConversion, error) {
 	data, err := os.ReadFile(src)
 	if err != nil {
 		return nil, err
 	}
-	return convertToFile(dst, func(w io.Writer) (*PDFAConversion, error) { return ConvertPDFA(w, data, opts...) })
+	return convertToFile(dst, func(w io.Writer) (*PDFAConversion, error) { return ConvertPDFAContext(ctx, w, data, opts...) })
 }
 
 func convertToFile(dst string, run func(io.Writer) (*PDFAConversion, error)) (*PDFAConversion, error) {
@@ -203,16 +225,27 @@ func convertToFile(dst string, run func(io.Writer) (*PDFAConversion, error)) (*P
 // ConvertToPDFA converts this document, which must be editable (ErrNotEditable otherwise), and writes the
 // result to w. The document is changed in memory by the repairs, as PreparePDFA changes it. See ConvertPDFA.
 func (d *Document) ConvertToPDFA(w io.Writer, opts ...ConvertOption) (*PDFAConversion, error) {
+	return d.ConvertToPDFAContext(context.Background(), w, opts...)
+}
+
+// ConvertToPDFAContext is ConvertToPDFA with cancellation, as ConvertPDFAContext has it. The repairs made
+// before a cancellation stay in the document.
+func (d *Document) ConvertToPDFAContext(ctx context.Context, w io.Writer, opts ...ConvertOption) (*PDFAConversion, error) {
 	cfg := newConvertConfig(opts)
 	if cfg.opts.Conformance == PDFAConformanceA {
 		return nil, argErr("level A needs a logical structure the converter does not invent: tag the file first")
 	}
-	return d.convertPDFA(context.Background(), w, cfg)
+	return d.convertPDFA(ctx, w, cfg)
 }
 
 // ConvertToPDFAFile is ConvertToPDFA writing to the file at path, through a temporary file as ConvertPDFAFile does.
 func (d *Document) ConvertToPDFAFile(path string, opts ...ConvertOption) (*PDFAConversion, error) {
-	return convertToFile(path, func(w io.Writer) (*PDFAConversion, error) { return d.ConvertToPDFA(w, opts...) })
+	return d.ConvertToPDFAFileContext(context.Background(), path, opts...)
+}
+
+// ConvertToPDFAFileContext is ConvertToPDFAFile with cancellation, as ConvertPDFAContext has it.
+func (d *Document) ConvertToPDFAFileContext(ctx context.Context, path string, opts ...ConvertOption) (*PDFAConversion, error) {
+	return convertToFile(path, func(w io.Writer) (*PDFAConversion, error) { return d.ConvertToPDFAContext(ctx, w, opts...) })
 }
 
 // converter holds the state of one conversion.
@@ -267,10 +300,19 @@ func (d *Document) convertPDFA(ctx context.Context, w io.Writer, cfg convertConf
 	if err := cv.syntax(); err != nil {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := cv.appearances(o); err != nil {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := cv.fonts(o); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if err := cv.colour(o); err != nil {
@@ -281,7 +323,13 @@ func (d *Document) convertPDFA(ctx context.Context, w io.Writer, cfg convertConf
 	}
 	// The generic repairs (the intent and packet are already in), then the check: nothing that fails it is written.
 	po := PDFAOptions{Part: o.Part, Conformance: o.Conformance, Language: o.Language, NoLibraryFonts: true}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	vs, err := d.pdfaRun(ctx, po, true, enc, true)
+	if err == nil {
+		err = ctx.Err() // a cancelled check lists only part of the findings
+	}
 	if err != nil {
 		return nil, err
 	}

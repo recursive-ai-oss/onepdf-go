@@ -23,8 +23,7 @@ func pdfaJPXProblems(b []byte) []string {
 		typ  string
 		data []byte
 	}
-	var read func(b []byte, depth int) []box
-	read = func(b []byte, depth int) []box {
+	read := func(b []byte, depth int) []box {
 		var boxes []box
 		for len(b) >= 8 {
 			n := int(binary.BigEndian.Uint32(b[0:4]))
@@ -151,6 +150,9 @@ func (c *pdfaCheck) spot(x *Array, fam Name, owner int) {
 		names, _ := x.Get(1).(*Array)
 		if names == nil {
 			return
+		}
+		if names.Len() > 32 {
+			c.add("6.1.13", "devicen", owner, "a DeviceN space with %d colorants (the limit is 32)", names.Len())
 		}
 		var colorants *Dict
 		if at, _ := x.Get(4).(*Dict); at != nil {

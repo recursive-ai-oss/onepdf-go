@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"strings"
 )
 
 // The PDF/A check. It reads the whole document once: every object reachable from the catalog and the
@@ -272,6 +271,9 @@ func (c *pdfaCheck) object(num int) {
 	if o == nil {
 		return
 	}
+	// A name that was not valid UTF-8 was read as Latin-1; it still counts while the object holds a non-ASCII name,
+	// and stops counting once a repair has replaced it.
+	latin := d.hasLatinName(num)
 	stack := []Object{o}
 	if s, ok := o.(*Stream); ok {
 		stack[0] = s.dict
@@ -290,6 +292,10 @@ func (c *pdfaCheck) object(num int) {
 					c.add("6.1.13", "string", num, "a string of %d bytes (the limit is 32767)", len(x))
 				}
 			case Name:
+				if latin && !isASCII([]byte(x)) {
+					latin = false
+					c.add("6.1.8", "nameutf8", num, "a name in object %d is not a valid UTF-8 sequence", num)
+				}
 				if len(x) > 127 {
 					c.add("6.1.13", "name", num, "a name of %d bytes (the limit is 127)", len(x))
 				}
@@ -308,6 +314,10 @@ func (c *pdfaCheck) object(num int) {
 		switch x := cur.(type) {
 		case *Dict:
 			for k, v := range x.All() {
+				if latin && !isASCII([]byte(k)) {
+					latin = false
+					c.add("6.1.8", "nameutf8", num, "a dictionary key in object %d is not a valid UTF-8 sequence", num)
+				}
 				if len(k) > 127 {
 					c.add("6.1.13", "name", num, "a name of %d bytes (the limit is 127)", len(k))
 				}
@@ -371,11 +381,4 @@ func pdfaStreamClause(s *Stream) string {
 		return "6.2.2"
 	}
 	return "6.1.7.1"
-}
-
-func lowerASCII(s string) string {
-	if !strings.ContainsAny(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
-		return s
-	}
-	return lowerASCIIByte(s)
 }

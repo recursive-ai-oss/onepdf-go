@@ -71,69 +71,208 @@ func qrCountBits(mode, ver int) int {
 	return [3][3]int{{10, 12, 14}, {9, 11, 13}, {8, 16, 16}}[mode][k]
 }
 
-func encodeQR(value string, level QRLevel) (*Symbol, error) {
-	li := qrLevelIndex(level)
-	mode := 2
-	numeric, alnum := true, true
-	for i := 0; i < len(value); i++ {
-		c := value[i]
-		if c < '0' || c > '9' {
-			numeric = false
-		}
-		if !containsByte(qrAlnum, c) {
-			alnum = false
-		}
+// QRCharset is how a QR Code writes characters that are not plain ASCII.
+type QRCharset uint8
+
+// QR character sets; the zero value is UTF-8 without an ECI header.
+const (
+	// QRUTF8 writes UTF-8 bytes and announces nothing, which most readers
+	// take as UTF-8 or as ISO 8859-1 by their own guess.
+	QRUTF8 QRCharset = iota
+	// QRLatin1 writes ISO 8859-1 bytes; a character above U+00FF is an error.
+	QRLatin1
+	// QRUTF8WithECI writes UTF-8 bytes after an ECI header for UTF-8 (ECI
+	// 26), which costs 12 bits.
+	QRUTF8WithECI
+)
+
+// qrOptions are the settings of the QR encoder.
+type qrOptions struct {
+	Level                  QRLevel
+	MinVersion, MaxVersion int // 0 means 1 and 40
+	Charset                QRCharset
+}
+
+type qrSegment struct {
+	mode  int // 0 numeric, 1 alphanumeric, 2 byte
+	start int // byte offsets
+	end   int
+}
+
+// qrSegments splits data into numeric, alphanumeric and byte segments of the
+// fewest bits for the version tier (0: versions 1-9, 1: 10-26, 2: 27-40),
+// by dynamic programming over the bytes in sixths of a bit.
+func qrSegments(data []byte, tier int) []qrSegment {
+	n := len(data)
+	if n == 0 {
+		return []qrSegment{{mode: 2}}
 	}
-	switch {
-	case value == "":
-		mode = 2
-	case numeric:
-		mode = 0
-	case alnum:
-		mode = 1
-	}
-	var data bitBuf
-	count := len(value)
-	build := func(ver int) bitBuf {
-		var b bitBuf
-		b.add([]uint32{1, 2, 4}[mode], 4)
-		b.add(uint32(count), qrCountBits(mode, ver))
-		switch mode {
+	const inf = 1 << 60
+	charCost := [3]int{20, 33, 48}
+	allowed := func(i, m int) bool {
+		c := data[i]
+		switch m {
 		case 0:
-			for i := 0; i < len(value); i += 3 {
-				n := min(3, len(value)-i)
+			return c >= '0' && c <= '9'
+		case 1:
+			return containsByte(qrAlnum, c)
+		}
+		return true
+	}
+	hdr := func(m int) int {
+		ver := [3]int{1, 10, 27}[tier]
+		return (4 + qrCountBits(m, ver)) * 6
+	}
+	cost := make([][3]int, n+1)
+	from := make([][3]int8, n+1) // previous mode, or -1 when the segment continues
+	for i := range cost {
+		cost[i] = [3]int{inf, inf, inf}
+	}
+	for i := 0; i < n; i++ {
+		for m := 0; m < 3; m++ {
+			if !allowed(i, m) {
+				continue
+			}
+			// Start a segment here, after the best segment ending at i.
+			best, bp := inf, int8(-1)
+			if i == 0 {
+				best, bp = 0, -2
+			} else {
+				for pm := 0; pm < 3; pm++ {
+					if cost[i][pm] < best {
+						best, bp = cost[i][pm], int8(pm)
+					}
+				}
+			}
+			startCost := inf
+			if best < inf {
+				startCost = best + hdr(m) + charCost[m]
+			}
+			cont := inf
+			if cost[i][m] < inf {
+				cont = cost[i][m] + charCost[m]
+			}
+			if cont <= startCost {
+				cost[i+1][m], from[i+1][m] = cont, -1
+			} else {
+				cost[i+1][m], from[i+1][m] = startCost, bp
+			}
+		}
+	}
+	m, best := 0, inf
+	for k := 0; k < 3; k++ {
+		if cost[n][k] < best {
+			m, best = k, cost[n][k]
+		}
+	}
+	var rev []qrSegment
+	end := n
+	for i := n; i > 0; i-- {
+		if from[i][m] != -1 {
+			rev = append(rev, qrSegment{mode: m, start: i - 1, end: end})
+			end = i - 1
+			if from[i][m] >= 0 {
+				m = int(from[i][m])
+			}
+		}
+	}
+	out := make([]qrSegment, len(rev))
+	for i := range rev {
+		out[len(rev)-1-i] = rev[i]
+	}
+	return out
+}
+
+// qrBits writes the segments for a version.
+func qrBits(data []byte, segs []qrSegment, ver int, eci bool) bitBuf {
+	var b bitBuf
+	if eci {
+		b.add(7, 4)
+		b.add(26, 8)
+	}
+	for _, sg := range segs {
+		part := data[sg.start:sg.end]
+		b.add([]uint32{1, 2, 4}[sg.mode], 4)
+		b.add(uint32(len(part)), qrCountBits(sg.mode, ver))
+		switch sg.mode {
+		case 0:
+			for i := 0; i < len(part); i += 3 {
+				k := min(3, len(part)-i)
 				v := uint32(0)
-				for _, c := range []byte(value[i : i+n]) {
+				for _, c := range part[i : i+k] {
 					v = v*10 + uint32(c-'0')
 				}
-				b.add(v, []int{0, 4, 7, 10}[n])
+				b.add(v, []int{0, 4, 7, 10}[k])
 			}
 		case 1:
-			for i := 0; i < len(value); i += 2 {
-				if i+1 < len(value) {
-					b.add(uint32(indexByte(qrAlnum, value[i])*45+indexByte(qrAlnum, value[i+1])), 11)
+			for i := 0; i < len(part); i += 2 {
+				if i+1 < len(part) {
+					b.add(uint32(indexByte(qrAlnum, part[i])*45+indexByte(qrAlnum, part[i+1])), 11)
 				} else {
-					b.add(uint32(indexByte(qrAlnum, value[i])), 6)
+					b.add(uint32(indexByte(qrAlnum, part[i])), 6)
 				}
 			}
 		default:
-			for i := 0; i < len(value); i++ {
-				b.add(uint32(value[i]), 8)
+			for _, c := range part {
+				b.add(uint32(c), 8)
 			}
 		}
-		return b
+	}
+	return b
+}
+
+func encodeQR(value string, level QRLevel) (*Symbol, error) {
+	return encodeQRWith(value, qrOptions{Level: level})
+}
+
+func encodeQRWith(value string, o qrOptions) (*Symbol, error) {
+	li := qrLevelIndex(o.Level)
+	var raw []byte
+	if o.Charset == QRLatin1 {
+		for _, r := range value {
+			if r > 0xFF {
+				return nil, barcodeErr("U+%04X cannot be written in ISO 8859-1", r)
+			}
+			raw = append(raw, byte(r))
+		}
+	} else {
+		raw = []byte(value)
+	}
+	lo, hi := o.MinVersion, o.MaxVersion
+	if lo < 1 {
+		lo = 1
+	}
+	if hi < 1 || hi > 40 {
+		hi = 40
+	}
+	if lo > 40 || lo > hi {
+		return nil, barcodeErr("QR version range %d to %d", o.MinVersion, o.MaxVersion)
+	}
+	eci := o.Charset == QRUTF8WithECI
+	var segTier [3][]qrSegment
+	for t := range segTier {
+		segTier[t] = qrSegments(raw, t)
 	}
 	ver := 0
-	for v := 1; v <= 40; v++ {
-		b := build(v)
+	var bits bitBuf
+	for v := lo; v <= hi; v++ {
+		tier := 0
+		switch {
+		case v >= 27:
+			tier = 2
+		case v >= 10:
+			tier = 1
+		}
+		b := qrBits(raw, segTier[tier], v, eci)
 		if len(b) <= qrDataCodewords(v, li)*8 {
-			ver, data = v, b
+			ver, bits = v, b
 			break
 		}
 	}
 	if ver == 0 {
-		return nil, barcodeErr("a QR Code cannot hold %d characters at this level", len(value))
+		return nil, barcodeErr("a QR Code of version %d to %d cannot hold %d bytes at this level", lo, hi, len(raw))
 	}
+	data := bits
 	capBits := qrDataCodewords(ver, li) * 8
 	data.add(0, min(4, capBits-len(data)))
 	for len(data)%8 != 0 {
@@ -426,23 +565,31 @@ func (m *qrMatrix) penalty() int {
 	n := m.size
 	score := 0
 	line := func(get func(i int) bool) {
+		// Rule 1: runs of five or more; rule 3: 1:1:3:1:1 with four light
+		// modules before or after, in 11-module windows.
 		run := 1
-		var hist [7]int // run lengths for the finder-like pattern test
-		for i := 1; i <= n; i++ {
-			if i < n && get(i) == get(i-1) {
-				run++
-				continue
+		var win uint32
+		for i := 0; i < n; i++ {
+			if i > 0 {
+				if get(i) == get(i-1) {
+					run++
+				} else {
+					if run >= 5 {
+						score += 3 + run - 5
+					}
+					run = 1
+				}
 			}
-			if run >= 5 {
-				score += 3 + run - 5
+			win = win << 1 & 0x7FF
+			if get(i) {
+				win |= 1
 			}
-			copy(hist[1:], hist[:6])
-			hist[0] = run
-			// 1:1:3:1:1 dark pattern with 4 light modules on a side.
-			if !get(i-1) && hist[1] > 0 && hist[2] == 1 && hist[3] == 3 && hist[4] == 1 && hist[5] == 1 && hist[6] >= 4 && hist[0] >= 4 {
+			if i >= 10 && (win == 0b10111010000 || win == 0b00001011101) {
 				score += 40
 			}
-			run = 1
+		}
+		if run >= 5 {
+			score += 3 + run - 5
 		}
 	}
 	for y := 0; y < n; y++ {
@@ -453,6 +600,7 @@ func (m *qrMatrix) penalty() int {
 		xx := x
 		line(func(i int) bool { return m.mod[i][xx] })
 	}
+	// Rule 2: 2 x 2 blocks of one colour; rule 4: the share of dark modules.
 	dark := 0
 	for y := 0; y < n; y++ {
 		for x := 0; x < n; x++ {
@@ -465,6 +613,6 @@ func (m *qrMatrix) penalty() int {
 		}
 	}
 	total := n * n
-	k := absInt(dark*20-total*10) / total
+	k := absInt(dark*100-50*total) / (5 * total)
 	return score + k*10
 }

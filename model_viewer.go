@@ -7,10 +7,10 @@ type ViewerPreferences struct {
 	HideToolbar, HideMenubar, HideWindowUI, FitWindow, CenterWindow, DisplayDocTitle Opt[bool]
 	// PickTrayByPDFSize is /PickTrayByPDFSize.
 	PickTrayByPDFSize Opt[bool]
-	// PrintScaling is "AppDefault" or "None".
-	PrintScaling Opt[string]
-	// Duplex is "Simplex", "DuplexFlipShortEdge" or "DuplexFlipLongEdge".
-	Duplex Opt[string]
+	// PrintScaling is PrintScalingAppDefault or PrintScalingNone.
+	PrintScaling Opt[PrintScaling]
+	// Duplex is DuplexSimplex, DuplexFlipShortEdge or DuplexFlipLongEdge.
+	Duplex Opt[Duplex]
 	// NumCopies is /NumCopies.
 	NumCopies Opt[int]
 	// PrintPageRange is /PrintPageRange as first and last page pairs, one-based as stored;
@@ -20,6 +20,16 @@ type ViewerPreferences struct {
 	ViewArea, ViewClip, PrintArea, PrintClip Opt[PageBox]
 	// Dict is the whole dictionary, unknown entries included.
 	Dict *Dict
+}
+
+// parsedEnum reads a name entry of dict that parse accepts; any other value is absent.
+func parsedEnum[T any](dict *Dict, key string, parse func(string) (T, error)) Opt[T] {
+	if n, ok := dict.Name(key); ok {
+		if v, err := parse(string(n)); err == nil {
+			return Opt[T]{v, true}
+		}
+	}
+	return Opt[T]{}
 }
 
 // ViewerPreferences returns the catalog's viewer preferences, or nil when it has none.
@@ -33,16 +43,6 @@ func (d *Document) ViewerPreferences() *ViewerPreferences {
 			return Opt[bool]{bool(v), true}
 		}
 		return Opt[bool]{}
-	}
-	enum := func(k string, allowed ...string) Opt[string] {
-		if n, ok := vp.Name(k); ok {
-			for _, a := range allowed {
-				if string(n) == a {
-					return Opt[string]{a, true}
-				}
-			}
-		}
-		return Opt[string]{}
 	}
 	box := func(k string) Opt[PageBox] {
 		if n, ok := vp.Name(k); ok {
@@ -58,8 +58,8 @@ func (d *Document) ViewerPreferences() *ViewerPreferences {
 		HideToolbar: b("HideToolbar"), HideMenubar: b("HideMenubar"), HideWindowUI: b("HideWindowUI"),
 		FitWindow: b("FitWindow"), CenterWindow: b("CenterWindow"), DisplayDocTitle: b("DisplayDocTitle"),
 		PickTrayByPDFSize: b("PickTrayByPDFSize"),
-		PrintScaling:      enum("PrintScaling", "AppDefault", "None"),
-		Duplex:            enum("Duplex", "Simplex", "DuplexFlipShortEdge", "DuplexFlipLongEdge"),
+		PrintScaling:      parsedEnum(vp, "PrintScaling", ParsePrintScaling),
+		Duplex:            parsedEnum(vp, "Duplex", ParseDuplex),
 		ViewArea:          box("ViewArea"), ViewClip: box("ViewClip"), PrintArea: box("PrintArea"), PrintClip: box("PrintClip"),
 		Dict: vp,
 	}

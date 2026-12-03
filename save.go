@@ -45,9 +45,9 @@ type saveConfig struct {
 	encAction   encAction
 	encSettings encryptSettings
 	// ua is set by WithPDFUA; capVersion lowers the header of a conformance save (ISO 14289-1 6.1).
-	ua         *PDFUAOptions
+	ua         *uaConfig
 	capVersion string
-	pdfa       *PDFAOptions // set by WithPDFA; combines with ua in one conformance save
+	pdfa       *pdfaConfig // set by WithPDFA; combines with ua in one conformance save
 }
 
 // WithXRefFormat sets the cross-reference format. The default is XRefAuto.
@@ -70,19 +70,38 @@ func WithCompressedStreams(on bool) SaveOption {
 	return saveOptionFunc(func(c *saveConfig) { c.compress = on })
 }
 
-// WithMinimumVersion raises the version of a full save to at least v, such as "1.7". It never lowers
+// WithMinimumVersion raises the version of a full save to at least v, such as PDF17. It never lowers
 // it: the save writes the highest of the document's version, v and what the chosen features need
-// (1.5 for a cross-reference stream). An incremental save keeps the header it copies.
-func WithMinimumVersion(v string) SaveOption {
-	return saveOptionFunc(func(c *saveConfig) { c.minVersion = v })
+// (1.5 for a cross-reference stream). An incremental save keeps the header it copies. For
+// NewDocumentWriter it sets the header's version (default 1.7, range 1.0 to 2.0); a
+// cross-reference stream raises it to 1.5. Open ignores it. A version that is not 0.0 to 9.9 is ignored.
+func WithMinimumVersion(v Version) SharedOption {
+	return sharedOpt{
+		save: func(c *saveConfig) {
+			if v.valid() {
+				c.minVersion = v.String()
+			}
+		},
+		writer: func(c *writerConfig) {
+			if v.valid() && v != (Version{}) {
+				c.version = v.String()
+			}
+		},
+	}
 }
 
 // WithDocumentID sets the file identifier (14.4): a full save writes it as both strings of /ID; an
 // incremental save keeps the first string and writes it as the second. Without it a document that has an
 // /ID keeps it, and a new one is derived from a SHA-256 hash of the bytes written, so that saving the same
-// document twice gives the same file.
-func WithDocumentID(id []byte) SaveOption {
-	return saveOptionFunc(func(c *saveConfig) { c.id = slices.Clone(id) })
+// document twice gives the same file. NewDocumentWriter takes it too and writes it as both strings
+// of /ID (ISO 32000-2 14.4); without it the writer derives one from a SHA-256 hash of the bytes
+// written, so the same calls give the same file. Open ignores it.
+func WithDocumentID(id []byte) SharedOption {
+	id = slices.Clone(id)
+	return sharedOpt{
+		save:   func(c *saveConfig) { c.id = slices.Clone(id) },
+		writer: func(c *writerConfig) { c.id = slices.Clone(id) },
+	}
 }
 
 func newSaveConfig(opts []SaveOption) saveConfig {
@@ -159,11 +178,17 @@ func (d *Document) SaveContext(ctx context.Context, w io.Writer, opts ...SaveOpt
 // SaveFile writes the document to the file at path as Save does, replacing it.
 // A failed save removes the partial file.
 func (d *Document) SaveFile(path string, opts ...SaveOption) error {
+	return d.SaveFileContext(context.Background(), path, opts...)
+}
+
+// SaveFileContext is SaveFile that stops with ctx.Err() when ctx is done, as SaveContext does;
+// the partial file is removed.
+func (d *Document) SaveFileContext(ctx context.Context, path string, opts ...SaveOption) error {
 	f, err := os.Create(path)
 	if err != nil {
 		return err
 	}
-	if err := d.Save(f, opts...); err != nil {
+	if err := d.SaveContext(ctx, f, opts...); err != nil {
 		f.Close()
 		os.Remove(path)
 		return err
@@ -398,15 +423,15 @@ func (d *Document) saveFull(ctx context.Context, out *saveOut, cfg saveConfig) e
 	}
 
 	tr := NewDict()
-	tr.Set("Root", rootRef)
+	tr.set("Root", rootRef)
 	if hasInfo {
-		tr.Set("Info", infoRef)
+		tr.set("Info", infoRef)
 	}
 	if encRef.Number > 0 {
-		tr.Set("Encrypt", encRef)
+		tr.set("Encrypt", encRef)
 	}
 	if !p.omit {
-		tr.Set("ID", NewArray(String(p.ids[0]), String(p.ids[1])))
+		tr.set("ID", NewArray(String(p.ids[0]), String(p.ids[1])))
 	}
 
 	if useXS {
@@ -546,10 +571,10 @@ func (s *saver) flushPack() error {
 	}
 	data := append(head, p.body...)
 	dict := NewDict()
-	dict.Set("Type", Name("ObjStm"))
-	dict.Set("N", Int(len(p.nums)))
-	dict.Set("First", Int(len(head)))
-	dict.Set("Filter", Name("FlateDecode"))
+	dict.set("Type", Name("ObjStm"))
+	dict.set("N", Int(len(p.nums)))
+	dict.set("First", Int(len(head)))
+	dict.set("Filter", Name("FlateDecode"))
 	num := p.num
 	*p = objPack{}
 	return s.writeStreamData(num, dict, deflate.Zlib(data))
@@ -580,8 +605,8 @@ func (s *saver) writeStream(num int, st *Stream) error {
 	if s.cfg.compress && s.compressible(dict) {
 		if z := deflate.Zlib(raw); len(z) < len(raw) {
 			own()
-			dict.Set("Filter", Name("FlateDecode"))
-			dict.Delete("DecodeParms")
+			dict.set("Filter", Name("FlateDecode"))
+			dict.del("DecodeParms")
 			raw = z
 		}
 	}
@@ -608,22 +633,22 @@ func dropFirstFilter(d *Dict) {
 	switch f := d.Raw("Filter").(type) {
 	case *Array:
 		if f.Len() > 1 {
-			d.Set("Filter", &Array{items: slices.Clone(f.items[1:])})
+			d.set("Filter", &Array{items: slices.Clone(f.items[1:])})
 		} else {
-			d.Delete("Filter")
+			d.del("Filter")
 		}
 		if p, ok := d.Raw("DecodeParms").(*Array); ok && p.Len() > 0 {
 			if p.Len() > 1 {
-				d.Set("DecodeParms", &Array{items: slices.Clone(p.items[1:])})
+				d.set("DecodeParms", &Array{items: slices.Clone(p.items[1:])})
 			} else {
-				d.Delete("DecodeParms")
+				d.del("DecodeParms")
 			}
 		} else if d.Has("DecodeParms") && f.Len() <= 1 {
-			d.Delete("DecodeParms")
+			d.del("DecodeParms")
 		}
 	default:
-		d.Delete("Filter")
-		d.Delete("DecodeParms")
+		d.del("Filter")
+		d.del("DecodeParms")
 	}
 }
 
@@ -633,7 +658,7 @@ func (s *saver) writeStreamData(num int, dict *Dict, data []byte) error {
 	if s.wc != nil {
 		data = s.wc.streamData(num, s.gen(num), d2, data)
 	}
-	d2.Set("Length", Int(len(data)))
+	d2.set("Length", Int(len(data)))
 	s.enc.buf = s.enc.buf[:0]
 	s.enc.str = s.stringCipher(num)
 	if err := s.enc.encode(d2); err != nil {
@@ -651,9 +676,9 @@ func (s *saver) writeStreamData(num int, dict *Dict, data []byte) error {
 // trailerDict returns a trailer dictionary with /Size first, then the entries of tr.
 func trailerDict(tr *Dict, size int) *Dict {
 	t := NewDict()
-	t.Set("Size", Int(size))
+	t.set("Size", Int(size))
 	for i, k := range tr.keys {
-		t.Set(k, tr.vals[i])
+		t.set(k, tr.vals[i])
 	}
 	return t
 }
@@ -707,20 +732,20 @@ func (s *saver) finishStream(tr *Dict) error {
 func (s *saver) writeXRefStream(num int, startPos int64, ents []writer.StreamEntry, tr *Dict) error {
 	rows, w, index := writer.StreamRows(ents)
 	dict := tr
-	dict.Set("Type", Name("XRef"))
-	dict.Set("W", NewArray(Int(w[0]), Int(w[1]), Int(w[2])))
+	dict.set("Type", Name("XRef"))
+	dict.set("W", NewArray(Int(w[0]), Int(w[1]), Int(w[2])))
 	ix := &Array{}
 	for _, p := range index {
 		ix.items = append(ix.items, Int(p[0]), Int(p[1]))
 	}
-	dict.Set("Index", ix)
-	dict.Set("Filter", Name("FlateDecode"))
+	dict.set("Index", ix)
+	dict.set("Filter", Name("FlateDecode"))
 	pr := NewDict()
-	pr.Set("Predictor", Int(12))
-	pr.Set("Columns", Int(w[0]+w[1]+w[2]))
-	dict.Set("DecodeParms", pr)
+	pr.set("Predictor", Int(12))
+	pr.set("Columns", Int(w[0]+w[1]+w[2]))
+	dict.set("DecodeParms", pr)
 	data := deflate.Zlib(rows)
-	dict.Set("Length", Int(len(data)))
+	dict.set("Length", Int(len(data)))
 	s.enc.buf = s.enc.buf[:0]
 	s.enc.ref, s.enc.str = nil, nil
 	if err := s.enc.encode(dict); err != nil {

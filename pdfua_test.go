@@ -95,7 +95,7 @@ func TestCheckPDFUAEveryFinding(t *testing.T) {
 
 func TestPreparePDFUARepairs(t *testing.T) {
 	d := uaOpen(t, "clerical", true)
-	left, err := d.PreparePDFUA(PDFUAOptions{Language: "fr"})
+	left, err := d.PreparePDFUA(WithPDFUALanguage("fr"))
 	if err != nil || len(left) != 0 {
 		t.Fatalf("left %v, err %v", left, err)
 	}
@@ -107,18 +107,18 @@ func TestPreparePDFUARepairs(t *testing.T) {
 	}
 	// Without an option the language stays a violation: it is never guessed.
 	d = uaOpen(t, "lang-missing", true)
-	left, _ = d.PreparePDFUA(PDFUAOptions{})
+	left, _ = d.PreparePDFUA()
 	if uaClauses(left) != "7.2" {
 		t.Errorf("left %q", uaClauses(left))
 	}
-	if _, err := uaOpen(t, "clerical", false).PreparePDFUA(PDFUAOptions{}); !errors.Is(err, ErrNotEditable) {
+	if _, err := uaOpen(t, "clerical", false).PreparePDFUA(); !errors.Is(err, ErrNotEditable) {
 		t.Errorf("read-only prepare: %v", err)
 	}
 }
 
 func TestPreparePDFUALinkContentsAndScopes(t *testing.T) {
 	d := uaOpen(t, "link-contents", true)
-	if left, err := d.PreparePDFUA(PDFUAOptions{}); err != nil || len(left) != 0 {
+	if left, err := d.PreparePDFUA(); err != nil || len(left) != 0 {
 		t.Fatalf("%v %v", left, err)
 	}
 	p, _ := d.Page(0)
@@ -126,7 +126,7 @@ func TestPreparePDFUALinkContentsAndScopes(t *testing.T) {
 		t.Error("the link has no /Contents after the repair")
 	}
 	d = uaOpen(t, "headers-row", true)
-	if left, err := d.PreparePDFUA(PDFUAOptions{}); err != nil || len(left) != 0 {
+	if left, err := d.PreparePDFUA(); err != nil || len(left) != 0 {
 		t.Fatalf("%v %v", left, err)
 	}
 }
@@ -134,7 +134,7 @@ func TestPreparePDFUALinkContentsAndScopes(t *testing.T) {
 func TestSaveWithPDFUA(t *testing.T) {
 	var out bytes.Buffer
 	d := uaOpen(t, "clerical", true)
-	if err := d.Save(&out, WithPDFUA(PDFUAOptions{Language: "fr"})); err != nil {
+	if err := d.Save(&out, WithPDFUA(WithPDFUALanguage("fr"))); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.HasPrefix(out.Bytes(), []byte("%PDF-1.")) {
@@ -150,26 +150,26 @@ func TestSaveWithPDFUA(t *testing.T) {
 	// The same bytes twice.
 	var again bytes.Buffer
 	d2 := uaOpen(t, "clerical", true)
-	if err := d2.Save(&again, WithPDFUA(PDFUAOptions{Language: "fr"})); err != nil || !bytes.Equal(out.Bytes(), again.Bytes()) {
+	if err := d2.Save(&again, WithPDFUA(WithPDFUALanguage("fr"))); err != nil || !bytes.Equal(out.Bytes(), again.Bytes()) {
 		t.Errorf("saving twice differs (%v)", err)
 	}
 }
 
 func TestSaveWithPDFUARefusals(t *testing.T) {
 	var out bytes.Buffer
-	err := uaOpen(t, "every-finding", true).Save(&out, WithPDFUA(PDFUAOptions{}))
+	err := uaOpen(t, "every-finding", true).Save(&out, WithPDFUA())
 	var ue *PDFUAError
 	if !errors.Is(err, ErrPDFUA) || !errors.As(err, &ue) || len(ue.Violations) != 4 || out.Len() != 0 {
 		t.Fatalf("err %v, written %d", err, out.Len())
 	}
-	if err := uaOpen(t, "ok1", false).Save(&out, WithPDFUA(PDFUAOptions{})); !errors.Is(err, ErrNotEditable) {
+	if err := uaOpen(t, "ok1", false).Save(&out, WithPDFUA()); !errors.Is(err, ErrNotEditable) {
 		t.Errorf("read-only: %v", err)
 	}
-	if err := uaOpen(t, "ok1", true).SaveIncremental(&out, WithPDFUA(PDFUAOptions{})); !errors.Is(err, ErrArgument) {
+	if err := uaOpen(t, "ok1", true).SaveIncremental(&out, WithPDFUA()); !errors.Is(err, ErrArgument) {
 		t.Errorf("incremental: %v", err)
 	}
 	// Encryption must keep the accessibility permission (ISO 14289-1 7.16).
-	err = uaOpen(t, "ok1", true).Save(&out, WithPDFUA(PDFUAOptions{}), WithEncryption(CipherAES256, "", "o", EncryptPermissions(PermPrint)))
+	err = uaOpen(t, "ok1", true).Save(&out, WithPDFUA(), WithEncryption(CipherAES256, "", "o", WithPermissions(PermPrint)))
 	if !errors.Is(err, ErrPDFUA) || !strings.Contains(err.Error(), "7.16") {
 		t.Errorf("new encryption without the permission: %v", err)
 	}
@@ -178,7 +178,7 @@ func TestSaveWithPDFUARefusals(t *testing.T) {
 // ISO 14289-1 6.1 wants a %PDF-1.n header, so AES-256 is written as 1.7 with the Adobe extension entry.
 func TestSavePDFUA1KeepsAES256AsVersion17(t *testing.T) {
 	var out bytes.Buffer
-	if err := uaOpen(t, "aes256", true).Save(&out, WithPDFUA(PDFUAOptions{})); err != nil {
+	if err := uaOpen(t, "aes256", true).Save(&out, WithPDFUA()); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.HasPrefix(out.Bytes(), []byte("%PDF-1.7")) {
@@ -188,12 +188,12 @@ func TestSavePDFUA1KeepsAES256AsVersion17(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lvl := back.Catalog().Dict("Extensions").Dict("ADBE").Int("ExtensionLevel", 0); lvl != 8 {
+	if lvl := back.Catalog().Dict("Extensions").Dict("ADBE").IntOr("ExtensionLevel", 0); lvl != 8 {
 		t.Errorf("extension level %d", lvl)
 	}
 	out.Reset()
 	d := uaOpen(t, "ok1", true)
-	if err := d.Save(&out, WithPDFUA(PDFUAOptions{}), WithEncryption(CipherAES256, "", "o", EncryptPermissions(PermAccessibility))); err != nil {
+	if err := d.Save(&out, WithPDFUA(), WithEncryption(CipherAES256, "", "o", WithPermissions(PermAccessibility))); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.HasPrefix(out.Bytes(), []byte("%PDF-1.7")) {
@@ -205,12 +205,12 @@ func TestSavePDFUA1KeepsAES256AsVersion17(t *testing.T) {
 // so neither the preparation nor the save may count the old header as a violation.
 func TestPDFUA2PrepareAndSave(t *testing.T) {
 	d := uaOpen(t, "note", true)
-	left, err := d.PreparePDFUA(PDFUAOptions{Part: PDFUA2})
+	left, err := d.PreparePDFUA(WithPDFUAPart(PDFUA2))
 	if err != nil || len(left) != 0 {
 		t.Fatalf("left %v, err %v", left, err)
 	}
 	var out bytes.Buffer
-	if err := d.Save(&out, WithPDFUA(PDFUAOptions{Part: PDFUA2})); err != nil {
+	if err := d.Save(&out, WithPDFUA(WithPDFUAPart(PDFUA2))); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.HasPrefix(out.Bytes(), []byte("%PDF-2.0")) {
@@ -236,21 +236,21 @@ func TestPDFUA2PrepareAndSave(t *testing.T) {
 	}
 	// A TOCI gets its /Ref from the structure destination of its link.
 	d = uaOpen(t, "toci", true)
-	if left, err := d.PreparePDFUA(PDFUAOptions{Part: PDFUA2}); err != nil || len(left) != 0 {
+	if left, err := d.PreparePDFUA(WithPDFUAPart(PDFUA2)); err != nil || len(left) != 0 {
 		t.Errorf("toci: %v %v", left, err)
 	}
 	// A page destination cannot be repaired.
-	if left, _ := uaOpen(t, "page-dest", true).PreparePDFUA(PDFUAOptions{Part: PDFUA2}); !strings.Contains(uaClauses(left), "8.8") {
+	if left, _ := uaOpen(t, "page-dest", true).PreparePDFUA(WithPDFUAPart(PDFUA2)); !strings.Contains(uaClauses(left), "8.8") {
 		t.Errorf("page destination: %q", uaClauses(left))
 	}
 }
 
 func TestPDFUARemovesInvisibleNotdefOnRequest(t *testing.T) {
 	var out bytes.Buffer
-	if err := uaOpen(t, "notdef-invisible", true).Save(&out, WithPDFUA(PDFUAOptions{})); !errors.Is(err, ErrPDFUA) {
+	if err := uaOpen(t, "notdef-invisible", true).Save(&out, WithPDFUA()); !errors.Is(err, ErrPDFUA) {
 		t.Fatalf("without the option: %v", err)
 	}
-	if err := uaOpen(t, "notdef-invisible", true).Save(&out, WithPDFUA(PDFUAOptions{RemoveInvisibleNotdef: true})); err != nil {
+	if err := uaOpen(t, "notdef-invisible", true).Save(&out, WithPDFUA(WithPDFUARemoveInvisibleNotdef())); err != nil {
 		t.Fatalf("with the option: %v", err)
 	}
 }
@@ -264,7 +264,7 @@ func TestPDFUAEmbeddedStandardFontHasWidths(t *testing.T) {
 	}
 	d := uaOpen(t, "ok1", true)
 	d.SetFontProvider(uaTestProvider{face})
-	f, err := d.AddStandardFont("Helvetica")
+	f, err := d.AddStandardFont(FontHelvetica)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +280,7 @@ func TestPDFUAEmbeddedStandardFontHasWidths(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := d.Save(&out, WithPDFUA(PDFUAOptions{})); err != nil {
+	if err := d.Save(&out, WithPDFUA()); err != nil {
 		t.Fatal(err)
 	}
 	back, _ := Open(bytes.NewReader(out.Bytes()), int64(out.Len()))
@@ -303,14 +303,14 @@ func TestPDFUAEmbeddedStandardFontHasWidths(t *testing.T) {
 	// With the option off the font stays as it is and the save refuses it.
 	d = uaOpen(t, "ok1", true)
 	d.SetFontProvider(uaTestProvider{face})
-	f, _ = d.AddStandardFont("Helvetica")
+	f, _ = d.AddStandardFont(FontHelvetica)
 	pc, _ = d.BeginContent(0, PlaceOver)
 	pc.BeginArtifact(ArtifactLayout, ArtifactSubtypeNone, nil)
 	pc.SetFont(f, 12)
 	pc.DrawText("x", 72, 40)
 	pc.EndMarkedContent()
 	pc.Commit()
-	if err := d.Save(&out, WithPDFUA(PDFUAOptions{LeaveStandardFontsUnembedded: true})); !errors.Is(err, ErrPDFUA) {
+	if err := d.Save(&out, WithPDFUA(WithPDFUALibraryFonts(false))); !errors.Is(err, ErrPDFUA) {
 		t.Errorf("unembedded: %v", err)
 	}
 }

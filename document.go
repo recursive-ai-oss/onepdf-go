@@ -9,9 +9,13 @@ import (
 	"sync"
 )
 
-// Document is an open PDF. It is safe for concurrent use: any number of
-// goroutines may read objects, pages and streams at the same time. Objects
-// load lazily from the cross-reference data and are cached.
+// Document is an open PDF. It is safe for concurrent reading: any number of
+// goroutines may read objects, pages and streams, interpret, extract text and
+// save at the same time. Objects load lazily from the cross-reference data and
+// are cached. The mutators (Dict.Set and Dict.Delete, the Array and Stream
+// mutators, AddObject, SetObject, RemoveObject, SetInfo, SetXMP, the page
+// operations, form filling and the content-creation calls) are not safe while
+// another goroutine reads or saves the same document, Save included.
 //
 // A Document built from OpenFile holds the file open until Close.
 type Document struct {
@@ -114,10 +118,10 @@ func (d *Document) softWarn(obj int, format string, args ...any) {
 	}
 }
 
-// StrictErr returns, for a document opened WithStrict, the first damage that
+// StrictError returns, for a document opened WithStrict, the first damage that
 // a call without an error result (Resolve, for one) met; nil otherwise. Calls
 // that can return an error return the damage themselves.
-func (d *Document) StrictErr() error {
+func (d *Document) StrictError() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.strictErr
@@ -332,10 +336,15 @@ func (d *Document) readHeader() error {
 	return nil
 }
 
-// Version returns the document's PDF version such as "1.7" or "2.0": the
+// Version returns the document's PDF version such as 1.7 or 2.0: the
 // header's, raised to the catalog's /Version entry when that is later
-// (ISO 32000-2 7.2.2, Table 29). It is "" for a file with neither.
-func (d *Document) Version() string {
+// (ISO 32000-2 7.2.2, Table 29). It is the zero Version for a file with
+// neither, and for one whose version is not a digit, a dot and a digit.
+func (d *Document) Version() Version {
+	return versionOf(d.versionString())
+}
+
+func (d *Document) versionString() string {
 	d.verOnce.Do(func() {
 		v := d.hdrVer
 		if cat := d.Catalog(); cat != nil {
@@ -419,8 +428,8 @@ func (d *Document) resolveAt(o Object, rev int) Object {
 // but cannot be read gives an error matching ErrFormat or ErrLimit.
 func (d *Document) Object(num int) (Object, error) { return d.loadObject(num, d.newest, 0) }
 
-// Lookup returns the cross-reference entry for object number num in the newest revision.
-func (d *Document) Lookup(num int) (XRefEntry, bool) { return d.lookupAt(num, d.newest) }
+// XRef returns the cross-reference entry for object number num in the newest revision.
+func (d *Document) XRef(num int) (XRefEntry, bool) { return d.lookupAt(num, d.newest) }
 
 func sprintf(format string, args ...any) string {
 	return fmt.Sprintf(format, args...)

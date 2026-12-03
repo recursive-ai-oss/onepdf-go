@@ -27,8 +27,8 @@ import (
 //go:embed data/*.ttf
 var files embed.FS
 
-// Name is the package's name, used in cache keys.
-const Name = "OnePdf.Fonts"
+// cacheKeyPrefix starts the cache key of every substitute this package returns.
+const cacheKeyPrefix = "OnePdf.Fonts"
 
 // Face is one font program of the package.
 type Face struct {
@@ -240,11 +240,11 @@ var symbolPUA = map[int]int{
 	0xF8FC: 0x23AB, 0xF8FD: 0x23AC, 0xF8FE: 0x23AD,
 }
 
-// RemapSymbolCodePoint maps a code point the Adobe Glyph List gives a Symbol
+// remapSymbolCodePoint maps a code point the Adobe Glyph List gives a Symbol
 // glyph in the private use area to the standard character with the same
 // shape, and every other code point to itself. The faces for Symbol and
 // ZapfDingbats carry the standard characters.
-func RemapSymbolCodePoint(cp int) int {
+func remapSymbolCodePoint(cp int) int {
 	if m, ok := symbolPUA[cp]; ok {
 		return m
 	}
@@ -290,7 +290,7 @@ func substituteOf(chain []Face, fam family) *onepdf.Substitute {
 	var first *onepdf.Substitute
 	var fallbacks []*onepdf.Substitute
 	for i, f := range chain {
-		s := &onepdf.Substitute{Name: f.Name, CacheKey: Name + "/" + f.Name, Data: f.Data()}
+		s := &onepdf.Substitute{Name: f.Name, CacheKey: cacheKeyPrefix + "/" + f.Name, Data: f.Data()}
 		if i == 0 {
 			first = s
 		} else {
@@ -299,12 +299,15 @@ func substituteOf(chain []Face, fam family) *onepdf.Substitute {
 	}
 	first.Fallbacks = fallbacks
 	if fam == famSymbol || fam == famZapf {
-		first.MapCodePoint = RemapSymbolCodePoint
+		first.MapCodePoint = remapSymbolCodePoint
 	}
 	return first
 }
 
 // Register adds [Provider] to the process-wide providers of onepdf, so every
 // document without a provider of its own can embed these faces and draw
-// fonts it does not embed with them. Calling it again changes nothing.
+// fonts it does not embed with them. Calling it again changes nothing. Like
+// image.RegisterFormat it belongs in a program's init or main, before the first
+// Open. [Provider] has no side effect and is the route for a library: pass it
+// to one document with [onepdf.Document.SetFontProvider].
 func Register() { onepdf.RegisterFontProvider(Provider()) }

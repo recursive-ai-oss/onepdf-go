@@ -122,10 +122,10 @@ func (p *redOverlayPlan) install(fr *redFrame, u *redUnit, openMC int) {
 	fr.changed = true
 	if usedFont {
 		f := NewDict()
-		f.Set("Type", Name("Font"))
-		f.Set("Subtype", Name("Type1"))
-		f.Set("BaseFont", Name("Helvetica"))
-		f.Set("Encoding", Name("WinAnsiEncoding"))
+		f.set("Type", Name("Font"))
+		f.set("Subtype", Name("Type1"))
+		f.set("BaseFont", Name("Helvetica"))
+		f.set("Encoding", Name("WinAnsiEncoding"))
 		u.fonts = map[string]*Dict{redOverlayFont: f}
 		fr.used[redF][redOverlayFont]++
 		fr.shown[redOverlayFont] = true

@@ -77,6 +77,16 @@ func DefaultLimits() Limits {
 	}
 }
 
+// UnboundedLimits returns limits with every bound removed (every field negative). Use it only for
+// files you trust: a hostile file can then make the library allocate without end.
+func UnboundedLimits() Limits {
+	return Limits{
+		MaxDecodedStream: -1, MaxExpansionRatio: -1, MaxNesting: -1, MaxRecursion: -1, MaxObjects: -1,
+		MaxOperators: -1, MaxDeviceCalls: -1, MaxGlyphs: -1, MaxFunctionOps: -1, MaxImagePixels: -1,
+		MaxMetadata: -1, ExpansionThreshold: -1, MaxAppearanceItems: -1, MaxAppearanceText: -1,
+	}
+}
+
 // expansionFloor is the output size below which the expansion ratio is not applied.
 const expansionFloor = 16 << 20
 

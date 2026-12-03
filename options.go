@@ -13,6 +13,8 @@ type config struct {
 	strict   bool
 	editing  bool
 	decoders *ImageDecoders
+	// systemFonts is set by WithSystemFonts.
+	systemFonts bool
 	// cacheBytes is the cache budget; zero is the default, negative is unbounded.
 	cacheBytes int64
 }
@@ -21,10 +23,52 @@ type optionFunc func(*config)
 
 func (f optionFunc) apply(c *config) { f(c) }
 
+// SharedOption is an option that more than one call understands: the
+// constructors that return it (WithLimits, WithDocumentID and
+// WithMinimumVersion) can be passed to Open and its variants, to Save, or to
+// NewDocumentWriter, wherever the option means something. Where one does not
+// apply to the call it is given to, it is ignored, and its documentation says
+// which calls it affects.
+type SharedOption interface {
+	Option
+	SaveOption
+	WriterOption
+}
+
+// sharedOpt applies to the calls whose function is set.
+type sharedOpt struct {
+	open   func(*config)
+	save   func(*saveConfig)
+	writer func(*writerConfig)
+}
+
+func (o sharedOpt) apply(c *config) {
+	if o.open != nil {
+		o.open(c)
+	}
+}
+
+func (o sharedOpt) applySave(c *saveConfig) {
+	if o.save != nil {
+		o.save(c)
+	}
+}
+
+func (o sharedOpt) applyWriter(c *writerConfig) {
+	if o.writer != nil {
+		o.writer(c)
+	}
+}
+
 // WithLimits sets the limits for the document (see Limits for how zero and
-// negative fields read). Without it DefaultLimits apply.
-func WithLimits(l Limits) Option {
-	return optionFunc(func(c *config) { c.limits = l })
+// negative fields read). Without it DefaultLimits apply. It affects Open and
+// its variants, and NewDocumentWriter, where it bounds the objects the writer
+// keeps; Save ignores it. UnboundedLimits removes every bound.
+func WithLimits(l Limits) SharedOption {
+	return sharedOpt{
+		open:   func(c *config) { c.limits = l },
+		writer: func(c *writerConfig) { c.limits = l },
+	}
 }
 
 // WithPassword gives the password to try for an encrypted document. It may be

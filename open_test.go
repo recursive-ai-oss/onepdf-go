@@ -17,8 +17,8 @@ func TestOpenMinimal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if doc.Version() != "1.7" || doc.PageCount() != 1 || doc.ObjectCount() != 5 || doc.RevisionCount() != 1 {
-		t.Fatalf("version %q pages %d objects %d revisions %d", doc.Version(), doc.PageCount(), doc.ObjectCount(), doc.RevisionCount())
+	if doc.Version() != PDF17 || doc.PageCount() != 1 || doc.ObjectCount() != 5 || len(doc.Revisions()) != 1 {
+		t.Fatalf("version %q pages %d objects %d revisions %d", doc.Version(), doc.PageCount(), doc.ObjectCount(), len(doc.Revisions()))
 	}
 	if n, _ := doc.Catalog().Name("Type"); n != "Catalog" {
 		t.Fatalf("catalog type %q", n)
@@ -32,7 +32,7 @@ func TestOpenMinimal(t *testing.T) {
 	if data, err := st.Decode(); err != nil || string(data) != "BT ET" {
 		t.Fatalf("contents %q %v", data, err)
 	}
-	if e, ok := doc.Lookup(4); !ok || e.Kind != EntryInUse || e.Offset == 0 {
+	if e, ok := doc.XRef(4); !ok || e.Kind != EntryInUse || e.Offset == 0 {
 		t.Fatalf("entry %+v", e)
 	}
 	if o, err := doc.Object(99); o != nil || err != nil {
@@ -58,7 +58,7 @@ func TestSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, d := range []*Document{d1, d2, d3} {
-		if d.PageCount() != 1 || d.Version() != "1.7" {
+		if d.PageCount() != 1 || d.Version() != PDF17 {
 			t.Errorf("source %d: pages %d version %q", i, d.PageCount(), d.Version())
 		}
 	}
@@ -123,7 +123,7 @@ func TestIncrementalRevisions(t *testing.T) {
 	}
 	for i, want := range []int64{1, 2} {
 		o, _ := revs[i].Object(3)
-		if got := o.(*Dict).Int("V", 0); got != want {
+		if got := o.(*Dict).IntOr("V", 0); got != want {
 			t.Errorf("revision %d: V = %d, want %d", i, got, want)
 		}
 	}
@@ -145,10 +145,10 @@ func TestXRefStreamAndObjectStream(t *testing.T) {
 		if err != nil {
 			t.Fatalf("compress=%v: %v", compress, err)
 		}
-		if doc.PageCount() != 1 || !doc.Revision(0).IsXRefStream() {
+		if doc.PageCount() != 1 || !doc.Revisions()[0].IsXRefStream() {
 			t.Fatalf("pages %d", doc.PageCount())
 		}
-		e, _ := doc.Lookup(2)
+		e, _ := doc.XRef(2)
 		if e.Kind != EntryCompressed || e.Container != 4 || e.Index != 1 {
 			t.Fatalf("entry %+v", e)
 		}
@@ -195,8 +195,8 @@ func TestHybrid(t *testing.T) {
 	if got, _ := doc.Object(5); got != String("hidden") {
 		t.Fatalf("object 5 = %v", got)
 	}
-	if doc.RevisionCount() != 1 {
-		t.Fatalf("a hybrid section is one revision, got %d", doc.RevisionCount())
+	if len(doc.Revisions()) != 1 {
+		t.Fatalf("a hybrid section is one revision, got %d", len(doc.Revisions()))
 	}
 }
 
@@ -332,13 +332,13 @@ func TestDictAccessors(t *testing.T) {
 	b.table(offs, "/Size 10/Root 1 0 R")
 	doc, _ := OpenBytes(b.bytes())
 	c := doc.Catalog()
-	if c.Int("Int", -1) != 7 || c.Int("Real", -1) != 2 || c.Int("Ref", -1) != 12 || c.Int("Nul", -1) != -1 || c.Int("S", -1) != -1 {
+	if c.IntOr("Int", -1) != 7 || c.IntOr("Real", -1) != 2 || c.IntOr("Ref", -1) != 12 || c.IntOr("Nul", -1) != -1 || c.IntOr("S", -1) != -1 {
 		t.Error("Int")
 	}
-	if c.Real("Int", 0) != 7 || c.Real("Real", 0) != 2.5 || c.Real("N", 0.25) != 0.25 {
+	if c.RealOr("Int", 0) != 7 || c.RealOr("Real", 0) != 2.5 || c.RealOr("N", 0.25) != 0.25 {
 		t.Error("Real")
 	}
-	if !c.Bool("B", false) || c.Bool("Int", true) != true || c.Has("Nul") || !c.Has("Ref") {
+	if !c.BoolOr("B", false) || c.BoolOr("Int", true) != true || c.Has("Nul") || !c.Has("Ref") {
 		t.Error("Bool/Has")
 	}
 	if _, ok := c.Name("S"); ok {
@@ -505,7 +505,7 @@ func TestConcurrentReads(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				for i := 0; i < 200; i++ {
-					if doc.PageCount() != 1 || doc.Version() == "" {
+					if doc.PageCount() != 1 || doc.Version() == (Version{}) {
 						t.Error("wrong answer under concurrency")
 					}
 					for n := 1; n <= 4; n++ {
@@ -513,7 +513,7 @@ func TestConcurrentReads(t *testing.T) {
 							t.Error("object missing")
 						}
 					}
-					doc.Revision(0).PageCount()
+					doc.Revisions()[0].PageCount()
 				}
 			}()
 		}

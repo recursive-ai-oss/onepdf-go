@@ -128,7 +128,7 @@ func (d *Document) parseFunction(o Object, depth int) pdfFunction {
 	if len(rng)%2 != 0 {
 		rng = nil
 	}
-	switch dict.Int("FunctionType", -1) {
+	switch dict.IntOr("FunctionType", -1) {
 	case 0:
 		if stm == nil {
 			return nil
@@ -190,7 +190,7 @@ func (d *Document) parseSampled(s *Stream, domain, rng []float64) *sampledFunc {
 	if len(sizeArr) != m {
 		return nil
 	}
-	f := &sampledFunc{m: m, n: n, domain: domain, rng: rng, bps: int(dict.Int("BitsPerSample", 0))}
+	f := &sampledFunc{m: m, n: n, domain: domain, rng: rng, bps: int(dict.IntOr("BitsPerSample", 0))}
 	switch f.bps {
 	case 1, 2, 4, 8, 12, 16, 24, 32:
 	default:
@@ -314,7 +314,7 @@ type expFunc struct {
 }
 
 func parseExponential(dict *Dict, domain, rng []float64) *expFunc {
-	f := &expFunc{domain: domain[:2], rng: rng, n: dict.Real("N", 1)}
+	f := &expFunc{domain: domain[:2], rng: rng, n: dict.RealOr("N", 1)}
 	f.c0 = numberList(dict.Array("C0"))
 	f.c1 = numberList(dict.Array("C1"))
 	if len(f.c0) == 0 {

@@ -256,8 +256,8 @@ func (d *Dict) touch() {
 	}
 }
 
-// Put stores v under key and records the change. A nil v removes the key (a
-// null value is never stored, 7.3.7). A dictionary, array or stream that is
+// Set stores v under key and records the change. A nil v removes the key (a
+// null value is never stored, ISO 32000-2 7.3.7). A dictionary, array or stream that is
 // already an indirect object of the same document is stored as its reference;
 // a stream that belongs to no document is added to this one as a new object
 // and stored as its reference; a direct dictionary or array joins the
@@ -265,10 +265,13 @@ func (d *Dict) touch() {
 // already stored elsewhere is copied instead). A value of another document is
 // refused with ErrArgument, copy it first.
 //
-// On a dictionary that belongs to a document, Put needs a document opened with
+// On a dictionary that belongs to a document, Set needs a document opened with
 // WithEditing and an object of its newest revision, and returns ErrNotEditable
-// otherwise. On a dictionary being built (NewDict) it always works.
-func (d *Dict) Put(key string, v Object) error {
+// otherwise. On a dictionary that belongs to no document (NewDict), or to a
+// document being built (New), it never fails with ErrNotEditable, as
+// bytes.Buffer.Write never fails: callers building such a value may ignore the
+// error when they pass values of their own.
+func (d *Dict) Set(key string, v Object) error {
 	if err := d.editCheck(); err != nil {
 		return err
 	}
@@ -284,15 +287,15 @@ func (d *Dict) Put(key string, v Object) error {
 	if a == nil {
 		d.removeKey(key)
 	} else {
-		d.Set(key, a)
+		d.set(key, a)
 	}
 	d.touch()
 	return nil
 }
 
-// Remove deletes key and records the change. Removing a key that is absent is not an error.
-// It fails like Put on a document that cannot be edited.
-func (d *Dict) Remove(key string) error {
+// Delete removes key and records the change. Removing a key that is absent is not an error.
+// It fails like Set on a document that cannot be edited.
+func (d *Dict) Delete(key string) error {
 	if err := d.editCheck(); err != nil {
 		return err
 	}
@@ -301,7 +304,7 @@ func (d *Dict) Remove(key string) error {
 	return nil
 }
 
-func (d *Dict) removeKey(key string) { d.Delete(key) }
+func (d *Dict) removeKey(key string) { d.del(key) }
 
 // ---- arrays -------------------------------------------------------------------------------------
 
@@ -328,8 +331,26 @@ func (a *Array) adopt(v Object) (Object, error) {
 	return adoptValue(a.doc, a.own, v)
 }
 
-// Add appends v and records the change; v is treated as Dict.Put treats a value. A nil v is stored as the null object.
-func (a *Array) Add(v Object) error { return a.Insert(a.Len(), v) }
+// Append adds the elements at the end and records the change; each is treated as
+// Dict.Set treats a value, and a nil element is stored as the null object. If any
+// value is refused nothing is added. On an array that belongs to no document, or
+// to one being built, it never fails with ErrNotEditable.
+func (a *Array) Append(v ...Object) error {
+	if err := a.editCheck(); err != nil {
+		return err
+	}
+	adopted := make([]Object, len(v))
+	for i, x := range v {
+		y, err := a.adopt(x)
+		if err != nil {
+			return err
+		}
+		adopted[i] = y
+	}
+	a.items = append(a.items, adopted...)
+	a.touch()
+	return nil
+}
 
 // Insert stores v before element i, which may be Len to append. An index out
 // of range is ErrArgument.
@@ -407,22 +428,22 @@ func (s *Stream) editCheck() error {
 // when compress is set, the data is stored Flate-compressed with /Filter
 // /FlateDecode. /Length is written at save time.
 //
-// It works on streams being built (NewStream) and, like Dict.Put, on streams
+// It works on streams being built (NewStream) and, like Dict.Set, on streams
 // of a document opened with WithEditing.
 func (s *Stream) SetData(data []byte, compress bool) error {
 	if err := s.editCheck(); err != nil {
 		return err
 	}
-	if err := s.dict.Remove("Filter"); err != nil {
+	if err := s.dict.Delete("Filter"); err != nil {
 		return err
 	}
-	if err := s.dict.Remove("DecodeParms"); err != nil {
+	if err := s.dict.Delete("DecodeParms"); err != nil {
 		return err
 	}
 	stored := append([]byte(nil), data...)
 	if compress {
 		stored = deflate.Zlib(stored)
-		if err := s.dict.Put("Filter", Name("FlateDecode")); err != nil {
+		if err := s.dict.Set("Filter", Name("FlateDecode")); err != nil {
 			return err
 		}
 	}

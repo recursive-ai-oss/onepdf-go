@@ -59,7 +59,7 @@ func (in *interp) widgetAppearance(p *Page, d *Dict, rect device.Rect) (*Stream,
 	mk := d.Dict("MK")
 	rot := 0
 	if mk != nil {
-		rot = int(mk.Int("R", 0)) % 360
+		rot = int(mk.IntOr("R", 0)) % 360
 		if rot < 0 {
 			rot += 360
 		}
@@ -125,7 +125,7 @@ func (in *interp) widgetAppearance(p *Page, d *Dict, rect device.Rect) (*Stream,
 	if v, ok := in.fieldAttr(d, "Q").(Int); ok {
 		q = int(v)
 	} else if af != nil {
-		q = int(af.Int("Q", 0))
+		q = int(af.IntOr("Q", 0))
 	}
 	fontName, m := in.widgetFont(b, d, af, fontAlias)
 	switch ft {
@@ -155,9 +155,9 @@ func (in *interp) widgetFont(b *appBuilder, d *Dict, af *Dict, alias string) (st
 				if st, _ := fd.Name("Subtype"); st == "Type1" || st == "TrueType" || st == "MMType1" {
 					if b.fonts == nil {
 						b.fonts = NewDict()
-						b.res.Set("Font", b.fonts)
+						b.res.set("Font", b.fonts)
 					}
-					b.fonts.Set(alias, fd)
+					b.fonts.set(alias, fd)
 					m := &textMeasure{in: in}
 					if loadTextFont != nil {
 						if tf, err := loadTextFont(in.doc, fd); err == nil {
@@ -358,7 +358,7 @@ func (in *interp) widgetButton(b *appBuilder, d *Dict, mk *Dict, ff int64, m *te
 	push := ff&(1<<16) != 0
 	caption := ""
 	if mk != nil {
-		if s, ok := mk.String("CA"); ok {
+		if s, ok := mk.Text("CA"); ok {
 			caption = decodeTextString(s)
 		}
 	}

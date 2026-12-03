@@ -39,21 +39,21 @@ type imageKey struct {
 // final space (ISO 32000-2 8.6): Indexed lookup, tint transforms, ICC, Lab.
 func (in *interp) buildImage(s *stream, name string, stm *Stream) *device.Image {
 	dict := stm.Dict()
-	img := &device.Image{Name: name, Interpolate: dict.Bool("Interpolate", dict.Bool("I", false)), Dict: canonObject(dict)}
+	img := &device.Image{Name: name, Interpolate: dict.BoolOr("Interpolate", dict.BoolOr("I", false)), Dict: canonObject(dict)}
 	if name == "" {
 		// An inline image's dictionary is what the file wrote; the length
 		// entry is added by the stream wrapper.
 		bare := NewDict()
 		for k, v := range dict.All() {
 			if k != "Length" {
-				bare.Set(k, v)
+				bare.set(k, v)
 			}
 		}
 		img.Dict = canonObject(bare)
 	}
 	raw, rerr := stm.Raw()
 	img.Encoded, img.Unreadable = raw, rerr != nil
-	w, h := dict.Int("Width", 0), dict.Int("Height", 0)
+	w, h := dict.IntOr("Width", 0), dict.IntOr("Height", 0)
 	img.Width, img.Height = int(clampInt32(w)), int(clampInt32(h))
 	opts := ImageOptions{Resources: func(n Name) Object {
 		if s.res == nil {
@@ -116,7 +116,7 @@ func (in *interp) buildImage(s *stream, name string, stm *Stream) *device.Image 
 func (in *interp) encodedImage(s *stream, img *device.Image, stm *Stream) *device.Image {
 	dict := stm.Dict()
 	img.Kind = device.ImageEncoded
-	enc := &device.Encoding{AdobeTransform: -1, BitsPerComponent: int(dict.Int("BitsPerComponent", 0)), SMaskInData: int(dict.Int("SMaskInData", 0))}
+	enc := &device.Encoding{AdobeTransform: -1, BitsPerComponent: int(dict.IntOr("BitsPerComponent", 0)), SMaskInData: int(dict.IntOr("SMaskInData", 0))}
 	if fs := stm.Filters(); len(fs) > 0 {
 		enc.Filter = string(fs[len(fs)-1].Name)
 	}
@@ -294,7 +294,7 @@ func expandInline(o Object, key string, depth int) Object {
 		out := NewArray()
 		for i := 0; i < v.Len() && i < 1<<16; i++ {
 			if depth < 4 {
-				out.Append(expandInline(v.Raw(i), key, depth+1))
+				out.push(expandInline(v.Raw(i), key, depth+1))
 			}
 		}
 		return out
@@ -352,7 +352,7 @@ func (in *interp) inlineImage(s *stream, p *parser) {
 			return
 		}
 		if val != nil {
-			dict.Set(key, expandInline(val, key, 0))
+			dict.set(key, expandInline(val, key, 0))
 		}
 	}
 data:
@@ -401,7 +401,7 @@ data:
 	}
 	lx.SetPos(after)
 	data := append([]byte(nil), buf[start:end]...)
-	stm := in.doc.NewInlineImage(dict, data)
+	stm := newInline(in.doc, dict, data)
 	img := in.buildImage(s, "", stm)
 	if img != nil && in.hidden == 0 && in.spendCall() {
 		in.dev.DrawImage(img, &in.gs.st)
@@ -410,13 +410,13 @@ data:
 
 // inlineLength is the byte size of an unfiltered inline image's data.
 func (in *interp) inlineLength(s *stream, dict *Dict) (int, bool) {
-	w, h := dict.Int("Width", 0), dict.Int("Height", 0)
+	w, h := dict.IntOr("Width", 0), dict.IntOr("Height", 0)
 	if w <= 0 || h <= 0 || w > 1<<24 || h > 1<<24 {
 		return 0, false
 	}
 	bpc, n := int64(1), int64(1)
-	if !dict.Bool("ImageMask", false) {
-		bpc = dict.Int("BitsPerComponent", 8)
+	if !dict.BoolOr("ImageMask", false) {
+		bpc = dict.IntOr("BitsPerComponent", 8)
 		cs := in.imageSpace(s, dict)
 		if cs == nil {
 			return 0, false

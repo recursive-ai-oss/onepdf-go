@@ -131,7 +131,7 @@ func TestOpenFontFileRebuiltSfnt(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				doc.Catalog().Put("F", ref)
+				doc.Catalog().Set("F", ref)
 				var out bytes.Buffer
 				must(t, doc.Save(&out, WithDocumentID([]byte("0123456789abcdef"))))
 				return out.Bytes()
@@ -173,7 +173,7 @@ func TestFontEmbedderWMatchesAdvance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc.Catalog().Put("F", ref)
+	doc.Catalog().Set("F", ref)
 	var out bytes.Buffer
 	must(t, doc.Save(&out))
 	d2, err := OpenBytes(out.Bytes())

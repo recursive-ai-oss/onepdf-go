@@ -113,13 +113,13 @@ func NewTextExtractor(d *Document, opts ...TextOption) (*TextExtractor, error) {
 	}
 	x := &TextExtractor{doc: d, cfg: newTextConfig(opts)}
 	if x.cfg.opts.UseStructureTree {
-		x.tree = textTreesByPage(d.Structure(), d.NumPages())
+		x.tree = textTreesByPage(d.Structure(), d.numPages())
 	}
 	return x, nil
 }
 
 // PageCount is the number of pages.
-func (x *TextExtractor) PageCount() int { return x.doc.NumPages() }
+func (x *TextExtractor) PageCount() int { return x.doc.numPages() }
 
 // Page extracts page i (zero-based) with its glyphs kept unless the options
 // say otherwise.

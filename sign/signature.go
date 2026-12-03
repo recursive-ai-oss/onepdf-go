@@ -107,9 +107,9 @@ func walkFields(doc *onepdf.Document) ([]Field, []*Signature) {
 		if fl.Kind() != onepdf.FieldSignature {
 			continue
 		}
-		f := Field{Name: fl.FullName}
+		f := Field{Name: fl.FullName()}
 		if v, ok := fl.RawValue().(*onepdf.Dict); ok {
-			s := newSignature(doc, fl.Dict, v, fl.FullName)
+			s := newSignature(doc, fl.Dict(), v, fl.FullName())
 			f.Signed, f.Signature = true, s
 			sigs = append(sigs, s)
 		}
@@ -122,7 +122,7 @@ func walkFields(doc *onepdf.Document) ([]Field, []*Signature) {
 func newSignature(doc *onepdf.Document, field, dict *onepdf.Dict, name string) *Signature {
 	s := &Signature{doc: doc, field: field, dict: dict, fieldName: name, covered: -1, fileOrd: 1 << 62}
 	if r := dict.Ref(); r.Number != 0 {
-		if e, ok := doc.Lookup(r.Number); ok && e.Kind == onepdf.EntryInUse {
+		if e, ok := doc.XRef(r.Number); ok && e.Kind == onepdf.EntryInUse {
 			s.fileOrd = e.Offset
 		}
 	}
@@ -293,7 +293,7 @@ func (s *Signature) FieldName() string { return s.fieldName }
 func (s *Signature) Kind() Kind { return s.kind }
 
 func (s *Signature) text(key string) (string, bool) {
-	v, ok := s.dict.String(key)
+	v, ok := s.dict.Text(key)
 	if !ok {
 		return "", false
 	}
@@ -327,7 +327,7 @@ func (s *Signature) SubFilter() (string, bool) {
 // SigningTime returns the time the signature dictionary states it was made
 // (/M), which is the signer's claim and not verified.
 func (s *Signature) SigningTime() (time.Time, bool) {
-	v, ok := s.dict.String("M")
+	v, ok := s.dict.Text("M")
 	if !ok {
 		return time.Time{}, false
 	}
@@ -354,7 +354,7 @@ func (s *Signature) CertificationLevel() (int, bool) {
 	if len(tps) == 0 {
 		return 0, false
 	}
-	p := int(tps[0].Int("P", 2))
+	p := int(tps[0].IntOr("P", 2))
 	if p < 1 || p > 3 {
 		p = 2
 	}
@@ -391,7 +391,7 @@ func lockFrom(d *onepdf.Dict, withP bool) *FieldLock {
 		}
 	}
 	if withP {
-		if p := int(d.Int("P", 0)); p >= 1 && p <= 3 {
+		if p := int(d.IntOr("P", 0)); p >= 1 && p <= 3 {
 			l.Permission = p
 		}
 	}
@@ -585,6 +585,6 @@ func (s *Signature) dictOutsideRange() bool {
 	if num == 0 || len(s.br) != 4 {
 		return false
 	}
-	e, ok := s.doc.Lookup(num)
+	e, ok := s.doc.XRef(num)
 	return ok && e.Kind == onepdf.EntryInUse && e.Offset >= s.br[1]
 }

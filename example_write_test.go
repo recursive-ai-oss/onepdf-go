@@ -25,7 +25,7 @@ func ExampleDocument_Save() {
 	}
 	saved, _ := onepdf.OpenBytes(out.Bytes())
 	fmt.Println("title:", saved.Trailer().Dict("Info").Get("Title").(onepdf.String).Text())
-	fmt.Println("pages:", saved.PageCount(), "revisions:", saved.RevisionCount())
+	fmt.Println("pages:", saved.PageCount(), "revisions:", len(saved.Revisions()))
 	// Output:
 	// title: Quarterly report
 	// pages: 2 revisions: 1
@@ -34,7 +34,7 @@ func ExampleDocument_Save() {
 func ExampleDocument_SaveIncremental() {
 	original := examplePDF()
 	doc, _ := onepdf.OpenBytes(original, onepdf.WithEditing())
-	if err := doc.Catalog().Put("Lang", onepdf.TextString("fr")); err != nil {
+	if err := doc.Catalog().Set("Lang", onepdf.TextString("fr")); err != nil {
 		fmt.Println(err)
 		return
 	}
@@ -45,9 +45,9 @@ func ExampleDocument_SaveIncremental() {
 	}
 	updated, _ := onepdf.OpenBytes(out.Bytes())
 	fmt.Println("starts with the original:", bytes.HasPrefix(out.Bytes(), original))
-	fmt.Println("revisions:", updated.RevisionCount())
+	fmt.Println("revisions:", len(updated.Revisions()))
 	fmt.Println("lang now:", updated.Catalog().Get("Lang").(onepdf.String))
-	fmt.Println("lang before:", updated.Revision(updated.RevisionCount()-2).Catalog().Get("Lang").(onepdf.String))
+	fmt.Println("lang before:", updated.Revisions()[len(updated.Revisions())-2].Catalog().Get("Lang").(onepdf.String))
 	// Output:
 	// starts with the original: true
 	// revisions: 3
@@ -58,7 +58,7 @@ func ExampleDocument_SaveIncremental() {
 func ExampleWithEncryption() {
 	doc, _ := onepdf.OpenBytes(examplePDF(), onepdf.WithEditing())
 	var out bytes.Buffer
-	err := doc.Save(&out, onepdf.WithEncryption(onepdf.CipherAES256, "open sesame", "", onepdf.EncryptPermissions(onepdf.PermPrint)))
+	err := doc.Save(&out, onepdf.WithEncryption(onepdf.CipherAES256, "open sesame", "", onepdf.WithPermissions(onepdf.PermPrint)))
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -69,7 +69,7 @@ func ExampleWithEncryption() {
 	info, _ := enc.Encryption()
 	fmt.Println("revision:", info.Revision, "cipher:", info.Cipher, "may copy:", enc.Permissions().Has(onepdf.PermCopy))
 	// Output:
-	// without the password: onepdf: the password does not open the document
+	// without the password: onepdf: the document needs a password
 	// revision: 6 cipher: aes256 may copy: false
 }
 
@@ -97,14 +97,14 @@ func ExampleDocument_AttachFile() {
 	// Output: data.xml
 }
 
-func ExampleDict_Put() {
+func ExampleDict_Set() {
 	doc, _ := onepdf.OpenBytes(examplePDF(), onepdf.WithEditing())
 	page := doc.Catalog().Dict("Pages").Array("Kids").Get(0).(*onepdf.Dict)
-	fmt.Println(page.Put("Rotate", onepdf.Int(90)))
-	fmt.Println(page.Int("Rotate", 0))
+	fmt.Println(page.Set("Rotate", onepdf.Int(90)))
+	fmt.Println(page.IntOr("Rotate", 0))
 
 	readOnly, _ := onepdf.OpenBytes(examplePDF())
-	fmt.Println(readOnly.Catalog().Put("Lang", onepdf.TextString("de")))
+	fmt.Println(readOnly.Catalog().Set("Lang", onepdf.TextString("de")))
 	// Output:
 	// <nil>
 	// 90

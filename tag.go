@@ -96,14 +96,14 @@ const (
 	TagArtifactPage
 )
 
-// TagFailure says why a tagging call refused.
-type TagFailure int
+// TagReason says why a tagging call refused.
+type TagReason int
 
 // The reasons a tagging call refuses.
 const (
 	// TagAlreadyTagged: the catalog has a /StructTreeRoot or /MarkInfo /Marked true, or a page
 	// has marked content with an /MCID. Call RemoveTags first to replace tags.
-	TagAlreadyTagged TagFailure = iota + 1
+	TagAlreadyTagged TagReason = iota + 1
 	// TagForeignContent: a reference is from another document, from an extraction without
 	// glyphs, to a page the document does not have, or to an annotation that is not a page's.
 	TagForeignContent
@@ -118,12 +118,12 @@ const (
 	TagContentUnreadable
 )
 
-var tagFailureNames = [...]string{"", "AlreadyTagged", "ForeignContent", "DuplicateContent", "InvalidNesting", "ContentChanged", "ContentUnreadable"}
+var tagReasonNames = [...]string{"", "AlreadyTagged", "ForeignContent", "DuplicateContent", "InvalidNesting", "ContentChanged", "ContentUnreadable"}
 
 // String returns the reason's name.
-func (f TagFailure) String() string {
-	if f > 0 && int(f) < len(tagFailureNames) {
-		return tagFailureNames[f]
+func (f TagReason) String() string {
+	if f > 0 && int(f) < len(tagReasonNames) {
+		return tagReasonNames[f]
 	}
 	return "Unknown"
 }
@@ -135,7 +135,7 @@ var ErrTagging = errors.New("onepdf: tagging refused")
 // TagError describes a refused tagging call. It matches ErrTagging.
 type TagError struct {
 	// Reason says why the call refused.
-	Reason TagFailure
+	Reason TagReason
 	// Page is the zero-based page the problem was found on, or -1.
 	Page int
 	// Message says more.
@@ -156,7 +156,7 @@ func (e *TagError) Error() string {
 // Is reports a match with ErrTagging.
 func (e *TagError) Is(target error) bool { return target == ErrTagging }
 
-func tagErr(r TagFailure, page int, format string, a ...any) error {
+func tagErr(r TagReason, page int, format string, a ...any) error {
 	return &TagError{Reason: r, Page: page, Message: sprintf(format, a...)}
 }
 

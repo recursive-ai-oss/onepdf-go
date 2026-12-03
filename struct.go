@@ -301,7 +301,7 @@ func (d *Document) readStructTree(t *StructTree) {
 			ty, _ := v.Name("Type")
 			switch ty {
 			case "MCR":
-				it := &structItem{kind: StructContent, mcid: int(v.Int("MCID", -1)), page: pageOf(v, f.page), stream: v.Stream("Stm"), raw: v}
+				it := &structItem{kind: StructContent, mcid: int(v.IntOr("MCID", -1)), page: pageOf(v, f.page), stream: v.Stream("Stm"), raw: v}
 				key := [2]int{it.page, it.mcid}
 				if it.stream == nil {
 					if seenContent[key] {

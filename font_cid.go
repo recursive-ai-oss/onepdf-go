@@ -51,7 +51,7 @@ func loadCIDFont(d *Document, font *Dict) (textFont, error) {
 			data = nil
 		}
 		f.cm = cmap.Parse(data, nil)
-		if wm := e.Dict().Int("WMode", -1); wm >= 0 {
+		if wm := e.Dict().IntOr("WMode", -1); wm >= 0 {
 			f.cm.WMode = int(wm)
 		}
 		if u, ok := e.Dict().Get("UseCMap").(Name); ok && f.cm.Use == nil {
@@ -71,14 +71,14 @@ func loadCIDFont(d *Document, font *Dict) (textFont, error) {
 	}
 	if df != nil {
 		desc = df.Dict("FontDescriptor")
-		f.dw = df.Real("DW", 1000)
+		f.dw = df.RealOr("DW", 1000)
 		f.w = parseW(df.Array("W"))
 		if a := df.Array("DW2"); a != nil && a.Len() >= 2 {
 			f.dw2 = [2]float64{a.Real(0, 880), a.Real(1, -1000)}
 		}
 		f.w2 = parseW2(df.Array("W2"))
 		if csi := df.Dict("CIDSystemInfo"); csi != nil {
-			if s, ok := csi.String("Ordering"); ok {
+			if s, ok := csi.Text("Ordering"); ok {
 				f.ordering = string(s)
 			}
 		}
@@ -100,7 +100,7 @@ func loadCIDFont(d *Document, font *Dict) (textFont, error) {
 	if f.prog == nil {
 		req := FontRequest{Name: stripSubsetTag(f.base), Ordering: f.ordering, Vertical: f.vert}
 		if desc != nil {
-			fl := desc.Int("Flags", 0)
+			fl := desc.IntOr("Flags", 0)
 			req.Serif, req.FixedPitch, req.Symbolic = fl&2 != 0, fl&1 != 0, fl&4 != 0
 			req.Italic = fl&64 != 0
 		}

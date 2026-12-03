@@ -84,7 +84,13 @@ type SubstituteRequest struct {
 }
 
 // SubstituteOption configures [Document.EmbedSubstituteFonts].
-type SubstituteOption func(*substituteConfig)
+type SubstituteOption interface {
+	applySubstitute(*substituteConfig)
+}
+
+type substituteOpt func(*substituteConfig)
+
+func (f substituteOpt) applySubstitute(c *substituteConfig) { f(c) }
 
 type substituteConfig struct {
 	provider FontProvider
@@ -97,18 +103,18 @@ type substituteConfig struct {
 // WithSubstituteProvider takes the faces from p for this call, instead of
 // the document's provider and the registered ones.
 func WithSubstituteProvider(p FontProvider) SubstituteOption {
-	return func(c *substituteConfig) { c.provider = p }
+	return substituteOpt(func(c *substituteConfig) { c.provider = p })
 }
 
 // WithSubstituteWidths sets the width policy (default [WidthsAdjustProgram]).
 func WithSubstituteWidths(p WidthPolicy) SubstituteOption {
-	return func(c *substituteConfig) { c.widths = p }
+	return substituteOpt(func(c *substituteConfig) { c.widths = p })
 }
 
 // WithSubstituteSubsetting chooses between a subset of each face (the
 // default) and the whole face.
 func WithSubstituteSubsetting(on bool) SubstituteOption {
-	return func(c *substituteConfig) { c.subset = on }
+	return substituteOpt(func(c *substituteConfig) { c.subset = on })
 }
 
 // WithFaceForFont supplies a face of the caller's for fonts the provider has
@@ -117,7 +123,7 @@ func WithSubstituteSubsetting(on bool) SubstituteOption {
 // TrueType outlines; licensing is the caller's, but fsType is checked. A nil
 // result means no face.
 func WithFaceForFont(fn func(SubstituteRequest) *FontFile) SubstituteOption {
-	return func(c *substituteConfig) { c.face = fn }
+	return substituteOpt(func(c *substituteConfig) { c.face = fn })
 }
 
 const providerMissingMessage = "no font provider: the substitute faces are in the OnePdf.Fonts package " +
@@ -158,7 +164,7 @@ func (d *Document) EmbedSubstituteFontsContext(ctx context.Context, opts ...Subs
 	cfg := substituteConfig{subset: true}
 	for _, o := range opts {
 		if o != nil {
-			o(&cfg)
+			o.applySubstitute(&cfg)
 		}
 	}
 	prov := cfg.provider
@@ -166,7 +172,7 @@ func (d *Document) EmbedSubstituteFontsContext(ctx context.Context, opts ...Subs
 		prov = d.FontProvider()
 	}
 	if prov == nil {
-		prov = DefaultFontProvider()
+		prov = d.defaultFontProvider()
 	}
 	rep := &SubstituteReport{}
 	if prov == nil {
@@ -359,7 +365,7 @@ func fontSubstituteRequest(t *embedTarget) FontRequest {
 		Bold:   containsFold(t.base, "bold"),
 		Italic: containsFold(t.base, "italic") || containsFold(t.base, "oblique")}
 	if t.desc != nil {
-		fl := t.desc.Int("Flags", 0)
+		fl := t.desc.IntOr("Flags", 0)
 		r.Serif, r.FixedPitch, r.Symbolic = fl&2 != 0, fl&1 != 0, fl&4 != 0
 		r.Italic = r.Italic || fl&64 != 0
 		r.Bold = r.Bold || fl&0x40000 != 0

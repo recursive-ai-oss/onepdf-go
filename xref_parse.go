@@ -155,7 +155,7 @@ func (d *Document) xrefStreamRecs(s *Stream) ([]xrefRec, error) {
 			index = index[:len(index)-1]
 		}
 	} else {
-		index = []int64{0, dict.Int("Size", 0)}
+		index = []int64{0, dict.IntOr("Size", 0)}
 	}
 	maxObj := int64(math.MaxInt32)
 	if lim := d.limits.MaxObjects; lim > 0 {

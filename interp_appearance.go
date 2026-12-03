@@ -94,45 +94,45 @@ func (b *appBuilder) circle(cx, cy, rx, ry float64) {
 func (b *appBuilder) extG(name string, kv map[string]Object) {
 	if b.gs == nil {
 		b.gs = NewDict()
-		b.res.Set("ExtGState", b.gs)
+		b.res.set("ExtGState", b.gs)
 	}
 	d := NewDict()
 	for _, k := range []string{"CA", "ca", "BM"} {
 		if v, ok := kv[k]; ok {
-			d.Set(k, v)
+			d.set(k, v)
 		}
 	}
-	b.gs.Set(name, d)
+	b.gs.set(name, d)
 	b.sb.WriteString("/" + name + " gs\n")
 }
 
 func (b *appBuilder) font(name, base string) {
 	if b.fonts == nil {
 		b.fonts = NewDict()
-		b.res.Set("Font", b.fonts)
+		b.res.set("Font", b.fonts)
 	}
 	if b.fonts.Has(name) {
 		return
 	}
 	f := NewDict()
-	f.Set("Type", Name("Font"))
-	f.Set("Subtype", Name("Type1"))
-	f.Set("BaseFont", Name(base))
+	f.set("Type", Name("Font"))
+	f.set("Subtype", Name("Type1"))
+	f.set("BaseFont", Name(base))
 	if base != "Symbol" && base != "ZapfDingbats" {
-		f.Set("Encoding", Name("WinAnsiEncoding"))
+		f.set("Encoding", Name("WinAnsiEncoding"))
 	}
-	b.fonts.Set(name, f)
+	b.fonts.set(name, f)
 }
 
 func (b *appBuilder) stream(bbox device.Rect, matrix *Array) *Stream {
 	d := NewDict()
-	d.Set("Type", Name("XObject"))
-	d.Set("Subtype", Name("Form"))
-	d.Set("BBox", NewArray(Real(bbox.X0), Real(bbox.Y0), Real(bbox.X1), Real(bbox.Y1)))
+	d.set("Type", Name("XObject"))
+	d.set("Subtype", Name("Form"))
+	d.set("BBox", NewArray(Real(bbox.X0), Real(bbox.Y0), Real(bbox.X1), Real(bbox.Y1)))
 	if matrix != nil {
-		d.Set("Matrix", matrix)
+		d.set("Matrix", matrix)
 	}
-	d.Set("Resources", b.res)
+	d.set("Resources", b.res)
 	return NewStream(d, []byte(b.sb.String()))
 }
 
@@ -163,7 +163,7 @@ func (in *interp) generateAppearance(p *Page, d *Dict, sub string, rect device.R
 
 func borderWidth(d *Dict) float64 {
 	if bs := d.Dict("BS"); bs != nil && bs.Has("W") {
-		return math.Max(0, bs.Real("W", 1))
+		return math.Max(0, bs.RealOr("W", 1))
 	}
 	if b := d.Array("Border"); b != nil && b.Len() >= 3 {
 		return math.Max(0, b.Real(2, 1))
@@ -203,7 +203,7 @@ func (in *interp) markupAppearance(d *Dict, sub string, rect device.Rect) (*Stre
 	c := numberList(d.Array("C"))
 	ic := numberList(d.Array("IC"))
 	w := borderWidth(d)
-	ca := d.Real("CA", 1)
+	ca := d.RealOr("CA", 1)
 	kv := map[string]Object{}
 	if ca != 1 {
 		kv["CA"], kv["ca"] = Real(clampF(ca, 0, 1)), Real(clampF(ca, 0, 1))
@@ -264,7 +264,7 @@ func (in *interp) markupAppearance(d *Dict, sub string, rect device.Rect) (*Stre
 		if ln > 0 {
 			nx, ny = -dy/ln, dx/ln
 		}
-		ll, lle, llo := d.Real("LL", 0), d.Real("LLE", 0), d.Real("LLO", 0)
+		ll, lle, llo := d.RealOr("LL", 0), d.RealOr("LLE", 0), d.RealOr("LLO", 0)
 		if ll != 0 {
 			sgn := 1.0
 			if ll < 0 {
@@ -620,9 +620,9 @@ type textMeasure struct {
 
 func (in *interp) measurer(base string) *textMeasure {
 	fd := NewDict()
-	fd.Set("Type", Name("Font"))
-	fd.Set("Subtype", Name("Type1"))
-	fd.Set("BaseFont", Name(base))
+	fd.set("Type", Name("Font"))
+	fd.set("Subtype", Name("Type1"))
+	fd.set("BaseFont", Name(base))
 	if loadTextFont == nil {
 		return &textMeasure{in: in}
 	}
@@ -822,7 +822,7 @@ func (in *interp) freeText(d *Dict, rect device.Rect, b *appBuilder, c []float64
 		}
 	}
 	da := ""
-	if s, ok := d.String("DA"); ok {
+	if s, ok := d.Text("DA"); ok {
 		da = string(s)
 	}
 	fontName, size, col := parseDA(da)
@@ -836,7 +836,7 @@ func (in *interp) freeText(d *Dict, rect device.Rect, b *appBuilder, c []float64
 	b.font("F0", base)
 	m := in.measurer(base)
 	text := ""
-	if s, ok := d.String("Contents"); ok {
+	if s, ok := d.Text("Contents"); ok {
 		text = in.capText(decodeTextString(s), "a FreeText annotation")
 	}
 	enc, dropped := interpLatin1(text)
@@ -847,7 +847,7 @@ func (in *interp) freeText(d *Dict, rect device.Rect, b *appBuilder, c []float64
 	x0, x1 := rect.X0+inset, rect.X1-inset
 	lines := m.wrapLines(enc, size, x1-x0)
 	b.color(col, false)
-	b.showLines(lines, m, "F0", size, x0, x1, rect.Y1-inset-float64(size*0.9), int(d.Int("Q", 0)), float64(size*1.15))
+	b.showLines(lines, m, "F0", size, x0, x1, rect.Y1-inset-float64(size*0.9), int(d.IntOr("Q", 0)), float64(size*1.15))
 	return b.stream(rect, nil), rect
 }
 

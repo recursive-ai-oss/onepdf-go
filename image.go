@@ -6,27 +6,28 @@ import (
 	"fmt"
 	"math"
 
+	"recursiveai.org/go/onepdf/device"
 	"recursiveai.org/go/onepdf/internal/filter"
 )
 
-// ImageKind says what an Image holds.
-type ImageKind uint8
+// ImageKind says what an Image holds. It is the device package's type.
+type ImageKind = device.ImageKind
 
 // Image kinds.
 const (
 	// ImageDecoded: Samples hold 8-bit samples of Space with /Decode
 	// applied (an Indexed image holds its indices).
-	ImageDecoded ImageKind = iota
+	ImageDecoded = device.ImageDecoded
 	// ImageStencil: an image mask; Coverage is 255 where the fill colour
 	// paints and 0 where it does not.
-	ImageStencil
+	ImageStencil = device.ImageStencil
 	// ImageEncoded: the image is left as the codec stored it, because no
 	// decoder is registered or the caller asked for encoded data.
-	ImageEncoded
+	ImageEncoded = device.ImageEncoded
 	// ImageNone: the dictionary or data is unusable; nothing is painted.
-	ImageNone
+	ImageNone = device.ImageNone
 	// ImageLimit: the image is larger than Limits.MaxImagePixels allows.
-	ImageLimit
+	ImageLimit = device.ImageLimit
 )
 
 // ImagePlane is a one-channel 8-bit raster, rows top to bottom with no padding.
@@ -146,18 +147,18 @@ func (s *Stream) decodeImage(ctx context.Context, opt ImageOptions, asMask bool)
 		ctx = context.Background()
 	}
 	d := s.dict
-	img := &Image{AdobeTransform: -1, Interpolate: d.Bool("Interpolate", d.Bool("I", false))}
+	img := &Image{AdobeTransform: -1, Interpolate: d.BoolOr("Interpolate", d.BoolOr("I", false))}
 	if n, ok := d.Name("Intent"); ok {
 		img.Intent = n
 	}
-	w, h := int(clampInt32(d.Int("Width", 0))), int(clampInt32(d.Int("Height", 0)))
+	w, h := int(clampInt32(d.IntOr("Width", 0))), int(clampInt32(d.IntOr("Height", 0)))
 	img.Width, img.Height = w, h
 	none := func(format string, args ...any) (*Image, error) {
 		s.note(DiagWarning, "image unusable: "+format, args...)
 		img.Kind = ImageNone
 		return img, nil
 	}
-	isMask := d.Bool("ImageMask", false)
+	isMask := d.BoolOr("ImageMask", false)
 	filters := s.Filters()
 	codec := Name("")
 	for _, f := range filters {
@@ -173,7 +174,7 @@ func (s *Stream) decodeImage(ctx context.Context, opt ImageOptions, asMask bool)
 		img.Kind = ImageLimit
 		return img, nil
 	}
-	bpc := int(clampInt32(d.Int("BitsPerComponent", 0)))
+	bpc := int(clampInt32(d.IntOr("BitsPerComponent", 0)))
 	if isMask {
 		bpc = 1
 	}
@@ -312,7 +313,7 @@ func (s *Stream) decodeImage(ctx context.Context, opt ImageOptions, asMask bool)
 			comps = 1
 		}
 		if n := len(filters); n > 0 && filters[n-1].Name == "CCITTFaxDecode" {
-			if p := filters[n-1].Params; p == nil || !p.Bool("BlackIs1", false) {
+			if p := filters[n-1].Params; p == nil || !p.BoolOr("BlackIs1", false) {
 				padByte = 0xFF
 			}
 		}
@@ -408,7 +409,7 @@ func (s *Stream) decodeImage(ctx context.Context, opt ImageOptions, asMask bool)
 
 	if alphaInRaw {
 		plane := &ImagePlane{Width: w, Height: h, Pix: extractChannel(raw, w, h, stride, chans, comps, bpc)}
-		smd := int(d.Int("SMaskInData", 0))
+		smd := int(d.IntOr("SMaskInData", 0))
 		switch smd {
 		case 1, 2:
 			img.Alpha = plane
@@ -477,7 +478,7 @@ func (s *Stream) globals(f Filter) []byte {
 
 func (s *Stream) semantics(bpc int) *ImageSemantics {
 	d := s.dict
-	sem := &ImageSemantics{BitsPerComp: bpc, AdobeTransform: -1, SMaskInData: int(d.Int("SMaskInData", 0))}
+	sem := &ImageSemantics{BitsPerComp: bpc, AdobeTransform: -1, SMaskInData: int(d.IntOr("SMaskInData", 0))}
 	if a := d.Array("Decode"); a != nil {
 		for i := 0; i < a.Len(); i++ {
 			sem.Decode = append(sem.Decode, a.Real(i, 0))

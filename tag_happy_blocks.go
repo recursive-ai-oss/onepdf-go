@@ -145,7 +145,7 @@ func (pg *tagPager) findLinks(pt *PageText) {
 			for li := range pt.Blocks[bi].Lines {
 				for wi, w := range pt.Blocks[bi].Lines[li].Words {
 					cx, cy := (w.Bounds.X0+w.Bounds.X1)/2, (w.Bounds.Y0+w.Bounds.Y1)/2
-					if cx >= r.Left && cx <= r.Right && cy >= r.Bottom && cy <= r.Top {
+					if cx >= r.X0 && cx <= r.X1 && cy >= r.Y0 && cy <= r.Y1 {
 						counts[bi]++
 						hits = append(hits, wref{bi, li, wi})
 					}
@@ -355,7 +355,7 @@ type tagAnnotKey struct {
 }
 
 func tagKeyOf(sub string, r Rect) tagAnnotKey {
-	return tagAnnotKey{sub, [4]float64{r.Left, r.Bottom, r.Right, r.Top}}
+	return tagAnnotKey{sub, [4]float64{r.X0, r.Y0, r.X1, r.Y1}}
 }
 
 // tagAnnotText collects the text the appearance streams of a page show.

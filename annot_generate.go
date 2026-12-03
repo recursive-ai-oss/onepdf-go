@@ -54,7 +54,7 @@ func (a *Annotation) GenerateAppearance() (*GeneratedAppearance, error) {
 		return nil, fmt.Errorf("%w: annotation subtype %q has no generated appearance", ErrUnsupported, a.Subtype)
 	}
 	raw, _ := s.Raw()
-	return &GeneratedAppearance{Stream: s, Dict: s.Dict(), Rect: Rect{Left: rect.X0, Bottom: rect.Y0, Right: rect.X1, Top: rect.Y1}, Content: raw}, nil
+	return &GeneratedAppearance{Stream: s, Dict: s.Dict(), Rect: Rect(rect), Content: raw}, nil
 }
 
 func isGeneratedSubtype(sub string) bool {

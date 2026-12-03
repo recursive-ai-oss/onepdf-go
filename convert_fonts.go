@@ -17,7 +17,7 @@ func (cv *converter) substituteOptions() []SubstituteOption {
 		prov = cv.d.FontProvider()
 	}
 	if prov == nil {
-		prov = DefaultFontProvider()
+		prov = cv.d.defaultFontProvider()
 	}
 	var opts []SubstituteOption
 	if cv.cfg.provider != nil {
@@ -45,7 +45,7 @@ func (cv *converter) substituteOptions() []SubstituteOption {
 }
 
 // fonts repairs what the font dictionaries get wrong and embeds what is missing (6.2.11).
-func (cv *converter) fonts(o PDFAOptions) error {
+func (cv *converter) fonts(o pdfaConfig) error {
 	d := cv.d
 	repaired := 0
 	if err := cv.each(func(n cvNode) {
@@ -117,7 +117,7 @@ func (cv *converter) fixFont(f *Dict) int {
 	for _, k := range []string{"BaseFont"} {
 		if nm, ok := f.Name(k); ok {
 			if c := pdfaAsciiName(string(nm)); c != string(nm) {
-				f.Put(k, Name(c))
+				f.Set(k, Name(c))
 				n++
 			}
 		}
@@ -129,7 +129,7 @@ func (cv *converter) fixFont(f *Dict) int {
 			if cid, _ := da.Get(0).(*Dict); cid != nil {
 				if nm, ok := cid.Name("BaseFont"); ok {
 					if c := pdfaAsciiName(string(nm)); c != string(nm) {
-						cid.Put("BaseFont", Name(c))
+						cid.Set("BaseFont", Name(c))
 						n++
 					}
 				}
@@ -137,13 +137,13 @@ func (cv *converter) fixFont(f *Dict) int {
 				if cs, _ := cid.Name("Subtype"); cs == "CIDFontType2" && desc != nil && desc.Has("FontFile2") {
 					if m, ok := cid.Get("CIDToGIDMap").(*Stream); !ok || m == nil {
 						if nm, ok := cid.Get("CIDToGIDMap").(Name); !ok || nm != "Identity" {
-							cid.Put("CIDToGIDMap", Name("Identity"))
+							cid.Set("CIDToGIDMap", Name("Identity"))
 							n++
 						}
 					}
 				}
 				if desc != nil && desc.Has("CIDSet") {
-					desc.Remove("CIDSet")
+					desc.Delete("CIDSet")
 					n++
 				}
 			}
@@ -153,15 +153,15 @@ func (cv *converter) fixFont(f *Dict) int {
 		if desc == nil || !pdfaHasProgram(desc) {
 			return n
 		}
-		flags := desc.Int("Flags", 0)
+		flags := desc.IntOr("Flags", 0)
 		sym, non := flags&4 != 0, flags&32 != 0
 		hasEnc := f.Get("Encoding") != nil
 		switch {
 		case sym && non:
 			if hasEnc {
-				desc.Put("Flags", Int(flags&^4))
+				desc.Set("Flags", Int(flags&^4))
 			} else {
-				desc.Put("Flags", Int(flags&^32))
+				desc.Set("Flags", Int(flags&^32))
 			}
 			n++
 		case sym && hasEnc:
@@ -174,15 +174,15 @@ func (cv *converter) fixFont(f *Dict) int {
 				ok = be == "WinAnsiEncoding" || be == "MacRomanEncoding"
 			}
 			if ok {
-				desc.Put("Flags", Int(flags&^4|32))
+				desc.Set("Flags", Int(flags&^4|32))
 			} else {
-				f.Remove("Encoding")
+				f.Delete("Encoding")
 			}
 			n++
 		}
 	}
 	if desc := f.Dict("FontDescriptor"); desc != nil && desc.Has("CharSet") && pdfaHasProgram(desc) {
-		desc.Remove("CharSet")
+		desc.Delete("CharSet")
 		n++
 	}
 	return n
@@ -193,7 +193,7 @@ func (cv *converter) fixDescriptor(desc *Dict) int {
 	n := 0
 	if nm, ok := desc.Name("FontName"); ok {
 		if c := pdfaAsciiName(string(nm)); c != string(nm) {
-			desc.Put("FontName", Name(c))
+			desc.Set("FontName", Name(c))
 			n++
 		}
 	}
@@ -210,7 +210,7 @@ func (cv *converter) fixDescriptor(desc *Dict) int {
 			}
 		}
 		if cur, _ := s.dict.Name("Subtype"); want != "" && cur != want {
-			s.dict.Put("Subtype", want)
+			s.dict.Set("Subtype", want)
 			n++
 		}
 	}
@@ -242,7 +242,7 @@ var _ = context.Background
 // up to 12 units are corrected (more is refused by the check, because correcting it would move text), a
 // TrueType font whose flags and encoding disagree with its cmap gets the encoding or the flag it needs, and at
 // level U the codes get a /ToUnicode map.
-func (cv *converter) fixWidthsAndEncodings(o PDFAOptions) int {
+func (cv *converter) fixWidthsAndEncodings(o pdfaConfig) int {
 	d := cv.d
 	n := 0
 	for num := 1; num < d.ObjectCount(); num++ {
@@ -293,7 +293,7 @@ func (cv *converter) fixTrueTypeEncoding(f *Dict) int {
 	if desc == nil || !desc.Has("FontFile2") {
 		return 0
 	}
-	flags := desc.Int("Flags", 0)
+	flags := desc.IntOr("Flags", 0)
 	if flags&32 == 0 || flags&4 != 0 {
 		return 0
 	}
@@ -309,7 +309,7 @@ func (cv *converter) fixTrueTypeEncoding(f *Dict) int {
 	}
 	if pdfaSymbolFont(f) {
 		// Symbol and ZapfDingbats keep their built-in encoding: the font is symbolic, with no /Encoding.
-		if desc.Put("Flags", Int(flags&^32|4)) == nil {
+		if desc.Set("Flags", Int(flags&^32|4)) == nil {
 			return 1
 		}
 		return 0
@@ -323,13 +323,13 @@ func (cv *converter) fixTrueTypeEncoding(f *Dict) int {
 		return 0
 	}
 	if tt.FindCMap(3, 1) != nil || tt.FindCMap(1, 0) != nil {
-		if f.Put("Encoding", Name("WinAnsiEncoding")) == nil {
+		if f.Set("Encoding", Name("WinAnsiEncoding")) == nil {
 			return 1
 		}
 		return 0
 	}
-	f.Remove("Encoding")
-	if desc.Put("Flags", Int(flags&^32|4)) == nil {
+	f.Delete("Encoding")
+	if desc.Set("Flags", Int(flags&^32|4)) == nil {
 		return 1
 	}
 	return 0

@@ -99,7 +99,7 @@ func (c *pdfaCheck) pattern(o Object, num int) {
 		}
 		c.seenForm[num] = true
 	}
-	switch d.Int("PatternType", 0) {
+	switch d.IntOr("PatternType", 0) {
 	case 1:
 		if s == nil {
 			return
@@ -248,7 +248,7 @@ func (c *pdfaCheck) halftone(o Object, num int) {
 }
 
 func (c *pdfaCheck) halftoneDict(h *Dict, num int) {
-	if t := h.Int("HalftoneType", 0); t != 1 && t != 5 {
+	if t := h.IntOr("HalftoneType", 0); t != 1 && t != 5 {
 		c.add("6.2.5", "halftonetype", num, "the halftone has type %d: only 1 and 5 are allowed", t)
 	}
 	if h.Has("HalftoneName") {
@@ -286,7 +286,7 @@ func (c *pdfaCheck) image(s *Stream, num int) {
 			}
 		}
 	}
-	if b := d.Int("BitsPerComponent", 8); !jpx && !d.Bool("ImageMask", false) {
+	if b := d.IntOr("BitsPerComponent", 8); !jpx && !d.BoolOr("ImageMask", false) {
 		if b != 1 && b != 2 && b != 4 && b != 8 && b != 16 {
 			c.add("6.2.8", "bpc", num, "the image has /BitsPerComponent %d", b)
 		}

@@ -14,9 +14,45 @@ const (
 	ConvertSequencesToBMC
 )
 
-// RemoveTagsOptions change what RemoveTags does. The zero value drops every
-// sequence with an /MCID and keeps artifact marks.
-type RemoveTagsOptions struct {
+// RemoveTagsOption changes what RemoveTags does. Without options every sequence
+// with an /MCID is dropped and artifact marks are kept.
+type RemoveTagsOption interface {
+	applyRemoveTags(*removeTagsConfig)
+}
+
+type removeTagsOpt func(*removeTagsConfig)
+
+func (f removeTagsOpt) applyRemoveTags(c *removeTagsConfig) { f(c) }
+
+// WithMarkedContentRemoval says what happens to a sequence with an /MCID:
+// RemoveSequences (the default) or ConvertSequencesToBMC.
+func WithMarkedContentRemoval(m MarkedContentRemoval) RemoveTagsOption {
+	return removeTagsOpt(func(c *removeTagsConfig) { c.MarkedContent = m })
+}
+
+// WithRemoveTagsDryRun reads everything and returns the counts without changing the document;
+// it works on a document opened without WithEditing.
+func WithRemoveTagsDryRun() RemoveTagsOption {
+	return removeTagsOpt(func(c *removeTagsConfig) { c.DryRun = true })
+}
+
+// WithRemoveArtifactMarks drops /Artifact sequences as well. By default they stay.
+func WithRemoveArtifactMarks() RemoveTagsOption {
+	return removeTagsOpt(func(c *removeTagsConfig) { c.RemoveArtifactMarks = true })
+}
+
+func newRemoveTagsConfig(opts []RemoveTagsOption) removeTagsConfig {
+	var c removeTagsConfig
+	for _, o := range opts {
+		if o != nil {
+			o.applyRemoveTags(&c)
+		}
+	}
+	return c
+}
+
+// removeTagsConfig is what the RemoveTags options set.
+type removeTagsConfig struct {
 	// MarkedContent says what happens to a sequence with an /MCID.
 	MarkedContent MarkedContentRemoval
 	// DryRun reads everything and returns the counts without changing the document;
@@ -55,12 +91,13 @@ type RemoveTagsResult struct {
 // The document needs WithEditing unless DryRun is set. A structure tree read before
 // is stale afterwards. A full save invalidates signatures; an incremental save keeps
 // the signed revision.
-func (d *Document) RemoveTags(opts RemoveTagsOptions) (*RemoveTagsResult, error) {
-	return d.RemoveTagsContext(context.Background(), opts)
+func (d *Document) RemoveTags(opts ...RemoveTagsOption) (*RemoveTagsResult, error) {
+	return d.RemoveTagsContext(context.Background(), opts...)
 }
 
 // RemoveTagsContext is RemoveTags with cancellation, checked between pages; a cancelled call changes nothing it had not already written.
-func (d *Document) RemoveTagsContext(ctx context.Context, opts RemoveTagsOptions) (*RemoveTagsResult, error) {
+func (d *Document) RemoveTagsContext(ctx context.Context, options ...RemoveTagsOption) (*RemoveTagsResult, error) {
+	opts := newRemoveTagsConfig(options)
 	if !opts.DryRun {
 		if err := d.editCheck(d.newest); err != nil {
 			return nil, err
@@ -68,7 +105,7 @@ func (d *Document) RemoveTagsContext(ctx context.Context, opts RemoveTagsOptions
 	}
 	res := &RemoveTagsResult{}
 	decide := func(tag string, props *Dict, named string) tagMCAction {
-		if props != nil && props.Int("MCID", -1) >= 0 {
+		if props != nil && props.IntOr("MCID", -1) >= 0 {
 			if props.Has("ActualText") {
 				return tagMCAction{kind: tagMCActual}
 			}
@@ -83,7 +120,7 @@ func (d *Document) RemoveTagsContext(ctx context.Context, opts RemoveTagsOptions
 		return tagMCAction{}
 	}
 	w := &tagWalker{d: d, seen: map[any]bool{}, decide: decide, dry: opts.DryRun, res: res}
-	for pi := 0; pi < d.NumPages(); pi++ {
+	for pi := 0; pi < d.numPages(); pi++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -101,10 +138,10 @@ func (d *Document) RemoveTagsContext(ctx context.Context, opts RemoveTagsOptions
 		res.StructureTreeRemoved = cat.Has("StructTreeRoot")
 		res.MarkInfoRemoved = cat.Has("MarkInfo")
 		if !opts.DryRun {
-			if err := cat.Remove("StructTreeRoot"); err != nil {
+			if err := cat.Delete("StructTreeRoot"); err != nil {
 				return nil, err
 			}
-			if err := cat.Remove("MarkInfo"); err != nil {
+			if err := cat.Delete("MarkInfo"); err != nil {
 				return nil, err
 			}
 		}
@@ -145,7 +182,7 @@ func (w *tagWalker) stripKey(d *Dict, key string) error {
 	if w.dry {
 		return nil
 	}
-	return d.Remove(key)
+	return d.Delete(key)
 }
 
 func (w *tagWalker) note(st tagMCStats) {
@@ -233,7 +270,7 @@ func (w *tagWalker) collect(res, inherited *Dict) {
 	}
 	if pd := res.Dict("Pattern"); pd != nil {
 		for _, k := range pd.Keys() {
-			if s, ok := pd.Get(k).(*Stream); ok && s.Dict().Int("PatternType", 0) == 1 {
+			if s, ok := pd.Get(k).(*Stream); ok && s.Dict().IntOr("PatternType", 0) == 1 {
 				w.push(s, inherited)
 			}
 		}
@@ -319,7 +356,7 @@ func (t *StructTree) FindMissingContentContext(ctx context.Context) ([]StructChi
 		tagScan(d, data, func(op *tagOp) bool {
 			if op.name == "BDC" {
 				if _, props, _ := tagMarkProps(op, res); props != nil {
-					if m := int(props.Int("MCID", -1)); m >= 0 {
+					if m := int(props.IntOr("MCID", -1)); m >= 0 {
 						ids[m] = true
 					}
 				}
@@ -356,7 +393,7 @@ func (t *StructTree) FindMissingContentContext(ctx context.Context) ([]StructChi
 					ids = collect(data, c.Stream.Dict().Dict("Resources"))
 					streamIDs[c.Stream] = ids
 				}
-			} else if c.Page >= 0 && c.Page < d.NumPages() {
+			} else if c.Page >= 0 && c.Page < d.numPages() {
 				if ids = pageIDs[c.Page]; ids == nil {
 					ids = map[int]bool{}
 					if p, err := d.Page(c.Page); err == nil {

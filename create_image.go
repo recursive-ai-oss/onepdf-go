@@ -86,20 +86,20 @@ type imageSpec struct {
 // addImage stores the spec through the host and returns the image.
 func addImage(h builderHost, s *imageSpec) (*CreatedImage, error) {
 	d := NewDict()
-	d.Set("Type", Name("XObject"))
-	d.Set("Subtype", Name("Image"))
-	d.Set("Width", Int(s.width))
-	d.Set("Height", Int(s.height))
+	d.set("Type", Name("XObject"))
+	d.set("Subtype", Name("Image"))
+	d.set("Width", Int(s.width))
+	d.set("Height", Int(s.height))
 	space := s.space
 	if s.iccProfile != nil {
 		pd := NewDict()
-		pd.Set("N", Int(s.iccComps))
+		pd.set("N", Int(s.iccComps))
 		if s.iccComps == 1 {
-			pd.Set("Alternate", Name("DeviceGray"))
+			pd.set("Alternate", Name("DeviceGray"))
 		} else {
-			pd.Set("Alternate", Name("DeviceRGB"))
+			pd.set("Alternate", Name("DeviceRGB"))
 		}
-		pd.Set("Filter", Name("FlateDecode"))
+		pd.set("Filter", Name("FlateDecode"))
 		ps := NewStream(pd, s.iccProfile)
 		pref, err := h.hostAddObject(ps)
 		if err != nil {
@@ -113,23 +113,23 @@ func addImage(h builderHost, s *imageSpec) (*CreatedImage, error) {
 			space = icc
 		}
 	}
-	d.Set("ColorSpace", space)
-	d.Set("BitsPerComponent", Int(s.bpc))
+	d.set("ColorSpace", space)
+	d.set("BitsPerComponent", Int(s.bpc))
 	if len(s.decode) > 0 {
 		a := NewArray()
 		for _, v := range s.decode {
-			a.Append(numObject(v))
+			a.push(numObject(v))
 		}
-		d.Set("Decode", a)
+		d.set("Decode", a)
 	}
 	if s.mask != nil {
-		d.Set("Mask", s.mask)
+		d.set("Mask", s.mask)
 	}
 	if s.filter != "" {
-		d.Set("Filter", s.filter)
+		d.set("Filter", s.filter)
 	}
 	if s.parms != nil {
-		d.Set("DecodeParms", s.parms)
+		d.set("DecodeParms", s.parms)
 	}
 	alpha := s.mask != nil
 	if s.smask != nil {
@@ -137,7 +137,7 @@ func addImage(h builderHost, s *imageSpec) (*CreatedImage, error) {
 		if err != nil {
 			return nil, err
 		}
-		d.Set("SMask", sm.ref)
+		d.set("SMask", sm.ref)
 		alpha = true
 	}
 	st := NewStream(d, s.stored)
@@ -385,8 +385,8 @@ func newPNGImage(data []byte, limit, maxDecoded int64, note func(string)) (*imag
 				m := NewArray()
 				for i := 0; i < 3; i++ {
 					v := int(binary.BigEndian.Uint16(p.trns[2*i:]))
-					m.Append(Int(v))
-					m.Append(Int(v))
+					m.push(Int(v))
+					m.push(Int(v))
 				}
 				s.mask = m
 			}
@@ -420,10 +420,10 @@ func newPNGImage(data []byte, limit, maxDecoded int64, note func(string)) (*imag
 		s.filter = "FlateDecode"
 		s.stored = p.idat
 		pr := NewDict()
-		pr.Set("Predictor", Int(15))
-		pr.Set("Colors", Int(ch))
-		pr.Set("BitsPerComponent", Int(p.depth))
-		pr.Set("Columns", Int(p.w))
+		pr.set("Predictor", Int(15))
+		pr.set("Colors", Int(ch))
+		pr.set("BitsPerComponent", Int(p.depth))
+		pr.set("Columns", Int(p.w))
 		s.parms = pr
 		return s, nil
 	}

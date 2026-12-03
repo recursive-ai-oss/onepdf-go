@@ -75,18 +75,18 @@ func (h *docHost) hostTaken(kind, name string) bool {
 
 // AddStandardFont adds one of the 14 standard fonts, which are not embedded:
 // Courier, Helvetica and Times-Roman in four styles each, Symbol and
-// ZapfDingbats, by their names or the usual aliases (Arial, ArialMT,
-// "Arial,Bold", TimesNewRoman, CourierNew, ...). Text is WinAnsi; Symbol and
+// ZapfDingbats. ParseStandardFont maps names and the usual aliases (Arial,
+// ArialMT, "Arial,Bold", TimesNewRoman, CourierNew, ...) to them. Text is WinAnsi; Symbol and
 // ZapfDingbats use their built-in encodings. Widths come from the Adobe Core
 // 14 metrics; a viewer draws with its own copy of the font. A character
 // outside the encoding is drawn as "?" and noted in Diagnostics.
 //
-// An unknown name is ErrArgument. The document needs WithEditing.
-func (d *Document) AddStandardFont(name string) (CreatedFont, error) {
+// A value that is not one of the 14 is ErrArgument. The document needs WithEditing.
+func (d *Document) AddStandardFont(font StandardFont) (CreatedFont, error) {
 	if err := d.editCheck(d.newest); err != nil {
 		return nil, err
 	}
-	f, err := newStdFont(d, name)
+	f, err := newStdFont(d, font)
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +232,7 @@ func (d *Document) BeginContent(pageIndex int, placement ContentPlacement) (*Pag
 	}
 	p, err := d.Page(pageIndex)
 	if err != nil {
-		return nil, argErr("page index %d out of range 0..%d", pageIndex, d.NumPages()-1)
+		return nil, argErr("page index %d out of range 0..%d", pageIndex, d.numPages()-1)
 	}
 	h := &docHost{d: d, res: p.Resources()}
 	return &PageContent{ContentBuilder: newContentBuilder(h), d: d, page: p, placement: placement, host: h}, nil
@@ -247,7 +247,7 @@ func (c *PageContent) Commit() error {
 		if c.err != nil {
 			return c.err
 		}
-		return editErr("the content builder is closed")
+		return builderErr("the content builder is closed")
 	}
 	if c.err != nil {
 		c.done = true
@@ -336,20 +336,20 @@ func (d *Document) pageAddContent(c *PageContent) error {
 	out := NewArray()
 	switch {
 	case len(entries) == 0:
-		out.Append(ref)
+		out.push(ref)
 	case c.placement == PlaceUnder:
-		out.Append(ref)
+		out.push(ref)
 		for _, e := range entries {
-			out.Append(e)
+			out.push(e)
 		}
 	default:
 		qr, err := d.sharedStream("q", "q\n")
 		if err != nil {
 			return err
 		}
-		out.Append(qr)
+		out.push(qr)
 		for _, e := range entries {
-			out.Append(e)
+			out.push(e)
 		}
 		cl := ""
 		for i := 0; i < extra+1; i++ {
@@ -359,10 +359,10 @@ func (d *Document) pageAddContent(c *PageContent) error {
 		if err != nil {
 			return err
 		}
-		out.Append(qq)
-		out.Append(ref)
+		out.push(qq)
+		out.push(ref)
 	}
-	return pg.Put("Contents", out)
+	return pg.Set("Contents", out)
 }
 
 // pageContentEntries returns the page's /Contents as a list of the references of its streams.
@@ -466,7 +466,7 @@ func (d *Document) mergePageResources(c *PageContent) error {
 			}
 			cl = v.(*Dict)
 		}
-		if err := pg.Put("Resources", cl); err != nil {
+		if err := pg.Set("Resources", cl); err != nil {
 			return err
 		}
 		res = pg.Raw("Resources").(*Dict)
@@ -490,13 +490,13 @@ func (d *Document) mergePageResources(c *PageContent) error {
 				}
 				sub = v.(*Dict)
 			}
-			if err := res.Put(kind, sub); err != nil {
+			if err := res.Set(kind, sub); err != nil {
 				return err
 			}
 			sub = res.Raw(kind).(*Dict)
 		}
 		for _, e := range list {
-			if err := sub.Put(e.name, e.obj); err != nil {
+			if err := sub.Set(e.name, e.obj); err != nil {
 				return err
 			}
 		}
@@ -517,9 +517,9 @@ func (b *ContentBuilder) resourceDict() *Dict {
 		}
 		sub := NewDict()
 		for _, e := range list {
-			sub.Set(e.name, e.obj)
+			sub.set(e.name, e.obj)
 		}
-		res.Set(kind, sub)
+		res.set(kind, sub)
 	}
 	return res
 }
@@ -543,7 +543,7 @@ func (d *Document) BeginForm(bbox Rect) (*FormContent, error) {
 	if err := d.editCheck(d.newest); err != nil {
 		return nil, err
 	}
-	if !bbox.IsFinite() || bbox.IsEmpty() {
+	if !bbox.IsFinite() || rectNoArea(bbox) {
 		return nil, argErr("a form needs a finite bounding box with an area")
 	}
 	h := &docHost{d: d}
@@ -569,22 +569,22 @@ func (f *FormContent) SetTransparencyGroup(isolated, knockout bool) {
 // formStream builds the form's stream from what was drawn.
 func (f *FormContent) formStream() *Stream {
 	d := NewDict()
-	d.Set("Type", Name("XObject"))
-	d.Set("Subtype", Name("Form"))
-	d.Set("FormType", Int(1))
-	d.Set("BBox", NewArray(numObject(f.bbox.Left), numObject(f.bbox.Bottom), numObject(f.bbox.Right), numObject(f.bbox.Top)))
-	d.Set("Resources", f.resourceDict())
+	d.set("Type", Name("XObject"))
+	d.set("Subtype", Name("Form"))
+	d.set("FormType", Int(1))
+	d.set("BBox", NewArray(numObject(f.bbox.X0), numObject(f.bbox.Y0), numObject(f.bbox.X1), numObject(f.bbox.Y1)))
+	d.set("Resources", f.resourceDict())
 	if f.group {
 		g := NewDict()
-		g.Set("Type", Name("Group"))
-		g.Set("S", Name("Transparency"))
+		g.set("Type", Name("Group"))
+		g.set("S", Name("Transparency"))
 		if f.isolated {
-			g.Set("I", Bool(true))
+			g.set("I", Bool(true))
 		}
 		if f.knockout {
-			g.Set("K", Bool(true))
+			g.set("K", Bool(true))
 		}
-		d.Set("Group", g)
+		d.set("Group", g)
 	}
 	st := NewStream(d, nil)
 	st.data, st.mem = append([]byte(nil), f.w.buf...), true
@@ -598,7 +598,7 @@ func (f *FormContent) Commit() (*FormXObject, error) {
 		if f.err != nil {
 			return nil, f.err
 		}
-		return nil, editErr("the content builder is closed")
+		return nil, builderErr("the content builder is closed")
 	}
 	if f.err != nil {
 		f.done = true
@@ -715,15 +715,15 @@ func (b *ContentBuilder) SetSoftMask(form *FormXObject, kind SoftMaskKind) {
 		return
 	}
 	m := NewDict()
-	m.Set("Type", Name("Mask"))
+	m.set("Type", Name("Mask"))
 	if kind == MaskAlpha {
-		m.Set("S", Name("Alpha"))
+		m.set("S", Name("Alpha"))
 	} else {
-		m.Set("S", Name("Luminosity"))
+		m.set("S", Name("Luminosity"))
 	}
-	m.Set("G", form.ref)
+	m.set("G", form.ref)
 	d := NewDict()
-	d.Set("SMask", m)
+	d.set("SMask", m)
 	b.useGState(fmt.Sprintf("SMask:%d:%d:%d", form.ref.Number, form.ref.Generation, int(kind)), d)
 }
 
@@ -733,6 +733,6 @@ func (b *ContentBuilder) ClearSoftMask() {
 		return
 	}
 	d := NewDict()
-	d.Set("SMask", Name("None"))
+	d.set("SMask", Name("None"))
 	b.useGState("SMask:None", d)
 }

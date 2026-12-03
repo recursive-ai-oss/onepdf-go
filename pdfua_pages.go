@@ -127,7 +127,7 @@ func (c *uaChecker) checkPageContent(p *Page) {
 				e.artifact = tag == "Artifact"
 				if props != nil && props.Has("MCID") && !e.artifact {
 					e.tagged = true
-					mcids[int(props.Int("MCID", -1))] = true
+					mcids[int(props.IntOr("MCID", -1))] = true
 					if artifacts > 0 && !nested {
 						nested = true
 						c.add("01", clause, "tagged content is nested inside an artifact on this page", p.dict.Ref().Number, p.index)
@@ -361,7 +361,7 @@ func (c *uaChecker) checkFont(f *Dict, page int) {
 	case Name:
 		if st == "Type0" {
 			if string(enc) != "Identity-H" && string(enc) != "Identity-V" {
-				o, _ := cid.Dict("CIDSystemInfo").String("Ordering")
+				o, _ := cid.Dict("CIDSystemInfo").Text("Ordering")
 				ok = uaCJKOrderings[o.Text()]
 			} else {
 				ok = false

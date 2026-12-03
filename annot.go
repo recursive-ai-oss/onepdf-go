@@ -131,8 +131,8 @@ func (p *Page) readAnnots() []*Annotation {
 				a.Color = append(a.Color, c.Real(k, 0))
 			}
 		}
-		a.Flags = int(e.Int("F", 0))
-		if s, ok := e.String("M"); ok {
+		a.Flags = int(e.IntOr("F", 0))
+		if s, ok := e.Text("M"); ok {
 			a.Modified, _ = ParseDate(s.Text())
 		}
 		if q := e.Array("QuadPoints"); q != nil {

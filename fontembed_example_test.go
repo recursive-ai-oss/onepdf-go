@@ -151,12 +151,12 @@ func ExampleSystemFontProvider() {
 	// true 0
 }
 
-func ExampleUseSystemFonts() {
-	fmt.Println(onepdf.SystemFontsEnabled()) // off: output does not depend on the machine
-	onepdf.UseSystemFonts(true)
-	fmt.Println(onepdf.SystemFontsEnabled(), onepdf.DefaultFontProvider() != nil)
-	onepdf.UseSystemFonts(false)
+func ExampleWithSystemFonts() {
+	plain, _ := onepdf.OpenBytes(examplePDF())
+	fmt.Println(plain.SystemFonts()) // off: output does not depend on the machine
+	withSystem, _ := onepdf.OpenBytes(examplePDF(), onepdf.WithSystemFonts())
+	fmt.Println(withSystem.SystemFonts())
 	// Output:
 	// false
-	// true true
+	// true
 }

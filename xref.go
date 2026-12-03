@@ -149,7 +149,7 @@ func (d *Document) readStructure() error {
 	}
 	d.objects = highest + 1
 	trailer := d.sections[d.newest].trailer
-	if sz := trailer.Int("Size", 0); sz > int64(d.objects) && sz <= int64(1<<31) {
+	if sz := trailer.IntOr("Size", 0); sz > int64(d.objects) && sz <= int64(1<<31) {
 		d.objects = int(sz)
 	}
 	if lim := d.limits.MaxObjects; lim > 0 && d.objects > lim {
@@ -180,7 +180,7 @@ func (d *Document) mergedTrailer(newest *Dict) *Dict {
 	}
 	m := &Dict{doc: d, rev: d.newest}
 	for k, v := range newest.All() {
-		m.Set(k, v)
+		m.set(k, v)
 	}
 	for _, k := range []string{"Root", "Info", "ID", "Encrypt"} {
 		if m.Has(k) {
@@ -188,7 +188,7 @@ func (d *Document) mergedTrailer(newest *Dict) *Dict {
 		}
 		for i := len(d.sections) - 2; i >= 0; i-- {
 			if v := d.sections[i].trailer.Raw(k); v != nil {
-				m.Set(k, v)
+				m.set(k, v)
 				break
 			}
 		}

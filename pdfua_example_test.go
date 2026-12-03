@@ -35,9 +35,9 @@ func ExampleDocument_CheckPDFUA() {
 // the caller supplies it.
 func ExampleDocument_PreparePDFUA() {
 	doc := openUA("lang-missing", onepdf.WithEditing())
-	left, _ := doc.PreparePDFUA(onepdf.PDFUAOptions{})
+	left, _ := doc.PreparePDFUA()
 	fmt.Println("without a language:", len(left), "left,", left[0].Clause)
-	left, _ = doc.PreparePDFUA(onepdf.PDFUAOptions{Language: "en-US"})
+	left, _ = doc.PreparePDFUA(onepdf.WithPDFUALanguage("en-US"))
 	fmt.Println("with one:", len(left), "left")
 	// Output:
 	// without a language: 1 left, 7.2
@@ -48,14 +48,14 @@ func ExampleDocument_PreparePDFUA() {
 func ExampleWithPDFUA() {
 	var out bytes.Buffer
 	doc := openUA("clerical", onepdf.WithEditing())
-	if err := doc.Save(&out, onepdf.WithPDFUA(onepdf.PDFUAOptions{Language: "fr"})); err != nil {
+	if err := doc.Save(&out, onepdf.WithPDFUA(onepdf.WithPDFUALanguage("fr"))); err != nil {
 		log.Fatal(err)
 	}
 	fmt.Println(string(out.Bytes()[:8]))
 
 	var refused bytes.Buffer
 	bad := openUA("untagged", onepdf.WithEditing())
-	err := bad.Save(&refused, onepdf.WithPDFUA(onepdf.PDFUAOptions{}))
+	err := bad.Save(&refused, onepdf.WithPDFUA())
 	fmt.Println(err != nil, refused.Len())
 	// Output:
 	// %PDF-1.7

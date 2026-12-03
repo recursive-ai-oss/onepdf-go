@@ -137,11 +137,11 @@ func buildUpdate(ctx context.Context, doc *onepdf.Document, kind sigKind, cfg *s
 			return nil, refuse(ReasonBadField, "signature field %q is already signed", name)
 		}
 	} else {
-		if doc.NumPages() == 0 {
+		if doc.PageCount() == 0 {
 			return nil, refuse(ReasonNoPage, "a new signature field needs a page and the document has none")
 		}
-		if cfg.page < 0 || cfg.page >= doc.NumPages() {
-			return nil, argument("page index %d is outside the document's %d pages", cfg.page, doc.NumPages())
+		if cfg.page < 0 || cfg.page >= doc.PageCount() {
+			return nil, argument("page index %d is outside the document's %d pages", cfg.page, doc.PageCount())
 		}
 		var err error
 		if page, err = doc.Page(cfg.page); err != nil {
@@ -151,11 +151,11 @@ func buildUpdate(ctx context.Context, doc *onepdf.Document, kind sigKind, cfg *s
 	var rect onepdf.Rect
 	visible := false
 	if cfg.rect != nil {
-		rect = onepdf.NewRect(cfg.rect.Left, cfg.rect.Bottom, cfg.rect.Right, cfg.rect.Top)
-		if bad(rect.Left) || bad(rect.Bottom) || bad(rect.Right) || bad(rect.Top) {
+		rect = onepdf.NewRect(cfg.rect.X0, cfg.rect.Y0, cfg.rect.X1, cfg.rect.Y1)
+		if bad(rect.X0) || bad(rect.Y0) || bad(rect.X1) || bad(rect.Y1) {
 			return nil, argument("the signature rectangle is not finite")
 		}
-		visible = rect.Right > rect.Left && rect.Top > rect.Bottom
+		visible = rect.X1 > rect.X0 && rect.Y1 > rect.Y0
 	}
 	var img *imageInfo
 	if cfg.appearance != nil && !cfg.appearance.Image.IsZero() {
@@ -232,20 +232,20 @@ func buildUpdate(ctx context.Context, doc *onepdf.Document, kind sigKind, cfg *s
 
 	var widget *onepdf.Dict
 	if old != nil {
-		widget = old.Dict
-		if len(old.Widgets) > 0 {
-			widget = old.Widgets[0]
+		widget = old.Dict()
+		if len(old.Widgets()) > 0 {
+			widget = old.Widgets()[0]
 		}
-		if err := old.Dict.Put("V", sigRef); err != nil {
+		if err := old.Dict().Set("V", sigRef); err != nil {
 			return nil, err
 		}
 		if lock != nil {
-			if err := old.Dict.Put("Lock", lock); err != nil {
+			if err := old.Dict().Set("Lock", lock); err != nil {
 				return nil, err
 			}
 		}
 		if cfg.rect != nil {
-			if err := widget.Put("Rect", rectArray(rect)); err != nil {
+			if err := widget.Set("Rect", rectArray(rect)); err != nil {
 				return nil, err
 			}
 		}
@@ -312,16 +312,16 @@ func buildUpdate(ctx context.Context, doc *onepdf.Document, kind sigKind, cfg *s
 		perms := cat.Dict("Perms")
 		if perms == nil {
 			perms = onepdf.NewDict()
-			if err := cat.Put("Perms", perms); err != nil {
+			if err := cat.Set("Perms", perms); err != nil {
 				return nil, err
 			}
 			perms = cat.Dict("Perms")
 		}
-		if err := perms.Put("DocMDP", sigRef); err != nil {
+		if err := perms.Set("DocMDP", sigRef); err != nil {
 			return nil, err
 		}
 	}
-	if len(existing) == 0 && strings.HasPrefix(subFilter, "ETSI.") && versionBelow2(doc.Version()) {
+	if len(existing) == 0 && strings.HasPrefix(subFilter, "ETSI.") && versionBelow2(doc.Version().String()) {
 		if err := declareESIC(cat, kind); err != nil {
 			return nil, err
 		}
@@ -399,7 +399,7 @@ func lockDict(l *FieldLock) *onepdf.Dict {
 }
 
 func rectArray(r onepdf.Rect) *onepdf.Array {
-	return onepdf.NewArray(onepdf.Real(r.Left), onepdf.Real(r.Bottom), onepdf.Real(r.Right), onepdf.Real(r.Top))
+	return onepdf.NewArray(onepdf.Real(r.X0), onepdf.Real(r.Y0), onepdf.Real(r.X1), onepdf.Real(r.Y1))
 }
 
 func rectOf(d *onepdf.Dict) onepdf.Rect {
@@ -412,7 +412,7 @@ func rectOf(d *onepdf.Dict) onepdf.Rect {
 
 func widgetVisible(d *onepdf.Dict) bool {
 	r := rectOf(d)
-	return r.Right > r.Left && r.Top > r.Bottom
+	return r.X1 > r.X0 && r.Y1 > r.Y0
 }
 
 func asDict(doc *onepdf.Document, r onepdf.Ref) (*onepdf.Dict, error) {
@@ -432,9 +432,9 @@ func asDict(doc *onepdf.Document, r onepdf.Ref) (*onepdf.Dict, error) {
 // appendTo appends v to the array under key of d, creating the array when it is absent.
 func appendTo(d *onepdf.Dict, key string, v onepdf.Object) error {
 	if a := d.Array(key); a != nil {
-		return a.Add(v)
+		return a.Append(v)
 	}
-	return d.Put(key, onepdf.NewArray(v))
+	return d.Set(key, onepdf.NewArray(v))
 }
 
 // addToForm puts the field in the AcroForm, creating the form when the catalog has none.
@@ -444,7 +444,7 @@ func addToForm(doc *onepdf.Document, field onepdf.Ref) error {
 	if af == nil {
 		af = onepdf.NewDict()
 		af.Set("Fields", onepdf.NewArray(field))
-		return cat.Put("AcroForm", af)
+		return cat.Set("AcroForm", af)
 	}
 	return appendTo(af, "Fields", field)
 }
@@ -455,8 +455,8 @@ func setSigFlags(doc *onepdf.Document) error {
 	if af == nil {
 		return nil
 	}
-	if f := af.Int("SigFlags", 0); f&3 != 3 {
-		return af.Put("SigFlags", onepdf.Int(f|3))
+	if f := af.IntOr("SigFlags", 0); f&3 != 3 {
+		return af.Set("SigFlags", onepdf.Int(f|3))
 	}
 	return nil
 }
@@ -467,7 +467,7 @@ func declareESIC(cat *onepdf.Dict, kind sigKind) error {
 	ext := cat.Dict("Extensions")
 	if ext == nil {
 		ext = onepdf.NewDict()
-		if err := cat.Put("Extensions", ext); err != nil {
+		if err := cat.Set("Extensions", ext); err != nil {
 			return err
 		}
 		ext = cat.Dict("Extensions")
@@ -482,7 +482,7 @@ func declareESIC(cat *onepdf.Dict, kind sigKind) error {
 		level = 1
 	}
 	d.Set("ExtensionLevel", onepdf.Int(level))
-	return ext.Put("ESIC", d)
+	return ext.Set("ESIC", d)
 }
 
 // locateHole finds the /ByteRange and /Contents placeholders in the update, patches the byte range and

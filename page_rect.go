@@ -1,16 +1,17 @@
 package onepdf
 
-import "math"
+import (
+	"math"
 
-// Rect is a rectangle in default user space units (ISO 32000-2 7.9.5):
-// Left <= Right and Bottom <= Top once built with NewRect. The zero Rect is
-// the empty rectangle at the origin.
-type Rect struct {
-	Left, Bottom, Right, Top float64
-}
+	"recursiveai.org/go/onepdf/device"
+)
 
-// Unbounded is the rectangle that covers the whole plane. It is not finite.
-var Unbounded = Rect{math.Inf(-1), math.Inf(-1), math.Inf(1), math.Inf(1)}
+// Rect is a rectangle in default user space units (ISO 32000-2 7.9.5), the
+// device package's type: X0, Y0 is the lower left corner and X1, Y1 the upper
+// right, in the order of the PDF rectangle array [llx lly urx ury]. Page boxes,
+// annotation rectangles and every other rectangle of the API use it. Build a
+// normalised one with NewRect.
+type Rect = device.Rect
 
 // NewRect builds the rectangle with the two given diagonally opposite
 // corners, in any of the four orders PDF allows (ISO 32000-2 7.9.5).
@@ -21,57 +22,20 @@ func NewRect(x0, y0, x1, y1 float64) Rect {
 	if y0 > y1 {
 		y0, y1 = y1, y0
 	}
-	return Rect{x0, y0, x1, y1}
+	return Rect{X0: x0, Y0: y0, X1: x1, Y1: y1}
 }
 
-// Width is Right - Left.
-func (r Rect) Width() float64 { return r.Right - r.Left }
+// rectNoArea reports whether r has zero or negative width or height.
+func rectNoArea(r Rect) bool { return !(r.X1 > r.X0) || !(r.Y1 > r.Y0) }
 
-// Height is Top - Bottom.
-func (r Rect) Height() float64 { return r.Top - r.Bottom }
-
-// IsEmpty reports whether the rectangle has no area: zero or negative width or height.
-func (r Rect) IsEmpty() bool { return !(r.Right > r.Left) || !(r.Top > r.Bottom) }
-
-// IsFinite reports whether every edge is a finite number.
-func (r Rect) IsFinite() bool {
-	for _, v := range [...]float64{r.Left, r.Bottom, r.Right, r.Top} {
-		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return false
-		}
-	}
-	return true
-}
-
-// Intersect returns the overlap of r and s. ok is false when they share no
-// area; rectangles that only touch along an edge do not overlap.
-func (r Rect) Intersect(s Rect) (o Rect, ok bool) {
-	o = Rect{math.Max(r.Left, s.Left), math.Max(r.Bottom, s.Bottom), math.Min(r.Right, s.Right), math.Min(r.Top, s.Top)}
-	if !(o.Right > o.Left) || !(o.Top > o.Bottom) {
+// rectOverlap returns the overlap of r and s; ok is false when they share no
+// area (rectangles that only touch along an edge do not overlap).
+func rectOverlap(r, s Rect) (o Rect, ok bool) {
+	o = Rect{X0: math.Max(r.X0, s.X0), Y0: math.Max(r.Y0, s.Y0), X1: math.Min(r.X1, s.X1), Y1: math.Min(r.Y1, s.Y1)}
+	if rectNoArea(o) {
 		return Rect{}, false
 	}
 	return o, true
-}
-
-// Intersects reports whether r and s share area.
-func (r Rect) Intersects(s Rect) bool {
-	_, ok := r.Intersect(s)
-	return ok
-}
-
-// Union returns the smallest rectangle that contains r and s.
-func (r Rect) Union(s Rect) Rect {
-	return Rect{math.Min(r.Left, s.Left), math.Min(r.Bottom, s.Bottom), math.Max(r.Right, s.Right), math.Max(r.Top, s.Top)}
-}
-
-// Inflate grows the rectangle by d on every side; a negative d shrinks it.
-func (r Rect) Inflate(d float64) Rect {
-	return Rect{r.Left - d, r.Bottom - d, r.Right + d, r.Top + d}
-}
-
-// Contains reports whether the point lies inside the rectangle or on its edge.
-func (r Rect) Contains(x, y float64) bool {
-	return x >= r.Left && x <= r.Right && y >= r.Bottom && y <= r.Top
 }
 
 // rectFrom reads a four-number array as a normalised rectangle. It fails for

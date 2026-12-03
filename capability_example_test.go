@@ -48,7 +48,7 @@ func ExampleAnnotation_GenerateAppearance() {
 		fmt.Println(err)
 		return
 	}
-	fmt.Println(ap.Rect.Left, ap.Rect.Bottom, ap.Rect.Right, ap.Rect.Top)
+	fmt.Println(ap.Rect.X0, ap.Rect.Y0, ap.Rect.X1, ap.Rect.Y1)
 	fmt.Println(ap.Dict.Name("Subtype"))
 	fmt.Println(len(ap.Content) > 0)
 	// Output:

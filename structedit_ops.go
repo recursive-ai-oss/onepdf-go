@@ -122,15 +122,15 @@ func (t *StructTree) writeK(parent *StructElem) error {
 	}
 	switch len(list) {
 	case 0:
-		return d.Remove("K")
+		return d.Delete("K")
 	case 1:
-		return d.Put("K", val(list[0].it))
+		return d.Set("K", val(list[0].it))
 	}
 	arr := NewArray()
 	for _, c := range list {
-		arr.Append(val(c.it))
+		arr.push(val(c.it))
 	}
-	return d.Put("K", arr)
+	return d.Set("K", arr)
 }
 
 // effPage is the page the integer content entries of parent are on.
@@ -142,7 +142,7 @@ func effPage(parent *StructElem) int {
 }
 
 func (t *StructTree) pageRef(i int) (Ref, bool) {
-	if i < 0 || i >= t.doc.NumPages() {
+	if i < 0 || i >= t.doc.numPages() {
 		return Ref{}, false
 	}
 	p, err := t.doc.Page(i)
@@ -162,13 +162,13 @@ func (t *StructTree) place(it *structItem) error {
 	case StructElement:
 		e := it.elem
 		e.Parent = parent
-		if err := e.Dict.Put("P", t.refOf(parent)); err != nil {
+		if err := e.Dict.Set("P", t.refOf(parent)); err != nil {
 			return err
 		}
 		// An element with no /Pg of its own reads the page of whatever it sits under; fix it first.
 		if !e.Dict.Has("Pg") && e.Page >= 0 {
 			if r, ok := t.pageRef(e.Page); ok {
-				if err := e.Dict.Put("Pg", r); err != nil {
+				if err := e.Dict.Set("Pg", r); err != nil {
 					return err
 				}
 			}
@@ -181,9 +181,9 @@ func (t *StructTree) place(it *structItem) error {
 				return nil
 			}
 			m := NewDict()
-			m.Set("Type", Name("MCR"))
-			m.Set("Pg", r)
-			m.Set("MCID", Int(it.mcid))
+			m.set("Type", Name("MCR"))
+			m.set("Pg", r)
+			m.set("MCID", Int(it.mcid))
 			it.raw = m
 		}
 	}
@@ -361,7 +361,7 @@ func (t *StructTree) artifactize(its []*structItem) error {
 				return err
 			}
 			if it.obj != nil {
-				if err := it.obj.Remove("StructParent"); err != nil {
+				if err := it.obj.Delete("StructParent"); err != nil {
 					return err
 				}
 			}
@@ -369,7 +369,7 @@ func (t *StructTree) artifactize(its []*structItem) error {
 	}
 	artifact := func(tag string, props *Dict, named string) tagMCAction {
 		if props != nil {
-			if m := props.Int("MCID", -1); m >= 0 {
+			if m := props.IntOr("MCID", -1); m >= 0 {
 				return tagMCAction{kind: tagMCArtifact}
 			}
 		}
@@ -383,7 +383,7 @@ func (t *StructTree) artifactize(its []*structItem) error {
 		}
 		decide := func(tag string, props *Dict, named string) tagMCAction {
 			if props != nil {
-				if m := int(props.Int("MCID", -1)); m >= 0 && set[m] {
+				if m := int(props.IntOr("MCID", -1)); m >= 0 && set[m] {
 					return artifact(tag, props, named)
 				}
 			}
@@ -397,7 +397,7 @@ func (t *StructTree) artifactize(its []*structItem) error {
 		set := set
 		decide := func(tag string, props *Dict, named string) tagMCAction {
 			if props != nil {
-				if m := int(props.Int("MCID", -1)); m >= 0 && set[m] {
+				if m := int(props.IntOr("MCID", -1)); m >= 0 && set[m] {
 					return artifact(tag, props, named)
 				}
 			}
@@ -436,9 +436,9 @@ func (t *StructTree) wrap(parent *StructElem, typ string, first, count int) (*St
 	}
 	d := t.doc
 	nd := NewDict()
-	nd.Set("Type", Name("StructElem"))
-	nd.Set("S", Name(typ))
-	nd.Set("P", t.refOf(parent))
+	nd.set("Type", Name("StructElem"))
+	nd.set("S", Name(typ))
+	nd.set("P", t.refOf(parent))
 	page := -1
 	if parent != nil && parent.Dict.Has("Pg") {
 		page = parent.Page
@@ -451,7 +451,7 @@ func (t *StructTree) wrap(parent *StructElem, typ string, first, count int) (*St
 		}
 	}
 	if r, ok := t.pageRef(page); ok {
-		nd.Set("Pg", r)
+		nd.set("Pg", r)
 	}
 	ref, err := d.AddObject(nd)
 	if err != nil {
@@ -517,14 +517,14 @@ func (t *StructTree) insertChild(parent *StructElem, typ string, index int) (*St
 		return nil, argErr("the index is outside the children, or the type is empty")
 	}
 	nd := NewDict()
-	nd.Set("Type", Name("StructElem"))
-	nd.Set("S", Name(typ))
-	nd.Set("P", t.refOf(parent))
+	nd.set("Type", Name("StructElem"))
+	nd.set("S", Name(typ))
+	nd.set("P", t.refOf(parent))
 	page := -1
 	if parent != nil && parent.Dict.Has("Pg") {
 		page = parent.Page
 		if r, ok := t.pageRef(page); ok {
-			nd.Set("Pg", r)
+			nd.set("Pg", r)
 		}
 	}
 	d := t.doc

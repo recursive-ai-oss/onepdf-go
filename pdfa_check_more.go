@@ -113,7 +113,7 @@ func (c *pdfaCheck) cmapChecks(s *Stream, num int) {
 	if cm == nil {
 		return
 	}
-	if want := int(s.dict.Int("WMode", 0)); cm.WMode != want {
+	if want := int(s.dict.IntOr("WMode", 0)); cm.WMode != want {
 		c.add("6.2.11.3.3", "wmode", num, "the embedded CMap program has WMode %d but its dictionary has %d", cm.WMode, want)
 	}
 	for n := 1; n <= 4; n++ {
@@ -198,7 +198,7 @@ func (c *pdfaCheck) trueTypeCMaps(f, desc *Dict, num int) {
 	if err != nil || len(tt.CMaps()) == 0 {
 		return
 	}
-	flags := desc.Int("Flags", 0)
+	flags := desc.IntOr("Flags", 0)
 	has := func(p, e int) bool { return tt.FindCMap(p, e) != nil }
 	switch {
 	case flags&4 != 0 && flags&32 == 0:
@@ -245,7 +245,7 @@ func (d *Document) ttSimpleWidths(f *Dict, shown func(int) bool) (widthFix, bool
 		return widthFix{}, false
 	}
 	tt := sf.prog.tt
-	first := int(f.Int("FirstChar", 0))
+	first := int(f.IntOr("FirstChar", 0))
 	n := w.Len()
 	if n > 256 {
 		n = 256
@@ -336,11 +336,11 @@ func (d *Document) cidWidths(f *Dict, shown func(int) bool) (widthFix, bool) {
 				if v, ok := fixes[c]; ok && v[1] <= limit {
 					w = v[0]
 				}
-				out.Add(Int(c))
-				out.Add(NewArray(numObject(w)))
+				out.Append(Int(c))
+				out.Append(NewArray(numObject(w)))
 			}
 		}
-		return cid.Put("W", out)
+		return cid.Set("W", out)
 	}}, true
 }
 
@@ -367,7 +367,7 @@ func (d *Document) type3Widths(f *Dict, shown func(int) bool) (widthFix, bool) {
 			code++
 		}
 	}
-	first := int(f.Int("FirstChar", 0))
+	first := int(f.IntOr("FirstChar", 0))
 	fixes := map[int][2]float64{}
 	maxd := 0.0
 	for i := 0; i < w.Len(); i++ {

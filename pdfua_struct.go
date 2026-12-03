@@ -70,7 +70,7 @@ func (c *uaChecker) stdType(e *StructElem) string {
 }
 
 func (c *uaChecker) elemNS(e *StructElem) string {
-	s, _ := e.Dict.Dict("NS").String("NS")
+	s, _ := e.Dict.Dict("NS").Text("NS")
 	return s.Text()
 }
 

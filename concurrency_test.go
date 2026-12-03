@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+
+	"recursiveai.org/go/onepdf/device"
 )
 
 // concurrentFixture is a document with text, vector art, a Flate image and a
@@ -16,7 +18,7 @@ func concurrentFixture(t testing.TB, pages int) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	font, err := doc.AddStandardFont("Helvetica")
+	font, err := doc.AddStandardFont(FontHelvetica)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +42,7 @@ func concurrentFixture(t testing.TB, pages int) []byte {
 		pc.DrawText(fmt.Sprintf("Page number %d of the fixture", i+1), 20, 250)
 		pc.DrawText("second line of text", 20, 230)
 		pc.Rectangle(20, 20, 100, 50)
-		pc.Fill()
+		pc.Fill(device.NonZero)
 		pc.DrawImage(img, 150, 20, 64, 64)
 		if err := pc.Commit(); err != nil {
 			t.Fatal(err)

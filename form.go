@@ -52,19 +52,12 @@ type AcroForm struct {
 // makes inheritable (/FT, /Ff, /V, /DV, /Opt, /MaxLen) are already resolved
 // through the ancestors.
 type Field struct {
-	// Dict is the field dictionary.
-	Dict *Dict
-	// Parent is the enclosing field, or nil for a top-level field.
-	Parent *Field
-	// Children are the sub-fields: kid dictionaries that have a partial name.
-	Children []*Field
-	// Widgets are the widget annotations of the field: the unnamed kids, or the
-	// field's own dictionary when it is merged with its widget.
-	Widgets []*Dict
-	// PartialName is /T as text; "" when the field has none.
-	PartialName string
-	// FullName joins the partial names from the top with dots (ISO 32000-2 12.7.4.2).
-	FullName string
+	dict     *Dict
+	parent   *Field
+	children []*Field
+	widgets  []*Dict
+	partial  string
+	fullName string
 
 	kind   FieldKind
 	flags  int64
@@ -76,7 +69,31 @@ type Field struct {
 	form        *AcroForm
 }
 
-// Form returns the document's AcroForm, or nil when the catalog has none.
+// Dict returns the field dictionary.
+func (f *Field) Dict() *Dict { return f.dict }
+
+// Parent returns the enclosing field, or nil for a top-level field.
+func (f *Field) Parent() *Field { return f.parent }
+
+// Children returns the sub-fields: kid dictionaries that have a partial name. The slice is the
+// field's own; do not modify it.
+func (f *Field) Children() []*Field { return f.children }
+
+// Widgets returns the widget annotations of the field: the unnamed kids, or the field's own
+// dictionary when it is merged with its widget. The slice is the field's own; do not modify it.
+func (f *Field) Widgets() []*Dict { return f.widgets }
+
+// Name returns the partial name, /T as text; "" when the field has none.
+func (f *Field) Name() string { return f.partial }
+
+// FullName joins the partial names from the top with dots (ISO 32000-2 12.7.4.2).
+func (f *Field) FullName() string { return f.fullName }
+
+// Form returns the document's AcroForm, or nil when the catalog has none. A nil *AcroForm is safe
+// to use: Fields, All, Terminal and Find report nothing, and every call that names a field, Fill
+// included, returns an error that matches ErrForm (FormUnknownField) and changes nothing. So a
+// program can write doc.Form().Fill(values) without checking for a form first and still learn
+// that there was none.
 // The field tree is read with an explicit stack; a /Kids loop or a node
 // reached twice is read once, and at most Limits.MaxObjects fields are read.
 func (d *Document) Form() *AcroForm {
@@ -135,22 +152,22 @@ func (f *AcroForm) read() {
 		if fr.parent == nil {
 			f.fields = append(f.fields, fld)
 		} else {
-			fr.parent.Children = append(fr.parent.Children, fld)
+			fr.parent.children = append(fr.parent.children, fld)
 		}
 		f.all = append(f.all, fld)
-		if _, dup := f.byName[fld.FullName]; !dup {
-			f.byName[fld.FullName] = fld
+		if _, dup := f.byName[fld.fullName]; !dup {
+			f.byName[fld.fullName] = fld
 		}
 		var kidDicts []*Dict
 		if kids := dict.Array("Kids"); kids != nil {
 			kidDicts = collect(kids, true)
 			for i := 0; i < kids.Len(); i++ {
 				if k, ok := kids.Get(i).(*Dict); ok && !k.Has("T") {
-					fld.Widgets = append(fld.Widgets, k)
+					fld.widgets = append(fld.widgets, k)
 				}
 			}
 		} else if t, _ := dict.Name("Subtype"); t == "Widget" {
-			fld.Widgets = []*Dict{dict}
+			fld.widgets = []*Dict{dict}
 		}
 		if len(kidDicts) > 0 {
 			stack = append(stack, frame{fld, kidDicts, 0})
@@ -159,17 +176,17 @@ func (f *AcroForm) read() {
 }
 
 func (f *AcroForm) newField(dict *Dict, parent *Field) *Field {
-	fl := &Field{Dict: dict, Parent: parent, form: f}
+	fl := &Field{dict: dict, parent: parent, form: f}
 	if s, ok := textOf(dict.Get("T")); ok {
-		fl.PartialName = s
+		fl.partial = s
 	}
 	switch {
-	case parent == nil || parent.FullName == "":
-		fl.FullName = fl.PartialName
-	case fl.PartialName == "":
-		fl.FullName = parent.FullName
+	case parent == nil || parent.fullName == "":
+		fl.fullName = fl.partial
+	case fl.partial == "":
+		fl.fullName = parent.fullName
 	default:
-		fl.FullName = parent.FullName + "." + fl.PartialName
+		fl.fullName = parent.fullName + "." + fl.partial
 	}
 	ft := FieldUnknown
 	var ftName Name
@@ -181,7 +198,7 @@ func (f *AcroForm) newField(dict *Dict, parent *Field) *Field {
 		ftName = n
 	}
 	if dict.Has("Ff") {
-		fl.flags = dict.Int("Ff", 0)
+		fl.flags = dict.IntOr("Ff", 0)
 	}
 	if dict.Has("V") {
 		fl.v = dict.Get("V")
@@ -227,10 +244,10 @@ func (fl *Field) ftName() Name { return fl.ftNameStore }
 func (f *AcroForm) Dict() *Dict { return f.dict }
 
 // NeedAppearances reports /NeedAppearances: the file asks readers to rebuild field appearances.
-func (f *AcroForm) NeedAppearances() bool { return f.dict.Bool("NeedAppearances", false) }
+func (f *AcroForm) NeedAppearances() bool { return f.dict.BoolOr("NeedAppearances", false) }
 
 // SignatureFlags returns /SigFlags: bit 1 says the file has signatures, bit 2 that it is append-only.
-func (f *AcroForm) SignatureFlags() int { return int(f.dict.Int("SigFlags", 0)) }
+func (f *AcroForm) SignatureFlags() int { return int(f.dict.IntOr("SigFlags", 0)) }
 
 // HasXFA reports whether the form has an /XFA entry. The XFA data is never rendered or run.
 func (f *AcroForm) HasXFA() bool {
@@ -267,11 +284,19 @@ func (f *AcroForm) XFA() ([]byte, error) {
 }
 
 // Fields returns the top-level fields; each holds its Children.
-func (f *AcroForm) Fields() []*Field { return f.fields }
+func (f *AcroForm) Fields() []*Field {
+	if f == nil {
+		return nil
+	}
+	return f.fields
+}
 
 // All iterates over every field, parents before their children, in tree order.
 func (f *AcroForm) All() iter.Seq[*Field] {
 	return func(yield func(*Field) bool) {
+		if f == nil {
+			return
+		}
 		for _, fl := range f.all {
 			if !yield(fl) {
 				return
@@ -283,8 +308,11 @@ func (f *AcroForm) All() iter.Seq[*Field] {
 // Terminal iterates over the fields that have no sub-fields: the ones that hold values.
 func (f *AcroForm) Terminal() iter.Seq[*Field] {
 	return func(yield func(*Field) bool) {
+		if f == nil {
+			return
+		}
 		for _, fl := range f.all {
-			if len(fl.Children) == 0 && !yield(fl) {
+			if len(fl.children) == 0 && !yield(fl) {
 				return
 			}
 		}
@@ -292,7 +320,12 @@ func (f *AcroForm) Terminal() iter.Seq[*Field] {
 }
 
 // Find returns the field with the fully qualified name, or nil.
-func (f *AcroForm) Find(fullName string) *Field { return f.byName[fullName] }
+func (f *AcroForm) Find(fullName string) *Field {
+	if f == nil {
+		return nil
+	}
+	return f.byName[fullName]
+}
 
 // Kind returns the field's type.
 func (fl *Field) Kind() FieldKind { return fl.kind }

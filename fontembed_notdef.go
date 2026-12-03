@@ -35,7 +35,7 @@ func ocGroupNames(pd Object) string {
 		}
 		return strings.Join(names, ", ")
 	}
-	if s, ok := d.String("Name"); ok {
+	if s, ok := d.Text("Name"); ok {
 		return decodeTextString(s)
 	}
 	return ""
@@ -549,19 +549,29 @@ type notdefConfig struct {
 }
 
 // NotdefOption configures [Document.RemoveNotdefText].
-type NotdefOption func(*notdefConfig)
+type NotdefOption interface {
+	applyNotdef(*notdefConfig)
+}
+
+type notdefOpt func(*notdefConfig)
+
+func (f notdefOpt) applyNotdef(c *notdefConfig) { f(c) }
 
 // WithNotdefScope sets the scope; the default is [NotdefInvisible].
-func WithNotdefScope(s NotdefScope) NotdefOption { return func(c *notdefConfig) { c.scope = s } }
+func WithNotdefScope(s NotdefScope) NotdefOption {
+	return notdefOpt(func(c *notdefConfig) { c.scope = s })
+}
 
 // WithNotdefDryRun reports what would be removed and changes nothing.
-func WithNotdefDryRun(on bool) NotdefOption { return func(c *notdefConfig) { c.dryRun = on } }
+func WithNotdefDryRun() NotdefOption {
+	return notdefOpt(func(c *notdefConfig) { c.dryRun = true })
+}
 
 // WithNotdefInclude limits removal to the runs the function accepts; the
 // others are kept with [NotdefKeptExcluded]. The function is called once per
 // run, before the scope is applied.
 func WithNotdefInclude(fn func(NotdefRun) bool) NotdefOption {
-	return func(c *notdefConfig) { c.include = fn }
+	return notdefOpt(func(c *notdefConfig) { c.include = fn })
 }
 
 // RemoveNotdefText takes the .notdef codes out of the text operators
@@ -581,7 +591,7 @@ func (d *Document) RemoveNotdefTextContext(ctx context.Context, opts ...NotdefOp
 	var cfg notdefConfig
 	for _, o := range opts {
 		if o != nil {
-			o(&cfg)
+			o.applyNotdef(&cfg)
 		}
 	}
 	if !cfg.dryRun && !d.Editable() {

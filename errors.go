@@ -24,6 +24,12 @@ var (
 	// ErrNotEditable means the call would change a document that was not opened with WithEditing, or an object
 	// that belongs to an earlier revision, or the call is one the document's state forbids.
 	ErrNotEditable = errors.New("onepdf: the document or object cannot be edited")
+	// ErrBuilderState means a content builder, streaming writer, page or structure element was used
+	// when its state forbids the call: after it was closed or finished, a restore with nothing saved,
+	// text drawn before a font was set, a page begun while another is open. It is a programming error
+	// in the caller's sequence of calls, not a property of the document, which is why it is not
+	// ErrNotEditable.
+	ErrBuilderState = errors.New("onepdf: the builder is not in a state that allows the call")
 	// ErrNoFontProvider means a call needed substitute fonts and no font provider is set, on the document or
 	// registered. The substitute faces are in the nested fonts module.
 	ErrNoFontProvider = errors.New("onepdf: no font provider")
@@ -88,6 +94,10 @@ func limitErr(name string, max int64) error { return &LimitError{Limit: name, Ma
 
 func argErr(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrArgument, sprintf(format, args...))
+}
+
+func builderErr(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrBuilderState, sprintf(format, args...))
 }
 
 func editErr(format string, args ...any) error {

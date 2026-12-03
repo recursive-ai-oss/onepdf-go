@@ -3,6 +3,8 @@ package onepdf
 import (
 	"fmt"
 	"math"
+
+	"recursiveai.org/go/onepdf/device"
 )
 
 // GradientColor is a colour in one of the device colour spaces, for the stops
@@ -36,7 +38,7 @@ func (c GradientColor) spaceName() Name {
 func (c GradientColor) array() *Array {
 	a := NewArray()
 	for i := 0; i < c.space; i++ {
-		a.Append(Real(roundContent(clamp01c(c.v[i]))))
+		a.push(Real(roundContent(clamp01c(c.v[i]))))
 	}
 	return a
 }
@@ -66,13 +68,19 @@ type Gradient struct {
 }
 
 // GradientOption changes how a gradient is made.
-type GradientOption func(*Gradient)
+type GradientOption interface {
+	applyGradient(*Gradient)
+}
 
-// GradientExtend says whether the end colours continue past the start and the
+type gradientOpt func(*Gradient)
+
+func (f gradientOpt) applyGradient(c *Gradient) { f(c) }
+
+// WithGradientExtend says whether the end colours continue past the start and the
 // end of the axis, or past the circles of a radial gradient. Both default to
 // true.
-func GradientExtend(start, end bool) GradientOption {
-	return func(g *Gradient) { g.extendStart, g.extendEnd = start, end }
+func WithGradientExtend(start, end bool) GradientOption {
+	return gradientOpt(func(g *Gradient) { g.extendStart, g.extendEnd = start, end })
 }
 
 // NewAxialGradient makes a gradient along the line from (x0, y0) to (x1, y1).
@@ -101,7 +109,7 @@ func newGradient(radial bool, coords []float64, stops []GradientStop, opts []Gra
 	g := &Gradient{radial: radial, coords: coords, stops: append([]GradientStop(nil), stops...), extendStart: true, extendEnd: true}
 	for _, o := range opts {
 		if o != nil {
-			o(g)
+			o.applyGradient(g)
 		}
 	}
 	if !contentFinite(coords...) {
@@ -144,11 +152,11 @@ func gradientFunction(stops []GradientStop) Object {
 	}
 	exp := func(a, b GradientColor) *Dict {
 		d := NewDict()
-		d.Set("FunctionType", Int(2))
-		d.Set("Domain", NewArray(Int(0), Int(1)))
-		d.Set("C0", a.array())
-		d.Set("C1", b.array())
-		d.Set("N", Int(1))
+		d.set("FunctionType", Int(2))
+		d.set("Domain", NewArray(Int(0), Int(1)))
+		d.set("C0", a.array())
+		d.set("C1", b.array())
+		d.set("N", Int(1))
 		return d
 	}
 	if len(list) == 2 {
@@ -160,21 +168,21 @@ func gradientFunction(stops []GradientStop) Object {
 			continue // a hard edge: the neighbours meet at the position
 		}
 		if fns.Len() > 0 {
-			bounds.Append(Real(roundContent(list[i].Position)))
+			bounds.push(Real(roundContent(list[i].Position)))
 		}
-		fns.Append(exp(list[i].Color, list[i+1].Color))
-		enc.Append(Int(0))
-		enc.Append(Int(1))
+		fns.push(exp(list[i].Color, list[i+1].Color))
+		enc.push(Int(0))
+		enc.push(Int(1))
 	}
 	if fns.Len() == 1 {
 		return fns.Get(0)
 	}
 	d := NewDict()
-	d.Set("FunctionType", Int(3))
-	d.Set("Domain", NewArray(Int(0), Int(1)))
-	d.Set("Functions", fns)
-	d.Set("Bounds", bounds)
-	d.Set("Encode", enc)
+	d.set("FunctionType", Int(3))
+	d.set("Domain", NewArray(Int(0), Int(1)))
+	d.set("Functions", fns)
+	d.set("Bounds", bounds)
+	d.set("Encode", enc)
 	return d
 }
 
@@ -182,18 +190,18 @@ func gradientFunction(stops []GradientStop) Object {
 func (g *Gradient) shading() *Dict {
 	d := NewDict()
 	if g.radial {
-		d.Set("ShadingType", Int(3))
+		d.set("ShadingType", Int(3))
 	} else {
-		d.Set("ShadingType", Int(2))
+		d.set("ShadingType", Int(2))
 	}
-	d.Set("ColorSpace", g.spaceNameVal)
+	d.set("ColorSpace", g.spaceNameVal)
 	c := NewArray()
 	for _, v := range g.coords {
-		c.Append(Real(roundContent(v)))
+		c.push(Real(roundContent(v)))
 	}
-	d.Set("Coords", c)
-	d.Set("Function", g.fn)
-	d.Set("Extend", NewArray(Bool(g.extendStart), Bool(g.extendEnd)))
+	d.set("Coords", c)
+	d.set("Function", g.fn)
+	d.set("Extend", NewArray(Bool(g.extendStart), Bool(g.extendEnd)))
 	return d
 }
 
@@ -221,7 +229,7 @@ func (b *ContentBuilder) FillRectangle(x, y, width, height float64, g *Gradient)
 	}
 	b.Save()
 	b.Rectangle(x, y, width, height)
-	b.Clip()
+	b.Clip(device.NonZero)
 	b.PaintGradient(g)
 	b.Restore()
 }

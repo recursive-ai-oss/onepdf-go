@@ -14,7 +14,7 @@ func (d *Document) infoDict(create bool) (*Dict, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := d.trailer.Put("Info", ref); err != nil {
+	if err := d.trailer.Set("Info", ref); err != nil {
 		return nil, err
 	}
 	return info, nil
@@ -36,7 +36,7 @@ func (d *Document) SetInfo(key, value string) error {
 	if err != nil {
 		return err
 	}
-	return info.Put(key, TextString(value))
+	return info.Set(key, TextString(value))
 }
 
 // RemoveInfo removes an entry of the document information dictionary. A missing
@@ -49,7 +49,7 @@ func (d *Document) RemoveInfo(key string) error {
 	if err != nil || info == nil {
 		return err
 	}
-	return info.Remove(key)
+	return info.Delete(key)
 }
 
 // SetXMP replaces the document's XMP metadata stream (ISO 32000-2 14.3.2) with data, stored as given
@@ -68,17 +68,17 @@ func (d *Document) SetXMP(data []byte) error {
 	st := cat.Stream("Metadata")
 	if st == nil {
 		st = NewStream(NewDict(), nil)
-		st.dict.Set("Type", Name("Metadata"))
-		st.dict.Set("Subtype", Name("XML"))
+		st.dict.set("Type", Name("Metadata"))
+		st.dict.set("Subtype", Name("XML"))
 		if err := st.SetData(data, false); err != nil {
 			return err
 		}
-		return cat.Put("Metadata", st)
+		return cat.Set("Metadata", st)
 	}
-	if err := st.dict.Put("Type", Name("Metadata")); err != nil {
+	if err := st.dict.Set("Type", Name("Metadata")); err != nil {
 		return err
 	}
-	if err := st.dict.Put("Subtype", Name("XML")); err != nil {
+	if err := st.dict.Set("Subtype", Name("XML")); err != nil {
 		return err
 	}
 	return st.SetData(data, false)

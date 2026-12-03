@@ -39,16 +39,16 @@ type encryptSettings struct {
 	hasSetting bool
 }
 
-// EncryptPermissions sets the usage flags written to /P. The default is PermissionsAll. The flags
+// WithPermissions sets the usage flags written to /P. The default is PermissionsAll. The flags
 // are data for the readers that honour them; this library never enforces them. The bits the
 // standard reserves are set as ISO 32000-2 Table 22 requires.
-func EncryptPermissions(p Permissions) EncryptOption {
+func WithPermissions(p Permissions) EncryptOption {
 	return encryptOptionFunc(func(s *encryptSettings) { s.perms = p })
 }
 
-// EncryptClearMetadata leaves the XMP metadata stream unencrypted so that tools can read it
+// WithClearMetadata leaves the XMP metadata stream unencrypted so that tools can read it
 // without the password (/EncryptMetadata false). The default encrypts it.
-func EncryptClearMetadata() EncryptOption {
+func WithClearMetadata() EncryptOption {
 	return encryptOptionFunc(func(s *encryptSettings) { s.clearMeta = true })
 }
 
@@ -202,24 +202,24 @@ func newCryptoR4(s encryptSettings, owner string, id0 []byte) *writeCrypto {
 	h := &standardHandler{key: key, stm: cmAES128, str: cmAES128, eff: cmAES128, cfs: map[string]cryptMethod{"StdCF": cmAES128},
 		info: EncryptionInfo{Version: 4, Revision: 4, KeyBits: 128, Cipher: CipherAES128, EncryptMetadata: !s.clearMeta, RawPermissions: p.p}}
 	d := NewDict()
-	d.Set("Filter", Name("Standard"))
-	d.Set("V", Int(4))
-	d.Set("R", Int(4))
-	d.Set("Length", Int(128))
+	d.set("Filter", Name("Standard"))
+	d.set("V", Int(4))
+	d.set("R", Int(4))
+	d.set("Length", Int(128))
 	cf := NewDict()
 	std := NewDict()
-	std.Set("CFM", Name("AESV2"))
-	std.Set("AuthEvent", Name("DocOpen"))
-	std.Set("Length", Int(16))
-	cf.Set("StdCF", std)
-	d.Set("CF", cf)
-	d.Set("StmF", Name("StdCF"))
-	d.Set("StrF", Name("StdCF"))
-	d.Set("O", String(o))
-	d.Set("U", String(u))
-	d.Set("P", Int(p.p))
+	std.set("CFM", Name("AESV2"))
+	std.set("AuthEvent", Name("DocOpen"))
+	std.set("Length", Int(16))
+	cf.set("StdCF", std)
+	d.set("CF", cf)
+	d.set("StmF", Name("StdCF"))
+	d.set("StrF", Name("StdCF"))
+	d.set("O", String(o))
+	d.set("U", String(u))
+	d.set("P", Int(p.p))
 	if s.clearMeta {
-		d.Set("EncryptMetadata", Bool(false))
+		d.set("EncryptMetadata", Bool(false))
 	}
 	return &writeCrypto{h: h, dict: d, r: 4}
 }
@@ -254,27 +254,27 @@ func newCryptoR6(s encryptSettings, owner string) *writeCrypto {
 	h := &standardHandler{key: key, stm: cmAES256, str: cmAES256, eff: cmAES256, cfs: map[string]cryptMethod{"StdCF": cmAES256},
 		info: EncryptionInfo{Version: 5, Revision: 6, KeyBits: 256, Cipher: CipherAES256, EncryptMetadata: !s.clearMeta, RawPermissions: pv, HasPerms: true, PermsValid: true}}
 	d := NewDict()
-	d.Set("Filter", Name("Standard"))
-	d.Set("V", Int(5))
-	d.Set("R", Int(6))
-	d.Set("Length", Int(256))
+	d.set("Filter", Name("Standard"))
+	d.set("V", Int(5))
+	d.set("R", Int(6))
+	d.set("Length", Int(256))
 	cf := NewDict()
 	std := NewDict()
-	std.Set("CFM", Name("AESV3"))
-	std.Set("AuthEvent", Name("DocOpen"))
-	std.Set("Length", Int(32))
-	cf.Set("StdCF", std)
-	d.Set("CF", cf)
-	d.Set("StmF", Name("StdCF"))
-	d.Set("StrF", Name("StdCF"))
-	d.Set("O", String(o))
-	d.Set("U", String(u))
-	d.Set("OE", String(oe))
-	d.Set("UE", String(ue))
-	d.Set("Perms", String(perms[:]))
-	d.Set("P", Int(pv))
+	std.set("CFM", Name("AESV3"))
+	std.set("AuthEvent", Name("DocOpen"))
+	std.set("Length", Int(32))
+	cf.set("StdCF", std)
+	d.set("CF", cf)
+	d.set("StmF", Name("StdCF"))
+	d.set("StrF", Name("StdCF"))
+	d.set("O", String(o))
+	d.set("U", String(u))
+	d.set("OE", String(oe))
+	d.set("UE", String(ue))
+	d.set("Perms", String(perms[:]))
+	d.set("P", Int(pv))
 	if s.clearMeta {
-		d.Set("EncryptMetadata", Bool(false))
+		d.set("EncryptMetadata", Bool(false))
 	}
 	return &writeCrypto{h: h, dict: d, r: 6}
 }

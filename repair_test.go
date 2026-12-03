@@ -115,7 +115,7 @@ func TestRebuildReadsObjectStreams(t *testing.T) {
 	if doc.PageCount() != 1 || !hasWarning(doc) {
 		t.Fatalf("pages %d, diagnostics %v", doc.PageCount(), doc.Diagnostics())
 	}
-	if e, _ := doc.Lookup(3); e.Kind != EntryCompressed {
+	if e, _ := doc.XRef(3); e.Kind != EntryCompressed {
 		t.Fatalf("object 3 entry %+v", e)
 	}
 }
@@ -162,8 +162,8 @@ func TestLostPages(t *testing.T) {
 	offs[6] = b.obj(6, 0, "42")
 	b.table(offs, "/Size 7/Root 1 0 R")
 	doc := openRepaired(t, b.bytes())
-	if doc.NumPages() != 1 || doc.PageCount() != 1 {
-		t.Fatalf("pages %d / %d", doc.NumPages(), doc.PageCount())
+	if doc.numPages() != 1 || doc.PageCount() != 1 {
+		t.Fatalf("pages %d / %d", doc.numPages(), doc.PageCount())
 	}
 	if pg, err := doc.Page(0); err != nil || pg.Rotate() != 90 {
 		t.Fatalf("page 0: %v, %v", pg, err)
@@ -177,9 +177,9 @@ func TestLostPages(t *testing.T) {
 		t.Fatalf("lost pages\n got %s\nwant %s", strings.Join(got, " "), want)
 	}
 	strict := mustDoc(t, b.bytes(), WithStrict())
-	strict.NumPages()
-	if !errors.Is(strict.StrictErr(), ErrFormat) {
-		t.Fatalf("strict: %v", strict.StrictErr())
+	strict.numPages()
+	if !errors.Is(strict.StrictError(), ErrFormat) {
+		t.Fatalf("strict: %v", strict.StrictError())
 	}
 }
 
@@ -203,7 +203,7 @@ func TestDamagedLexicalForms(t *testing.T) {
 	}
 	o4, _ := doc.Object(4)
 	d4 := o4.(*Dict)
-	if d4.Int("A", 0) != 1 || d4.Int("B", 0) != 2 || d4.Has("C") {
+	if d4.IntOr("A", 0) != 1 || d4.IntOr("B", 0) != 2 || d4.Has("C") {
 		t.Errorf("dict %v", d4.Keys())
 	}
 	o5, _ := doc.Object(5)
@@ -253,8 +253,8 @@ func TestResolveChainBoundAndLoop(t *testing.T) {
 		t.Fatalf("chain resolved to %v", v)
 	}
 	short := mustDoc(t, b.bytes(), WithLimits(Limits{MaxRecursion: 1}), WithStrict())
-	if v := short.Resolve(Ref{Number: 5}); v != nil || short.StrictErr() == nil {
-		t.Fatalf("chain past the limit: %v, %v", v, short.StrictErr())
+	if v := short.Resolve(Ref{Number: 5}); v != nil || short.StrictError() == nil {
+		t.Fatalf("chain past the limit: %v, %v", v, short.StrictError())
 	}
 }
 
@@ -296,7 +296,7 @@ func FuzzOpenRepair(f *testing.F) {
 			}
 			defer doc.Close()
 			doc.LostPages()
-			npages := doc.NumPages()
+			npages := doc.numPages()
 			n := doc.ObjectCount()
 			if n > 2000 {
 				n = 2000

@@ -90,7 +90,7 @@ func TestBuilderEmbeddedFontMissingGlyph(t *testing.T) {
 func TestBuilderEmbeddedFontStreamingWriter(t *testing.T) {
 	ff := embedTestFont(t, "kit-text.ttf")
 	var out bytes.Buffer
-	w := NewDocumentWriter(&out, WithWriterDocumentID([]byte("0123456789abcdef")))
+	w := NewDocumentWriter(&out, WithDocumentID([]byte("0123456789abcdef")))
 	font, err := w.AddFont(ff)
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func TestBuilderEmbeddedFontStreamingWriter(t *testing.T) {
 		t.Errorf("reads %q", got)
 	}
 	var again bytes.Buffer
-	w2 := NewDocumentWriter(&again, WithWriterDocumentID([]byte("0123456789abcdef")))
+	w2 := NewDocumentWriter(&again, WithDocumentID([]byte("0123456789abcdef")))
 	f2, _ := w2.AddFont(ff)
 	p2, _ := w2.BeginPage(200, 100, 0)
 	p2.SetFont(f2, 12)

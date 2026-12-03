@@ -116,15 +116,15 @@ func TestDeviceFontDescriptor(t *testing.T) {
 
 func TestFontDescriptorOf(t *testing.T) {
 	desc := NewDict()
-	desc.Set("Flags", Int(1))
-	desc.Set("FontFile3", Int(1)) // presence is what counts
-	desc.Set("FontFamily", String("Fam"))
+	desc.set("Flags", Int(1))
+	desc.set("FontFile3", Int(1)) // presence is what counts
+	desc.set("FontFamily", String("Fam"))
 	desc2 := NewDict()
-	desc2.Set("FontDescriptor", desc)
-	desc2.Set("Subtype", Name("CIDFontType0"))
+	desc2.set("FontDescriptor", desc)
+	desc2.set("Subtype", Name("CIDFontType0"))
 	type0 := NewDict()
-	type0.Set("Subtype", Name("Type0"))
-	type0.Set("DescendantFonts", NewArray(desc2))
+	type0.set("Subtype", Name("Type0"))
+	type0.set("DescendantFonts", NewArray(desc2))
 	got := fontDescriptorOf(nil, type0)
 	if got == nil || !got.Embedded || got.Program != "FontFile3" || !got.FixedPitch() || got.Family != "Fam" {
 		t.Fatalf("type 0 descriptor: %+v", got)

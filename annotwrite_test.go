@@ -37,7 +37,7 @@ func TestAddMarkupKinds(t *testing.T) {
 		}
 	}
 	d, p := markupPage(t)
-	a, err := p.AddMarkup(MarkupCaret, nil, WithMarkupRect(NewRect(20, 20, 30, 30)), WithMarkupCaretSymbol(true))
+	a, err := p.AddMarkup(MarkupCaret, nil, WithMarkupRect(NewRect(20, 20, 30, 30)), WithMarkupCaretParagraph())
 	if err != nil || a.Subtype != "Caret" || !nameIs(a.Dict, "Sy", "P") {
 		t.Fatalf("caret: %v %+v", err, a)
 	}
@@ -51,7 +51,7 @@ func TestAddMarkupKinds(t *testing.T) {
 func TestAddMarkupErrors(t *testing.T) {
 	q := QuadFromRect(NewRect(10, 78, 52, 90))
 	nan := q
-	nan[3] = math.NaN()
+	nan[3].X = math.NaN()
 	cases := []struct {
 		name  string
 		kind  MarkupKind
@@ -62,7 +62,7 @@ func TestAddMarkupErrors(t *testing.T) {
 		{"caret with quads", MarkupCaret, []Quad{q}, []MarkupOption{WithMarkupRect(NewRect(1, 1, 5, 5))}},
 		{"caret without rect", MarkupCaret, nil, nil},
 		{"NaN", MarkupUnderline, []Quad{nan}, nil},
-		{"huge", MarkupUnderline, []Quad{{1e9, 0, 0, 0, 0, 0, 0, 0}}, nil},
+		{"huge", MarkupUnderline, []Quad{{{X: 1e9}}}, nil},
 		{"two colour components", MarkupHighlight, []Quad{q}, []MarkupOption{WithMarkupColor(1, 0)}},
 		{"colour out of range", MarkupHighlight, []Quad{q}, []MarkupOption{WithMarkupColor(2, 0, 0)}},
 		{"opacity zero", MarkupHighlight, []Quad{q}, []MarkupOption{WithMarkupOpacity(0)}},
@@ -106,7 +106,7 @@ func TestAddMarkupNumberingAndPopup(t *testing.T) {
 	if second.Popup == nil || !nameIs(second.Popup, "Subtype", "Popup") {
 		t.Fatalf("no popup: %+v", second.Popup)
 	}
-	if !second.Popup.Bool("Open", false) {
+	if !second.Popup.BoolOr("Open", false) {
 		t.Error("popup not open")
 	}
 	if first.Popup != nil {

@@ -5,7 +5,7 @@ import "time"
 // pdfaXMP builds the XMP packet of a PDF/A file from the information dictionary and the identification
 // (ISO 19005-2 6.6.2.3, 6.6.4). Only properties the XMP specification itself defines are written, so no extension
 // schema is needed. No clock is read: dates come from the document. The packet is UTF-8 and unfiltered when stored.
-func (d *Document) pdfaXMP(o PDFAOptions) []byte {
+func (d *Document) pdfaXMP(o pdfaConfig) []byte {
 	p := NewXMPPacket()
 	p.Set(XMPNSPDFA, "part", XMPText(string(rune('0'+o.part()))))
 	p.Set(XMPNSPDFA, "conformance", XMPText(o.Conformance.String()))

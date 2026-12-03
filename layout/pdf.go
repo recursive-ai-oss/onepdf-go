@@ -615,11 +615,12 @@ func (c *pdfCanvas) StrokeRoundedRect(r Rect, rad, width float64, col Color) {
 	c.ensure()
 	c.strokeColor(col)
 	c.p.SetLineWidth(width)
-	in := Rect{X: r.X + width/2, Y: r.Y + width/2, W: r.W - width, H: r.H - width}
+	hw := float64(width / 2)
+	in := Rect{X: r.X + hw, Y: r.Y + hw, W: r.W - width, H: r.H - width}
 	if in.W <= 0 || in.H <= 0 {
 		return
 	}
-	c.roundedPath(in, max(0, rad-width/2))
+	c.roundedPath(in, max(0, rad-hw))
 	c.p.Stroke()
 }
 

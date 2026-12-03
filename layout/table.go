@@ -29,7 +29,9 @@ type TableCell struct {
 	Padding    *Insets
 	Border     *Borders
 	Background *Color
-	VAlign     VAlign
+	// Gradient, when set, is painted over Background.
+	Gradient *Gradient
+	VAlign   VAlign
 	// Header marks a body cell as a row header ("TH" with scope Row). Cells in
 	// header rows are always column headers.
 	Header bool
@@ -43,6 +45,8 @@ type TableRow struct {
 	// (a row taller than a page splits anyway, with a diagnostic).
 	KeepTogether bool
 	Background   *Color
+	// Gradient, when set, is painted over Background across the row.
+	Gradient *Gradient
 }
 
 // Table lays out rows and columns. Header and footer rows are laid out again
@@ -93,6 +97,7 @@ type gridRow struct {
 	tr      *Tag
 	keep    bool
 	bg      *Color
+	bgGrad  *Gradient
 	unitEnd int // last row of the unit of rows joined by row spans
 	sec     int
 	secIdx  int
@@ -223,6 +228,11 @@ func (t *Table) build(ctx *Context) (*tableState, error) {
 			continue
 		}
 		gr.bg = row.Background
+		if gr.bgGrad = row.Gradient; gr.bgGrad != nil {
+			if err := gr.bgGrad.Validate(); err != nil {
+				return nil, err
+			}
+		}
 		if gr.bg == nil && gr.sec == 1 && t.RowBackground != nil {
 			gr.bg = t.RowBackground(gr.secIdx)
 		}
@@ -1022,10 +1032,13 @@ func (st *tableState) paint(cv Canvas, x, y0 float64, rows []int, ry, rh []float
 		if gr.bg != nil {
 			cv.FillRect(Rect{X: x, Y: y0 + ry[i], W: st.tableW, H: rh[i]}, *gr.bg)
 		}
+		if gr.bgGrad != nil {
+			cv.FillGradient(Rect{X: x, Y: y0 + ry[i], W: st.tableW, H: rh[i]}, 0, gr.bgGrad)
+		}
 	}
 	for i, r := range rows {
 		for _, g := range st.rows[r].cells {
-			if g.cell.Background == nil {
+			if g.cell.Background == nil && g.cell.Gradient == nil {
 				continue
 			}
 			x0 := math.Inf(1)
@@ -1036,7 +1049,13 @@ func (st *tableState) paint(cv Canvas, x, y0 float64, rows []int, ry, rh []float
 			for k := i; k < len(rows) && rows[k] < g.row+g.rs; k++ {
 				h += rh[k]
 			}
-			cv.FillRect(Rect{X: x + x0, Y: y0 + ry[i], W: st.cellSpanW(g), H: h}, *g.cell.Background)
+			cr := Rect{X: x + x0, Y: y0 + ry[i], W: st.cellSpanW(g), H: h}
+			if g.cell.Background != nil {
+				cv.FillRect(cr, *g.cell.Background)
+			}
+			if g.cell.Gradient != nil {
+				cv.FillGradient(cr, 0, g.cell.Gradient)
+			}
 		}
 	}
 	// Horizontal edges between visual rows.

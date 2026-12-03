@@ -3,6 +3,8 @@ package layout
 import (
 	"fmt"
 	"sort"
+	"strconv"
+	"strings"
 )
 
 // TextBlock is the paragraph element: styled inline text that fills the width
@@ -281,9 +283,13 @@ func (k KeepWithNext) keepWithNext() bool { return true }
 // heading never ends a page. Text inside it is the heading's own content.
 type Heading struct {
 	Level int
-	Child Element
+	// NoContents leaves the heading out of the table of contents. By default
+	// a heading is listed there, at its level, under its text.
+	NoContents bool
+	Child      Element
 
-	tag *Tag
+	tag  *Tag
+	cont bool
 }
 
 // Layout implements [Element].
@@ -298,9 +304,20 @@ func (h Heading) Layout(ctx *Context, c Constraint) Result {
 	ctx.noPara--
 	if r.Node != nil {
 		r.Node = &Node{W: r.W, H: r.H, Tag: tag, Children: []*Node{r.Node}, Name: "Heading"}
+		if !h.NoContents && !h.cont && r.Status != NoFit && !r.skip {
+			// The heading is a bookmark under its own text, which is what a
+			// table of contents lists. Its anchor is named by order.
+			ctx.headingN++
+			name, title := "heading-"+strconv.Itoa(ctx.headingN), strings.TrimSpace(r.Node.words())
+			r.Node.Paint = func(cv Canvas, d *DrawState, x, y float64) {
+				px, py := d.PagePoint(x, y)
+				cv.Anchor(name, px, py)
+				cv.Bookmark(title, lvl, px, py)
+			}
+		}
 	}
 	if r.Next != nil {
-		r.Next = Heading{Level: h.Level, Child: r.Next, tag: tag}
+		r.Next = Heading{Level: h.Level, NoContents: h.NoContents, Child: r.Next, tag: tag, cont: true}
 	}
 	return r
 }

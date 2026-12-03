@@ -285,10 +285,11 @@ type Context struct {
 	diags []Diagnostic
 	page  PageInfo
 
-	texts  map[*TextBlock]*textCache
-	tags   map[any]*Tag
-	noPara int
-	lang   string // language of the enclosing Language element
+	texts    map[*TextBlock]*textCache
+	tags     map[any]*Tag
+	noPara   int
+	headingN int    // headings placed so far, naming their anchors
+	lang     string // language of the enclosing Language element
 
 	// pv is what the body of the page being laid out recorded; nil while
 	// the header and footer are measured, before the body is placed.

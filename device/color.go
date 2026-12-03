@@ -67,6 +67,45 @@ type ColorSpace struct {
 	Kind Space
 	// Profile is set only for [ICC].
 	Profile *ICCProfile
+	// CIE carries the parameters of a [CalGray], [CalRGB] or [Lab] space. It
+	// is nil for every other kind, and for a space built by hand without
+	// them, in which case a device uses the defaults of [DefaultCIE].
+	CIE *CIE
+}
+
+// CIE holds the parameters of a CIE-based colour space (ISO 32000-2 8.6.5.2
+// to 8.6.5.4). The interpreter delivers colours as written in the file and
+// does no white point adaptation: converting to the device's own space is the
+// device's job. Values the file leaves out are filled with the defaults the
+// standard gives, so every field is always meaningful.
+type CIE struct {
+	// WhitePoint is the diffuse white in CIE XYZ. The standard requires it;
+	// a file that omits it or gives an unusable one gets D50 (0.9642 1 0.8249).
+	WhitePoint [3]float64
+	// BlackPoint is the diffuse black in CIE XYZ, default 0 0 0.
+	BlackPoint [3]float64
+	// Gamma is the decoding exponent: Gamma[0] for [CalGray]; red, green and
+	// blue for [CalRGB]. Default 1. Unused by [Lab].
+	Gamma [3]float64
+	// Matrix maps the decoded A, B, C components to XYZ for [CalRGB], nine
+	// numbers in the PDF order XA YA ZA XB YB ZB XC YC ZC. Default is the
+	// identity matrix. Unused by the other kinds.
+	Matrix [9]float64
+	// Range is the permitted a and b range of [Lab] (amin amax bmin bmax),
+	// default -100 100 -100 100. Lab image samples map 0..255 onto it. Unused
+	// by the other kinds.
+	Range [4]float64
+}
+
+// DefaultCIE returns the parameters a space has when the file states none:
+// D50 white point, black point 0, gamma 1, identity matrix, range -100..100.
+func DefaultCIE() CIE {
+	return CIE{
+		WhitePoint: [3]float64{0.9642, 1, 0.8249},
+		Gamma:      [3]float64{1, 1, 1},
+		Matrix:     [9]float64{1, 0, 0, 0, 1, 0, 0, 0, 1},
+		Range:      [4]float64{-100, 100, -100, 100},
+	}
 }
 
 // NumComps is the number of colour components: 1, 3, 4, 1, 3, 3, the
@@ -95,7 +134,11 @@ func (s ColorSpace) Equal(o ColorSpace) bool {
 		return false
 	}
 	if s.Kind != ICC {
-		return true
+		a, b := s.CIE, o.CIE
+		if a == nil || b == nil {
+			return a == b
+		}
+		return *a == *b
 	}
 	a, b := s.Profile, o.Profile
 	if a == nil || b == nil {

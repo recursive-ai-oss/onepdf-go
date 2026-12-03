@@ -249,6 +249,19 @@ func (h *standardHandler) readCryptFilters(enc *Dict, p *encParams) error {
 // authenticate checks pw as the user and then as the owner password and
 // returns the file key. A document needing no password opens with "".
 func authenticate(p *encParams, pw string) ([]byte, Access, error) {
+	key, access, err := authenticateWith(p, pw)
+	if err != nil && pw != "" {
+		// The empty password is always tried too: a file whose user password
+		// is empty opens for a reader that was given some other password
+		// (ISO 32000-2 7.6.4.4, Algorithm 6).
+		if k, a, e := authenticateWith(p, ""); e == nil {
+			return k, a, nil
+		}
+	}
+	return key, access, err
+}
+
+func authenticateWith(p *encParams, pw string) ([]byte, Access, error) {
 	if p.r >= 5 {
 		b := []byte(pw)
 		if len(b) > 127 {

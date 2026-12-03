@@ -326,6 +326,15 @@ func (d *Document) embedFontProgram(ctx context.Context, font *Dict, file *FontF
 				}
 			}
 		}
+		if !t.composite && !t.symbolic {
+			// Text the caller gave for a code also reaches its glyph, for readers that
+			// find a glyph through the text; the encoding's own entries come first and win.
+			for _, c := range res.EmbeddedCodes {
+				if rs := []rune(text[c]); len(rs) == 1 && callerText[c] && int(rs[0]) <= 0xFFFF {
+					opt.Unicode = append(opt.Unicode, subset.CmapEntry{Code: uint32(rs[0]), GID: glyphOf[c]})
+				}
+			}
+		}
 		r, err := subset.Subset(file.tt, gl, opt)
 		if err != nil {
 			return nil, embedErr(EmbedUnsupportedProgram, nil, "%v", err)

@@ -382,6 +382,7 @@ func fontChooseFace(t *embedTarget, chain []*FontFile, codes []int, mapCP func(i
 			uni[c] = s
 		}
 	}
+	symbolFont := standard14Name(t.base) == "Symbol"
 	best, bestN := chain[0], -1
 	var bestMap map[int]int
 	for _, f := range chain {
@@ -392,11 +393,18 @@ func fontChooseFace(t *embedTarget, chain []*FontFile, codes []int, mapCP func(i
 			if !ok {
 				continue
 			}
-			gid := f.GlyphForUnicode(u)
+			// ISO 32000-1 Annex D gives Symbol's mu, Delta and Omega as the Greek
+			// letters where the Adobe Glyph List has the sign characters.
+			var gid int
+			alt, hasAlt := fontCanonical[u]
+			if symbolFont && hasAlt {
+				gid = f.GlyphForUnicode(alt)
+			}
 			if gid == 0 {
-				if alt, ok := fontCanonical[u]; ok {
-					gid = f.GlyphForUnicode(alt)
-				}
+				gid = f.GlyphForUnicode(u)
+			}
+			if gid == 0 && hasAlt {
+				gid = f.GlyphForUnicode(alt)
 			}
 			if gid > 0 {
 				g[c] = gid

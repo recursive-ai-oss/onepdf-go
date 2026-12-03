@@ -398,7 +398,9 @@ func cmapFormat4(entries []CmapEntry) []byte {
 }
 
 // SetAdvances copies f with the horizontal advances of some glyphs
-// replaced (font units, by glyph). Every other byte of every table stays.
+// replaced (font units, by glyph). Every other table stays as it was, except
+// the name table, which is left out (a font program inside a PDF names
+// nothing, and the face's name need not travel with a document).
 func SetAdvances(f *truetype.Font, adv map[int]int) ([]byte, error) {
 	hm, hhea := f.Table("hmtx"), f.Table("hhea")
 	if len(hhea) < 36 || f.NumHMetrics() == 0 {
@@ -436,6 +438,8 @@ func SetAdvances(f *truetype.Font, adv map[int]int) ([]byte, error) {
 	var tables []outTable
 	for _, tag := range tableTags(f) {
 		switch tag {
+		case "name":
+			continue // a program inside a PDF names nothing: the font dictionary does
 		case "hmtx":
 			tables = append(tables, outTable{tag, newHmtx})
 		case "hhea":

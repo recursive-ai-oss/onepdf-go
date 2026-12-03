@@ -27,6 +27,9 @@ const (
 // device receives.
 type colorSpace struct {
 	kind csKind
+	// skipped marks a tint space whose transform may run past the operation
+	// budget: paint in it is left out.
+	skipped bool
 	// n is the number of colour operands.
 	n int
 	// final is the space the colours come out in. For Indexed, Separation
@@ -242,7 +245,8 @@ func (in *interp) parseTint(v *Array, n, altIdx, fnIdx int, canon string, res *D
 	if fn != nil && (fn.numIn() != n || fn.numOut() < alt.n) {
 		fn = nil
 	}
-	return &colorSpace{kind: kind, n: n, base: alt, fn: fn, final: alt.final, canon: canon}
+	skipped := in.skipOverBudget(fn, "tint transform")
+	return &colorSpace{kind: kind, n: n, base: alt, fn: fn, final: alt.final, canon: canon, skipped: skipped}
 }
 
 func (in *interp) parseICC(v *Array, canon string, res *Dict, depth int) *colorSpace {

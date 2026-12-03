@@ -44,6 +44,8 @@ type interp struct {
 	cfg *interpConfig
 
 	maxOps, maxRec int
+	maxCalls       int // device calls per page; 0 means no bound
+	maxGlyphs      int // glyphs per page; 0 means no bound
 	calls, glyphs  int // device calls and glyphs so far on this page
 	opFree         [][]operand
 
@@ -87,6 +89,14 @@ func newInterp(doc *Document, ctx context.Context, dev device.Device, cfg *inter
 	if doc.limits.MaxRecursion == 0 {
 		in.maxRec = 32
 	}
+	in.maxCalls = int(bound(int64(doc.limits.MaxDeviceCalls)))
+	if doc.limits.MaxDeviceCalls == 0 {
+		in.maxCalls = interpMaxDeviceCalls
+	}
+	in.maxGlyphs = int(bound(int64(doc.limits.MaxGlyphs)))
+	if doc.limits.MaxGlyphs == 0 {
+		in.maxGlyphs = interpMaxGlyphs
+	}
 	return in
 }
 
@@ -97,6 +107,22 @@ func (in *interp) warn(format string, args ...any) {
 	}
 	in.diagSeen[msg] = true
 	in.doc.note(DiagWarning, 0, 0, "%s", msg)
+}
+
+// skipOverBudget reports a function that may run past Limits.MaxFunctionOps
+// and records why the thing using it is left out: a warning, and in a strict
+// document an error matching ErrLimit that stops the page. The check is made
+// where the function is read, so the device never receives colours computed
+// from a cut-off evaluation.
+func (in *interp) skipOverBudget(fn pdfFunction, what string) bool {
+	if !fn.overBudget() {
+		return false
+	}
+	in.warn("%s runs past the operation limit (%d); what uses it is skipped", what, in.doc.limits.MaxFunctionOps)
+	if in.doc.cfg.strict && in.err == nil {
+		in.err = limitErr("function operations", int64(in.doc.limits.MaxFunctionOps))
+	}
+	return true
 }
 
 func (in *interp) initialState(base device.Matrix) {
@@ -550,7 +576,8 @@ func (in *interp) setDash(arr *Array, phase float64) {
 	st.Dash, st.DashPhase = d, phase
 }
 
-// Per-page budgets that keep one page's output bounded: a page that asks for
+// Defaults of the per-page budgets (Limits.MaxDeviceCalls and
+// Limits.MaxGlyphs) that keep one page's output bounded: a page that asks for
 // more device calls or glyphs than real documents ever show stops with a
 // limit error after the device has received what came before.
 const (
@@ -565,8 +592,8 @@ func (in *interp) spendCall() bool {
 		return false
 	}
 	in.calls++
-	if in.calls > interpMaxDeviceCalls {
-		in.err = limitErr("device calls per page", interpMaxDeviceCalls)
+	if in.maxCalls > 0 && in.calls > in.maxCalls {
+		in.err = limitErr("device calls per page", int64(in.maxCalls))
 		return false
 	}
 	return true
@@ -586,6 +613,9 @@ func (in *interp) paint(s *stream, fill, stroke, closePath bool, rule device.Fil
 		return // a lone move paints and clips nothing
 	}
 	st := &in.gs.st
+	// Paint in a space whose tint transform ran past its budget is left out.
+	fill = fill && !in.gs.fillCS.skipped
+	stroke = stroke && !in.gs.strokeCS.skipped
 	if in.hidden == 0 {
 		if (fill || stroke) && in.spendCall() {
 			switch {

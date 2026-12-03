@@ -22,8 +22,23 @@ type Limits struct {
 	MaxObjects int
 	// MaxOperators is the most content-stream operators one page may run. Default 2^24.
 	MaxOperators int
+	// MaxDeviceCalls is the most calls one page may make to its device (paths,
+	// clips, glyph runs, images, shadings and groups). Nested forms can draw one
+	// shape a billion times inside the nesting bound, so the operator count
+	// alone does not keep a recording device small. Past it the page stops with
+	// an error matching ErrLimit after the device has received what came before.
+	// Default 2^21.
+	MaxDeviceCalls int
+	// MaxGlyphs is the most glyphs one page may show, counted before each is
+	// built so one string of millions of characters stops at the bound. Text
+	// extraction applies it too. Default 2^19.
+	MaxGlyphs int
 	// MaxFunctionOps is the most operations one evaluation of a PostScript
-	// calculator function may run. Default 100,000.
+	// calculator function may run. A calculator function has no loops, so its
+	// longest path is known when it is read: one whose longest path is past the
+	// bound is never evaluated. A shading or colour space that needs it is
+	// skipped with a warning (an error matching ErrLimit when the document is
+	// strict), because its colours would not be reliable. Default 100,000.
 	MaxFunctionOps int
 	// MaxImagePixels is the most pixels one image may have. Default 2^28.
 	MaxImagePixels int64
@@ -48,6 +63,8 @@ func DefaultLimits() Limits {
 		MaxRecursion:      32,
 		MaxObjects:        1 << 23,
 		MaxOperators:      1 << 24,
+		MaxDeviceCalls:    interpMaxDeviceCalls,
+		MaxGlyphs:         interpMaxGlyphs,
 		MaxFunctionOps:    100_000,
 		MaxImagePixels:    1 << 28,
 		MaxMetadata:       64 << 20,
@@ -81,6 +98,12 @@ func (l Limits) withDefaults() Limits {
 	}
 	if l.MaxOperators == 0 {
 		l.MaxOperators = d.MaxOperators
+	}
+	if l.MaxDeviceCalls == 0 {
+		l.MaxDeviceCalls = d.MaxDeviceCalls
+	}
+	if l.MaxGlyphs == 0 {
+		l.MaxGlyphs = d.MaxGlyphs
 	}
 	if l.MaxFunctionOps == 0 {
 		l.MaxFunctionOps = d.MaxFunctionOps

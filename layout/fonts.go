@@ -95,7 +95,18 @@ type Fonts struct {
 	// Fallback lists families tried after the style's own.
 	Fallback []string
 
-	faces []*FontFace
+	faces   []*FontFace
+	aliases map[string]string
+}
+
+// AddAlias makes alias another name for a family: a style that asks for
+// alias gets the faces of target. Names are compared ignoring ASCII case. An
+// alias never hides a registered family of the same name.
+func (f *Fonts) AddAlias(alias, target string) {
+	if f.aliases == nil {
+		f.aliases = map[string]string{}
+	}
+	f.aliases[asciiFold(alias)] = asciiFold(target)
 }
 
 // NewFonts returns an empty registry.
@@ -167,6 +178,9 @@ func (f *Fonts) pick(family string, weight, width int, italic bool) *FontFace {
 		}
 	}
 	if len(cands) == 0 {
+		if t, ok := f.aliases[fam]; ok && t != fam {
+			return f.pick(t, weight, width, italic)
+		}
 		return nil
 	}
 	// Italic first: faces with the right flag win outright if any exist.

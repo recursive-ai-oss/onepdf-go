@@ -7,7 +7,34 @@ var debugRed = Color{R: 255}
 
 // addDebug adds the debug overlay to a placed element: its box outline and
 // its name, drawn last so they lie over the content.
-func (ctx *Context) addDebug(r *Result, name string) {
+func (ctx *Context) addDebug(r *Result, name string, e Element) {
+	// A name the caller gave the element wins over the role it plays.
+	switch x := e.(type) {
+	case *Box:
+		if x.Name != "" {
+			name = x.Name
+		}
+	case *Column:
+		if x.Name != "" {
+			name = x.Name
+		}
+	case *Row:
+		if x.Name != "" {
+			name = x.Name
+		}
+	case *Layers:
+		if x.Name != "" {
+			name = x.Name
+		}
+	case *MultiColumn:
+		if x.Name != "" {
+			name = x.Name
+		}
+	case *Table:
+		if x.Name != "" {
+			name = x.Name
+		}
+	}
 	if name == "" {
 		name = r.Node.Name
 	}

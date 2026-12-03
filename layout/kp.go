@@ -133,7 +133,7 @@ func (sp *Shaped) kpBreak(h, a int, first bool, width float64) []int {
 	passes = append(passes,
 		passCfg{true, opt.Tolerance, 0, false},
 		passCfg{true, opt.Tolerance, opt.EmergencyStretch, false},
-		passCfg{true, kpInfBad, opt.EmergencyStretch, true})
+		passCfg{true, kpInfBad, 0, true})
 	for _, ps := range passes {
 		if r, ok, tooBig := sp.kpPass(h, a, first, width, &opt, ss, sk, justify, ps.hyph, ps.tol, ps.emergency, ps.last); ok {
 			return r
@@ -207,9 +207,12 @@ func (sp *Shaped) kpPass(h, a int, first bool, width float64, opt *KnuthPlassOpt
 			var r float64
 			bad := 0
 			slack := avail - w
+			if slack < 0 && slack > -fitEps {
+				slack = 0
+			}
 			tooTight := false
 			switch {
-			case final && slack >= 0:
+			case final && slack >= 0, slack == 0:
 				r, bad = 0, 0
 			case slack >= 0:
 				if stretch <= 0 {

@@ -116,7 +116,7 @@ func fuzzTree(r *rand.Rand, text string, depth int) Element {
 	case 21:
 		return Anchor{Name: sub(), Child: Linked{Link: Link{Anchor: sub()}, Child: fuzzTree(r, text, depth-1)}}
 	case 22:
-		g := &Gradient{Kind: GradientKind(r.Intn(2)), Angle: float64(r.Intn(360)), Stops: []GradientStop{{0, Black}, {1, Color{255, 255, 255}}}}
+		g := &Gradient{Kind: GradientKind(r.Intn(2)), Angle: float64(r.Intn(360)), Stops: []GradientStop{{Pos: 0, Color: Black}, {Pos: 1, Color: Color{255, 255, 255}}}}
 		return &Box{Gradient: g, Padding: All(2), Child: fuzzTree(r, text, depth-1)}
 	default:
 		if r.Intn(2) == 0 {

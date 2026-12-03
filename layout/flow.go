@@ -403,6 +403,12 @@ func (r *Row) Layout(ctx *Context, c Constraint) Result {
 	totalW = x
 	if finite(c.W) {
 		totalW = c.W
+		if rtl && x < c.W {
+			// Right to left: the row starts at the right edge.
+			for _, ch := range node.Children {
+				ch.X += c.W - x
+			}
+		}
 	}
 	node.W = totalW
 	out := Result{Status: Complete, W: totalW, H: h, Node: node}

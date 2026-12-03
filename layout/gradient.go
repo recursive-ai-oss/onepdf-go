@@ -17,10 +17,32 @@ const (
 )
 
 // GradientStop is a colour at a position from 0 to 1 along the gradient.
+//
+// A stop is an RGB colour by default. Set Gray (0 black to 1 white) or CMYK
+// (each 0 to 1) instead for a stop in DeviceGray or DeviceCMYK; the stops of
+// one gradient must all be in the same colour space (see [Gradient.Validate]).
+// ColorAt blends the RGB values, and for gray and CMYK stops it uses the
+// plain conversion to RGB.
 type GradientStop struct {
 	Pos   float64
 	Color Color
+	Gray  *float64
+	CMYK  *[4]float64
 }
+
+// GradientReach says where position 1 of a radial gradient lies: the
+// distance from the centre to the farthest corner (the zero value), the
+// closest corner, the closest side or the farthest side of the box. Extent
+// scales it.
+type GradientReach uint8
+
+// Radial gradient reaches.
+const (
+	ReachFarthestCorner GradientReach = iota
+	ReachClosestCorner
+	ReachClosestSide
+	ReachFarthestSide
+)
 
 // Gradient is a smooth blend of colours that fills a box background.
 //
@@ -43,6 +65,8 @@ type Gradient struct {
 	Stops  []GradientStop
 	Center *[2]float64
 	Extent float64
+	// Reach picks the size position 1 stands for (see [GradientReach]).
+	Reach GradientReach
 	// Points, when set on a linear gradient, gives the axis explicitly as
 	// (x0, y0, x1, y1), fractions of the box, instead of Angle.
 	Points *[4]float64
@@ -57,6 +81,16 @@ func (g *Gradient) Centre() (x, y float64) {
 	return g.Center[0], g.Center[1]
 }
 
+func (s GradientStop) space() int {
+	switch {
+	case s.Gray != nil:
+		return 1
+	case s.CMYK != nil:
+		return 4
+	}
+	return 3
+}
+
 // Validate reports why a gradient cannot be drawn, as an error wrapping
 // [ErrInvalid], or nil.
 func (g *Gradient) Validate() error {
@@ -64,7 +98,11 @@ func (g *Gradient) Validate() error {
 		return fmt.Errorf("%w: a gradient needs at least two stops", ErrInvalid)
 	}
 	prev := 0.0
+	space := g.Stops[0].space()
 	for i, s := range g.Stops {
+		if s.space() != space {
+			return fmt.Errorf("%w: gradient stops are in different colour spaces", ErrInvalid)
+		}
 		if math.IsNaN(s.Pos) || s.Pos < 0 || s.Pos > 1 || s.Pos < prev {
 			return fmt.Errorf("%w: gradient stop %d at %v is outside 0 to 1 or out of order", ErrInvalid, i, s.Pos)
 		}
@@ -92,7 +130,16 @@ func (g *Gradient) Axis(w, h float64) (x0, y0, x1, y1 float64) {
 		cx, cy := g.Centre()
 		x0, y0 = float64(cx*w), float64(cy*h)
 		fx, fy := max(x0, w-x0), max(y0, h-y0)
+		nx, ny := min(x0, w-x0), min(y0, h-y0)
 		far := math.Sqrt(float64(fx*fx) + float64(fy*fy))
+		switch g.Reach {
+		case ReachClosestCorner:
+			far = math.Sqrt(float64(nx*nx) + float64(ny*ny))
+		case ReachClosestSide:
+			far = min(nx, ny)
+		case ReachFarthestSide:
+			far = max(fx, fy)
+		}
 		ext := g.Extent
 		if ext == 0 {
 			ext = 1

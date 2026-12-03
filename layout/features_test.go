@@ -205,7 +205,7 @@ func TestScaleToFit(t *testing.T) {
 }
 
 func TestGradientBackground(t *testing.T) {
-	g := &Gradient{Stops: []GradientStop{{0, Color{255, 0, 0}}, {1, Color{0, 0, 255}}}}
+	g := &Gradient{Stops: []GradientStop{{Pos: 0, Color: Color{255, 0, 0}}, {Pos: 1, Color: Color{0, 0, 255}}}}
 	if err := g.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestGradientBackground(t *testing.T) {
 	if !approx(x0, 50) || !approx(y0, 0) || !approx(x1, 50) || !approx(y1, 50) {
 		t.Errorf("vertical axis %v %v %v %v", x0, y0, x1, y1)
 	}
-	for _, bad := range []*Gradient{{}, {Stops: []GradientStop{{0.6, Black}, {0.4, Black}}}, {Stops: []GradientStop{{0, Black}, {2, Black}}}} {
+	for _, bad := range []*Gradient{{}, {Stops: []GradientStop{{Pos: 0.6, Color: Black}, {Pos: 0.4, Color: Black}}}, {Stops: []GradientStop{{Pos: 0, Color: Black}, {Pos: 2, Color: Black}}}} {
 		if err := bad.Validate(); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%v accepted", bad)
 		}

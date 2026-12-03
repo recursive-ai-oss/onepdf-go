@@ -246,6 +246,10 @@ func groupKey(s *TextStyle) string {
 	return b.String()
 }
 
+// Text is the normalised text of the paragraph: line ends are '\n', tabs are
+// spaces, other controls and soft hyphens are gone. Line offsets index it.
+func (sp *Shaped) Text() string { return sp.text }
+
 // Shape normalises, itemises and shapes a paragraph. It returns an error
 // wrapping [ErrFontNotRegistered] when a style resolves to no font and
 // [ErrLimit] for a paragraph over [MaxParagraphChars].

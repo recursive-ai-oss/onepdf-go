@@ -134,7 +134,12 @@ type Translate struct {
 func (t Translate) Layout(ctx *Context, c Constraint) Result {
 	res := ctx.Layout("Translate", -1, t.Child, c)
 	if res.Node != nil {
-		res.Node = &Node{W: res.W, H: res.H, Children: []*Node{res.Node}, Name: "Translate", X: t.DX, Y: t.DY}
+		dx := t.DX
+		if ctx.Direction() == RTL {
+			// DX is a distance towards the end of the line, so it flips in right-to-left content.
+			dx = -dx
+		}
+		res.Node = &Node{W: res.W, H: res.H, Children: []*Node{res.Node}, Name: "Translate", X: dx, Y: t.DY}
 	}
 	if res.Next != nil {
 		res.Next = Translate{t.DX, t.DY, res.Next}

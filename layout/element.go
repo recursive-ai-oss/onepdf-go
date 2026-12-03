@@ -390,7 +390,7 @@ func (ctx *Context) Layout(label string, idx int, e Element, c Constraint) Resul
 		return Result{Status: NoFit}
 	}
 	if ctx.opts.Debug && r.Node != nil && !r.skip {
-		ctx.addDebug(&r, label)
+		ctx.addDebug(&r, label, e)
 	}
 	return r
 }

@@ -40,6 +40,9 @@ func (d *Document) SaveIncrementalContext(ctx context.Context, w io.Writer, opts
 }
 
 func (d *Document) saveIncremental(ctx context.Context, out *saveOut, cfg saveConfig) error {
+	if err := d.createBeforeSave(); err != nil {
+		return err
+	}
 	if err := d.incrementalCheck(cfg); err != nil {
 		return err
 	}

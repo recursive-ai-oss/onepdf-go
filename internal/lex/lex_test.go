@@ -29,13 +29,14 @@ func TestTokens(t *testing.T) {
 		in   string
 		want []tok
 	}{
-		{"0 +17 -98 9223372036854775807 -9223372036854775808 99999999999999999999", []tok{{Int, "", 0, 0}, {Int, "", 17, 0}, {Int, "", -98, 0}, {Int, "", math.MaxInt64, 0}, {Int, "", math.MinInt64, 0}, {Int, "", math.MaxInt64, 0}}},
+		{"0 +17 -98 9223372036854775807 -9223372036854775808 99999999999999999999", []tok{{Int, "", 0, 0}, {Int, "", 17, 0}, {Int, "", -98, 0}, {Int, "", math.MaxInt64, 0}, {Int, "", math.MinInt64, 0}, {Real, "", 0, 1e20}}},
 		{"34.5 -3.62 +123.6 4. -.002 0.0 .5", []tok{{Real, "", 0, 34.5}, {Real, "", 0, -3.62}, {Real, "", 0, 123.6}, {Real, "", 0, 4}, {Real, "", 0, -0.002}, {Real, "", 0, 0}, {Real, "", 0, 0.5}}},
 		{"(a(b)c) (a\\)b) (\\101\\60\\7) (x\\\ny) (l1\r\nl2\rl3) ()", []tok{{String, "a(b)c", 0, 0}, {String, "a)b", 0, 0}, {String, "A0\a", 0, 0}, {String, "xy", 0, 0}, {String, "l1\nl2\nl3", 0, 0}, {String, "", 0, 0}}},
 		{"<48656C6c6F> <4 8 6> <>", []tok{{String, "Hello", 0, 0}, {String, "H`", 0, 0}, {String, "", 0, 0}}},
 		{"/Name1 /A#20B /#2F /A#4 /", []tok{{Name, "Name1", 0, 0}, {Name, "A B", 0, 0}, {Name, "/", 0, 0}, {Name, "A#4", 0, 0}, {Name, "", 0, 0}}},
 		{"<</A 1>>[true]% comment\nR", []tok{{DictOpen, "", 0, 0}, {Name, "A", 0, 0}, {Int, "", 1, 0}, {DictClose, "", 0, 0}, {ArrayOpen, "", 0, 0}, {Keyword, "true", 0, 0}, {ArrayClose, "", 0, 0}, {Keyword, "R", 0, 0}}},
-		{"1e5 12abc - +", []tok{{Keyword, "1e5", 0, 0}, {Keyword, "12abc", 0, 0}, {Keyword, "-", 0, 0}, {Keyword, "+", 0, 0}}},
+		// Damaged numbers read as far as their syntax goes; a sign with no digit is a keyword.
+		{"1e5 12abc --5 ++5 5-3 1.2.3 16#FF - + -99999999999999999999", []tok{{Int, "", 1, 0}, {Int, "", 12, 0}, {Int, "", -5, 0}, {Int, "", 5, 0}, {Int, "", 5, 0}, {Real, "", 0, 1.2}, {Int, "", 16, 0}, {Keyword, "-", 0, 0}, {Keyword, "+", 0, 0}, {Real, "", 0, -1e20}}},
 	}
 	for _, c := range cases {
 		got := scan(c.in)

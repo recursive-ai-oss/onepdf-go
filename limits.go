@@ -29,6 +29,14 @@ type Limits struct {
 	MaxImagePixels int64
 	// MaxMetadata is the most bytes of XMP metadata read. Default 64 MiB.
 	MaxMetadata int64
+	// ExpansionThreshold is the output size below which MaxExpansionRatio is not applied. Default 16 MiB.
+	ExpansionThreshold int64
+	// MaxAppearanceItems is the most items (such as quadrilaterals) one generated
+	// annotation appearance may draw. Default 65,536.
+	MaxAppearanceItems int
+	// MaxAppearanceText is the most characters of text one generated annotation
+	// appearance may show. Default 65,536.
+	MaxAppearanceText int
 }
 
 // DefaultLimits returns the limits a document gets when none are given.
@@ -43,6 +51,10 @@ func DefaultLimits() Limits {
 		MaxFunctionOps:    100_000,
 		MaxImagePixels:    1 << 28,
 		MaxMetadata:       64 << 20,
+
+		ExpansionThreshold: expansionFloor,
+		MaxAppearanceItems: 1 << 16,
+		MaxAppearanceText:  1 << 16,
 	}
 }
 
@@ -79,8 +91,21 @@ func (l Limits) withDefaults() Limits {
 	if l.MaxMetadata == 0 {
 		l.MaxMetadata = d.MaxMetadata
 	}
+	if l.ExpansionThreshold == 0 {
+		l.ExpansionThreshold = d.ExpansionThreshold
+	}
+	if l.MaxAppearanceItems == 0 {
+		l.MaxAppearanceItems = d.MaxAppearanceItems
+	}
+	if l.MaxAppearanceText == 0 {
+		l.MaxAppearanceText = d.MaxAppearanceText
+	}
 	return l
 }
+
+// Limits returns the limits the document was opened with: the defaults for
+// every field the caller left zero.
+func (d *Document) Limits() Limits { return d.limits }
 
 // bound returns the effective bound for a field: 0 (none) for a negative value.
 func bound(v int64) int64 {

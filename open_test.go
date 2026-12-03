@@ -200,15 +200,24 @@ func TestHybrid(t *testing.T) {
 	}
 }
 
-func TestPrevLoopIsRefused(t *testing.T) {
+func TestPrevLoopIsRepaired(t *testing.T) {
 	b := newPDF("1.7")
 	offs := map[int]int{0: 0}
 	offs[1] = b.obj(1, 0, "<</Type /Catalog/Pages 2 0 R>>")
 	offs[2] = b.obj(2, 0, "<</Type /Pages/Kids []/Count 0>>")
 	start := b.buf.Len()
 	b.table(offs, fmt.Sprintf("/Size 3/Root 1 0 R/Prev %d", start))
-	if _, err := OpenBytes(b.bytes()); !errors.Is(err, ErrFormat) {
-		t.Fatalf("err = %v", err)
+	// The loop makes the cross-reference data unusable: the file is rebuilt by scanning, with a warning.
+	doc, err := OpenBytes(b.bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ds := doc.Diagnostics(); len(ds) == 0 || ds[0].Severity != DiagWarning {
+		t.Fatalf("diagnostics = %v", ds)
+	}
+	// Strict mode refuses the damage instead.
+	if _, err := OpenBytes(b.bytes(), WithStrict()); !errors.Is(err, ErrFormat) {
+		t.Fatalf("strict err = %v", err)
 	}
 }
 
@@ -256,10 +265,16 @@ func TestHugeXRefIndexDoesNotAllocate(t *testing.T) {
 	xs := b.buf.Len()
 	b.stream(3, "/Type /XRef/Size 4000000000/W [1 2 1]/Index [0 4000000000]/Root 1 0 R", make([]byte, 16))
 	fmt.Fprintf(&b.buf, "startxref\n%d\n%%%%EOF\n", xs)
-	_, err := OpenBytes(b.bytes(), WithLimits(Limits{MaxObjects: -1}))
-	if err == nil {
-		t.Fatal("opened")
+	// The stream cannot hold the entries it claims, so the table is unusable and the file is
+	// rebuilt by scanning: it opens, with a warning, and nothing like four billion entries exists.
+	doc, err := OpenBytes(b.bytes(), WithLimits(Limits{MaxObjects: -1}))
+	if err != nil {
+		t.Fatal(err)
 	}
+	if doc.ObjectCount() > 10 || len(doc.Diagnostics()) == 0 {
+		t.Fatalf("object count %d, diagnostics %v", doc.ObjectCount(), doc.Diagnostics())
+	}
+	// A count past the default limit is a limit error, never repaired.
 	_, err = OpenBytes(b.bytes())
 	if !errors.Is(err, ErrLimit) {
 		t.Fatalf("default limits: %v", err)

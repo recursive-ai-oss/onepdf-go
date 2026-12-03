@@ -14,7 +14,7 @@ var fuzzSeeds = []string{
 		"gs fill=pattern(#1 /P1) stroke=pattern(#1 /P1 rgb 1 0 0)\nfill evenodd M 0 0 C 1 2 3 4 5 6\n",
 	header + "begin-softmask id=1 type=luminosity bbox=0 0 100 100 bc=[0.25] tr=<</A [1 2]>> trtable=none\nend-softmask\ngs sm=1\nstroke M 0 0\n",
 	header + "text font=/F1 size=10 mode=0 tc=0 tw=0 th=1 rise=0 tm=[1 0 0 1 10 180] vert=1 adv=12 0 codes=4142 glyphs=[65@0,0,0.6:g1:u41:v1,2,3 66@6,0,0.7]\n",
-	header + "image /A bytes=4 fnv=165f3cde10b36de3 data=decoded:2x1:icc3:128:00ff:0a4f9bdf134d3892:alpha=2x1:0a4f9bdf134d3892 dict=<</A 1>>\n",
+	header + "image /A bytes=4 fnv=165f3cde10b36de3 data=decoded:2x1:icc3:0a4f9bdf134d3892:alpha=2x1:0a4f9bdf134d3892 dict=<</A 1>>\n",
 	header + "shading type=3 cs=rgb fn=1 bbox=0 0 1 1 bg=(1 0 0) aa=1 coords=(0 0 1 2 2 3) domain=(0 1) extend=10 at-start=(1 0 0) at-mid=(0 1 0) at-end=(0 0 1)\n",
 	header + "shading type=6 cs=gray fn=0 bbox=none bg=none aa=0 vertices=81 triangles=128 patches=1 div=8 truncated\n",
 	header + "begin-group bbox=0 0 1 1 isolated=1 knockout=0 cs=/DeviceRGB\nbegin-mc /A#20B props=<</K [1 0 R]>>\nend-mc\nend-group\n",

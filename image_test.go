@@ -107,16 +107,17 @@ func TestColorKeyMask(t *testing.T) {
 }
 
 func TestSoftMaskAndMatte(t *testing.T) {
-	sm := NewStream(imgDict(2, 1, 8, Name("DeviceGray"), nil), []byte{255, 128})
-	d := imgDict(2, 1, 8, Name("DeviceGray"), map[string]Object{"SMask": sm, "Matte": nums(0)})
+	// /Matte belongs to the soft-mask dictionary (ISO 32000-2 Table 146).
+	sm := NewStream(imgDict(2, 1, 8, Name("DeviceGray"), map[string]Object{"Matte": nums(0)}), []byte{255, 128})
+	d := imgDict(2, 1, 8, Name("DeviceGray"), map[string]Object{"SMask": sm})
 	img := mustImage(t, NewStream(d, []byte{200, 64}), ImageOptions{})
 	// Premultiplied against a black matte: c = c' / alpha.
 	if img.Alpha == nil || !bytes.Equal(img.Alpha.Pix, []byte{255, 128}) || !bytes.Equal(img.Samples, []byte{200, 128}) {
 		t.Fatalf("alpha %+v samples %v", img.Alpha, img.Samples)
 	}
 	// A soft mask of another size is kept at its size, and Matte is skipped.
-	sm = NewStream(imgDict(1, 1, 8, Name("DeviceGray"), nil), []byte{10})
-	d = imgDict(2, 1, 8, Name("DeviceGray"), map[string]Object{"SMask": sm, "Matte": nums(0)})
+	sm = NewStream(imgDict(1, 1, 8, Name("DeviceGray"), map[string]Object{"Matte": nums(0)}), []byte{10})
+	d = imgDict(2, 1, 8, Name("DeviceGray"), map[string]Object{"SMask": sm})
 	img = mustImage(t, NewStream(d, []byte{200, 64}), ImageOptions{})
 	if img.Alpha.Width != 1 || !bytes.Equal(img.Samples, []byte{200, 64}) {
 		t.Fatalf("size mismatch: %+v %v", img.Alpha, img.Samples)

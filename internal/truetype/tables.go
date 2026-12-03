@@ -1,8 +1,6 @@
 package truetype
 
-import (
-	"recursiveai.org/go/onepdf/internal/fontdata"
-)
+import ()
 
 // CMap is one subtable of the cmap table (OpenType cmap).
 type CMap struct {
@@ -261,9 +259,8 @@ func (f *Font) readPost() {
 		switch {
 		case idx >= 258 && idx-258 < len(custom):
 			name = custom[idx-258]
-		case idx >= 3 && idx <= 97:
-			// Macintosh glyph order: indices 3 to 97 are the ASCII graphics in order.
-			name = fontdata.WinAnsiEncoding[idx-3+32]
+		case idx >= 3 && idx < len(macGlyphNames):
+			name = macGlyphNames[idx]
 		}
 		f.glyphNames[g] = name
 		if name != "" {

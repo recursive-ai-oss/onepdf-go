@@ -155,3 +155,26 @@ func TestXMPBound(t *testing.T) {
 		}
 	}
 }
+
+// Generated appearances stop at MaxAppearanceItems quadrilaterals and
+// MaxAppearanceText characters, each with a warning.
+func TestAppearanceBounds(t *testing.T) {
+	quads := strings.Repeat("0 10 10 10 0 0 10 0 ", 30)
+	hl := interpFile{pageExtra: "/Annots[5 0 R]", objs: []string{"<</Type/Annot/Subtype/Highlight/Rect[0 0 100 100]/F 4/C[1 1 0]/QuadPoints[" + quads + "]>>"}}
+	d, err := OpenBytes(hl.bytes(), WithLimits(Limits{MaxAppearanceItems: 7}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := d.Page(0)
+	dev := &countDev{}
+	if err := p.Interpret(dev); err != nil || dev.fills != 7 || !hasDiag(d, "MaxAppearanceItems") {
+		t.Fatalf("fills %d, err %v, diagnostics %v", dev.fills, err, d.Diagnostics())
+	}
+
+	ft := interpFile{pageExtra: "/Annots[5 0 R]", objs: []string{"<</Type/Annot/Subtype/FreeText/Rect[0 0 100 100]/F 4/DA(/Helv 8 Tf 0 g)/Contents(" + strings.Repeat("i", 500) + ")>>"}}
+	d, _ = OpenBytes(ft.bytes(), WithLimits(Limits{MaxAppearanceText: 40}))
+	p, _ = d.Page(0)
+	if _, err := p.InterpretToList(); err != nil || !hasDiag(d, "MaxAppearanceText") {
+		t.Fatalf("err %v, diagnostics %v", err, d.Diagnostics())
+	}
+}

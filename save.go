@@ -296,6 +296,9 @@ func (s *saver) place(v Object) (Ref, bool) {
 }
 
 func (d *Document) saveFull(ctx context.Context, out *saveOut, cfg saveConfig) error {
+	if err := d.createBeforeSave(); err != nil {
+		return err
+	}
 	s := &saver{d: d, ctx: ctx, cfg: cfg, out: out, nums: map[int]int{}, next: 1, ents: []saveEntry{{}}}
 	s.enc.maxDepth = int(bound(int64(d.limits.MaxNesting)))
 	s.enc.ref = s.mapRef

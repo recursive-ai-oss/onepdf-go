@@ -47,6 +47,7 @@ type Document struct {
 	strictErr error
 	pageTab   pageTable  // the page tree, flattened on first use
 	model     modelCache // lazily read catalog data (labels, names, outlines)
+	create    *createState // content creation: shared streams and work to finish before a save
 }
 
 // Diagnostic records something unusual the reader worked around.

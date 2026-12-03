@@ -104,6 +104,7 @@ func (d *Document) readStructure() error {
 		d.base = 0
 	case d.hdrOff > 0 && d.plausibleSection(start+d.hdrOff):
 		d.base = d.hdrOff
+		d.note(DiagInfo, -1, start+d.hdrOff, "offsets count from the %%PDF- header, not from the start of the file")
 	default:
 		return formatErr(-1, start, "startxref does not point at a cross-reference section")
 	}
@@ -154,17 +155,45 @@ func (d *Document) readStructure() error {
 	if lim := d.limits.MaxObjects; lim > 0 && d.objects > lim {
 		return limitErr("MaxObjects", int64(lim))
 	}
-	d.trailer = trailer
+	d.trailer = d.mergedTrailer(trailer)
 	// Re-bind every section's trailer to its revision so that references inside it resolve as of then.
 	for i, s := range d.sections {
 		if s.trailer != nil {
 			s.trailer.doc, s.trailer.rev = d, i
 		}
 	}
-	if !d.hasCatalog() {
-		return formatErr(-1, -1, "the trailer has no /Root catalog")
-	}
 	return nil
+}
+
+// mergedTrailer returns the newest trailer with Root, Info, ID and Encrypt
+// taken from older trailers when it lacks them (an incremental update may
+// repeat only what it changes). Each revision keeps its own trailer.
+func (d *Document) mergedTrailer(newest *Dict) *Dict {
+	missing := false
+	for _, k := range []string{"Root", "Info", "ID", "Encrypt"} {
+		if !newest.Has(k) {
+			missing = true
+		}
+	}
+	if !missing || len(d.sections) < 2 {
+		return newest
+	}
+	m := &Dict{doc: d, rev: d.newest}
+	for k, v := range newest.All() {
+		m.Set(k, v)
+	}
+	for _, k := range []string{"Root", "Info", "ID", "Encrypt"} {
+		if m.Has(k) {
+			continue
+		}
+		for i := len(d.sections) - 2; i >= 0; i-- {
+			if v := d.sections[i].trailer.Raw(k); v != nil {
+				m.Set(k, v)
+				break
+			}
+		}
+	}
+	return m
 }
 
 func (d *Document) hasCatalog() bool {
@@ -179,7 +208,7 @@ func (d *Document) hasCatalog() bool {
 // findStartXRef returns the offset the last "startxref" in the final 1024 bytes names (7.5.5).
 func (d *Document) findStartXRef() (int64, error) {
 	size := d.src.size()
-	n := int64(1024)
+	n := int64(8192)
 	if n > size {
 		n = size
 	}
@@ -239,6 +268,14 @@ func (d *Document) withWindow(off int64, first int, fn func(buf []byte, atEnd bo
 		if n >= size-off {
 			n = size - off
 			atEnd = true
+		}
+		if c := int64(d.rep.winCap); c > 0 {
+			// The repair scan reads objects through a bounded window: an object that runs past it is
+			// cut there, which keeps a file made of unterminated objects from costing quadratic time.
+			if n >= c {
+				n, atEnd = c, true
+			}
+			d.rep.winUsed += n
 		}
 		buf, err := d.src.window(off, int(n))
 		if err != nil {

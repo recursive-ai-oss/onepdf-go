@@ -98,6 +98,9 @@ func (r Revision) PageCount() int { return r.doc.pageCountAt(r.idx) }
 func (d *Document) PageCount() int { return d.pageCountAt(d.newest) }
 
 func (d *Document) pageCountAt(rev int) int {
+	if rev == d.newest {
+		return d.NumPages()
+	}
 	d.mu.Lock()
 	if n, ok := d.pages[rev]; ok {
 		d.mu.Unlock()

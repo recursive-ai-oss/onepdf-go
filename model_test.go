@@ -10,7 +10,7 @@ import (
 
 // modelDoc builds a file from numbered object bodies (object 1 must be the
 // catalog) with a classic cross-reference table.
-func modelDoc(t testing.TB, objs map[int]string) *Document {
+func modelDoc(t testing.TB, objs map[int]string, opts ...Option) *Document {
 	t.Helper()
 	b := newPDF("1.7")
 	offs := map[int]int{0: 0}
@@ -23,7 +23,7 @@ func modelDoc(t testing.TB, objs map[int]string) *Document {
 		offs[n] = b.obj(n, 0, objs[n])
 	}
 	b.table(offs, fmt.Sprintf("/Size %d/Root 1 0 R/Info 99 0 R", nums[len(nums)-1]+1))
-	d, err := OpenBytes(b.bytes())
+	d, err := OpenBytes(b.bytes(), opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,9 +136,19 @@ func TestPageTreeHostile(t *testing.T) {
 		objs[2+i] = fmt.Sprintf("<</Type /Pages/Kids [%d 0 R]/Count 1>>", 3+i)
 	}
 	objs[2+depth] = "<</Type /Page>>"
-	deep := pagesDoc(t, "", objs)
+	// With the nesting bound lifted the walk still needs no call stack for depth.
+	all := map[int]string{1: "<</Type /Catalog/Pages 2 0 R>>"}
+	for k, v := range objs {
+		all[k] = v
+	}
+	deep := modelDoc(t, all, WithLimits(Limits{MaxNesting: -1}))
 	if deep.NumPages() != 1 {
 		t.Errorf("deep tree: %d pages", deep.NumPages())
+	}
+	// At the default bound (256) the nodes beyond it are lost, not followed.
+	bounded := modelDoc(t, all)
+	if n := bounded.NumPages(); n != 0 || len(bounded.LostPages()) == 0 || bounded.LostPages()[0].Reason != LostTooDeep {
+		t.Errorf("default bound: %d pages, lost %v", n, bounded.LostPages())
 	}
 }
 

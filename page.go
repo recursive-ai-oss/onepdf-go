@@ -82,6 +82,7 @@ type pageTable struct {
 	once  sync.Once
 	pages []*Page
 	byObj map[int]int
+	lost  []LostPage
 }
 
 // inherited carries the four inheritable entries down the page tree.
@@ -94,9 +95,12 @@ func (d *Document) pagesFlat() *pageTable {
 }
 
 // buildPages flattens the page tree (ISO 32000-2 7.7.3) with an explicit stack.
-// A node reached twice, by a cycle or by sharing, counts once; a kid that is
-// not a dictionary is skipped; a node with no /Kids that is not typed /Pages
-// is a page, so a page missing its /Type still counts.
+// /Count is not trusted: the pages are the leaves reached. An entry that does
+// not lead to a page is dropped with a warning and listed in lost (see
+// LostPages); a node reached twice, by a cycle or by sharing, counts once. A
+// node with no /Kids is a page when its /Type is /Page, or when it has no
+// /Type and has /Contents, /MediaBox, /Resources or /Parent; a /Type /Pages
+// node without /Kids holds no page, and any other type is not a page.
 func (d *Document) buildPages(t *pageTable) {
 	t.byObj = map[int]int{}
 	cat := d.Catalog()
@@ -108,20 +112,47 @@ func (d *Document) buildPages(t *pageTable) {
 		return
 	}
 	type frame struct {
-		node *Dict
-		inh  inherited
+		node   *Dict
+		num    int
+		kids   *Array
+		next   int
+		inh    inherited
+		parent int
+	}
+	kidsOf := func(n *Dict) *Array {
+		k, _ := n.Get("Kids").(*Array)
+		return k
 	}
 	visited := map[int]bool{}
-	if r, ok := cat.Raw("Pages").(Ref); ok {
-		visited[r.Number] = true
+	rootRef, _ := cat.Raw("Pages").(Ref)
+	if rootRef.Number > 0 {
+		visited[rootRef.Number] = true
 	}
-	stack := []frame{{node: root}}
+	entry := 0 // index the next entry would have if every entry were a page
+	lose := func(reason LostPageReason, obj, parent int) {
+		t.lost = append(t.lost, LostPage{Index: entry, Reason: reason, Object: obj, Parent: parent})
+		entry++
+		d.softWarn(obj, "a page tree entry does not lead to a page (%s)", reason)
+	}
+	maxDepth := int(bound(int64(d.limits.MaxNesting)))
 	limit := d.limits.MaxObjects
-	for len(stack) > 0 {
-		f := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		n := f.node
-		inh := f.inh
+	addPage := func(n *Dict, inh inherited) bool {
+		p := &Page{doc: d, index: len(t.pages), dict: n,
+			inhMedia: inh.media, inhCrop: inh.crop, inhRotate: inh.rotate, inhRes: inh.res}
+		if r := n.Ref(); !r.IsZero() {
+			if _, dup := t.byObj[r.Number]; !dup {
+				t.byObj[r.Number] = p.index
+			}
+		}
+		t.pages = append(t.pages, p)
+		entry++
+		if limit > 0 && len(t.pages) >= limit {
+			d.note(DiagError, -1, -1, "page tree has more pages than MaxObjects; the rest is ignored")
+			return false
+		}
+		return true
+	}
+	enter := func(n *Dict, inh inherited) inherited {
 		if n.Has("MediaBox") {
 			inh.media = n.Raw("MediaBox")
 		}
@@ -134,42 +165,71 @@ func (d *Document) buildPages(t *pageTable) {
 		if n.Has("Resources") {
 			inh.res = n.Raw("Resources")
 		}
-		kids, _ := n.Get("Kids").(*Array)
-		if kids == nil {
-			if tp, ok := n.Name("Type"); ok && tp == "Pages" {
+		return inh
+	}
+	k := kidsOf(root)
+	if k == nil {
+		// A /Pages entry that is itself a page: a one-page document.
+		if tp, _ := root.Name("Type"); tp != "Pages" {
+			addPage(root, enter(root, inherited{}))
+		}
+		return
+	}
+	stack := []frame{{node: root, num: rootRef.Number, kids: k, inh: enter(root, inherited{})}}
+	for len(stack) > 0 {
+		f := &stack[len(stack)-1]
+		if f.next >= f.kids.Len() {
+			stack = stack[:len(stack)-1]
+			continue
+		}
+		raw := f.kids.Raw(f.next)
+		f.next++
+		parent, inh := f.num, f.inh
+		num := 0
+		var obj Object
+		if r, ok := raw.(Ref); ok {
+			num = r.Number
+			if visited[num] {
+				lose(LostRepeated, num, parent)
 				continue
 			}
-			p := &Page{doc: d, index: len(t.pages), dict: n,
-				inhMedia: inh.media, inhCrop: inh.crop, inhRotate: inh.rotate, inhRes: inh.res}
-			if r := n.Ref(); !r.IsZero() {
-				if _, dup := t.byObj[r.Number]; !dup {
-					t.byObj[r.Number] = p.index
-				}
+			visited[num] = true
+			if obj = d.Resolve(raw); obj == nil {
+				lose(LostMissingObject, num, parent)
+				continue
 			}
-			t.pages = append(t.pages, p)
-			if limit > 0 && len(t.pages) >= limit {
-				d.note(DiagError, -1, -1, "page tree has more pages than MaxObjects; the rest is ignored")
+		} else if obj = raw; obj == nil {
+			lose(LostNull, 0, parent)
+			continue
+		}
+		n, ok := obj.(*Dict)
+		if !ok {
+			lose(LostNotADictionary, num, parent)
+			continue
+		}
+		cinh := enter(n, inh)
+		if kk := kidsOf(n); kk != nil {
+			if maxDepth > 0 && len(stack) >= maxDepth {
+				lose(LostTooDeep, num, parent)
+				continue
+			}
+			stack = append(stack, frame{node: n, num: num, kids: kk, inh: cinh, parent: parent})
+			if limit > 0 && len(stack) > limit {
+				d.note(DiagError, -1, -1, "page tree is deeper than MaxObjects; the rest is ignored")
 				return
 			}
 			continue
 		}
-		// Push the kids in reverse so that they pop in order.
-		for i := kids.Len() - 1; i >= 0; i-- {
-			raw := kids.Raw(i)
-			if r, ok := raw.(Ref); ok {
-				if visited[r.Number] {
-					d.note(DiagWarning, r.Number, -1, "page tree node reached twice; read once")
-					continue
-				}
-				visited[r.Number] = true
+		tp, hasType := n.Name("Type")
+		switch {
+		case tp == "Pages":
+			// an interior node with no kids holds no page
+		case tp == "Page", !hasType && (n.Has("Contents") || n.Has("MediaBox") || n.Has("Resources") || n.Has("Parent")):
+			if !addPage(n, cinh) {
+				return
 			}
-			if k, ok := kids.Get(i).(*Dict); ok {
-				stack = append(stack, frame{node: k, inh: inh})
-			}
-		}
-		if limit > 0 && len(stack) > limit {
-			d.note(DiagError, -1, -1, "page tree is wider than MaxObjects; the rest is ignored")
-			return
+		default:
+			lose(LostNotAPage, num, parent)
 		}
 	}
 }
@@ -277,6 +337,8 @@ func (p *Page) readGeometry() pageGeometry {
 	}
 	media, ok := box(p.inhMedia, "MediaBox")
 	if !ok || media.IsEmpty() {
+		// ISO 32000-2 Table 31: /MediaBox is required; without a usable one the page is US Letter.
+		d.softWarn(p.dict.Ref().Number, "page %d has no usable /MediaBox; US Letter is used", pn)
 		media = defaultMedia
 		ok = false
 	}
@@ -301,7 +363,15 @@ func (p *Page) readGeometry() pageGeometry {
 			}
 		}
 	}
-	g.rotate = normalizeRotate(p.resolveObj(p.inhRotate))
+	rot := p.resolveObj(p.inhRotate)
+	g.rotate = normalizeRotate(rot)
+	if rot != nil {
+		if _, isNum := toNumber(rot); !isNum {
+			d.softWarn(p.dict.Ref().Number, "page %d: /Rotate is not a number; 0 is used", pn)
+		} else if f, _ := toNumber(rot); f != math.Trunc(f) || math.Mod(f, 90) != 0 {
+			d.softWarn(p.dict.Ref().Number, "page %d: /Rotate (%v) is not a multiple of 90; 0 is used", pn, f)
+		}
+	}
 	g.unit = 1
 	if u := toReal(p.dict.Get("UserUnit"), 1); u > 0 && !math.IsInf(u, 0) && !math.IsNaN(u) {
 		g.unit = u
@@ -474,3 +544,69 @@ func clamp01(v float64) float64 {
 	}
 	return v
 }
+
+func toNumber(o Object) (float64, bool) {
+	switch v := o.(type) {
+	case Int:
+		return float64(v), true
+	case Real:
+		return float64(v), !math.IsNaN(float64(v)) && !math.IsInf(float64(v), 0)
+	}
+	return 0, false
+}
+
+// LostPageReason says why a page-tree entry did not lead to a page.
+type LostPageReason int
+
+// Reasons a page-tree entry is lost.
+const (
+	// LostNull is a direct null in /Kids.
+	LostNull LostPageReason = iota
+	// LostMissingObject is a reference to an object the file does not hold.
+	LostMissingObject
+	// LostNotADictionary is a number, name, array or other non-dictionary.
+	LostNotADictionary
+	// LostNotAPage is a dictionary that is neither a page nor a page-tree node.
+	LostNotAPage
+	// LostRepeated is a node already visited: a page listed twice, or a cycle.
+	LostRepeated
+	// LostTooDeep is a node nested deeper than Limits.MaxNesting.
+	LostTooDeep
+)
+
+// String returns the reason as a lowercase hyphenated phrase, such as "missing-object".
+func (r LostPageReason) String() string {
+	switch r {
+	case LostNull:
+		return "null"
+	case LostMissingObject:
+		return "missing-object"
+	case LostNotADictionary:
+		return "not-a-dictionary"
+	case LostNotAPage:
+		return "not-a-page"
+	case LostRepeated:
+		return "repeated"
+	case LostTooDeep:
+		return "too-deep"
+	}
+	return "unknown"
+}
+
+// LostPage is a page-tree entry that did not lead to a page. A repaired file
+// can declare pages it no longer holds; the tree still lists them.
+type LostPage struct {
+	// Index is the position the entry would have had if every entry were a
+	// page. The pages after a lost entry are numbered without it.
+	Index int
+	// Reason says why the entry is lost.
+	Reason LostPageReason
+	// Object is the number of the object the entry points at, or 0 for a direct value.
+	Object int
+	// Parent is the number of the page-tree node that lists the entry, or 0 when that node is direct.
+	Parent int
+}
+
+// LostPages lists the page-tree entries that did not lead to a page, in the
+// order the tree declares them. The pages themselves are Page and Pages.
+func (d *Document) LostPages() []LostPage { return d.pagesFlat().lost }

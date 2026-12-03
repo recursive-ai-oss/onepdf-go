@@ -15,6 +15,8 @@ func init() { loadTextFont = loadPDFFont }
 type FontRequest struct {
 	// Name is the BaseFont without its subset tag.
 	Name string
+	// Family is the font family; it is the Name when the font gives none.
+	Family string
 	// Standard14 is the standard face the name stands for ("Helvetica-Bold"), "" if none.
 	Standard14 string
 	// Flags from the font descriptor, as booleans.
@@ -24,15 +26,41 @@ type FontRequest struct {
 	Ordering string
 	// Vertical is true for a font used in vertical writing mode.
 	Vertical bool
+	// AnyFace is set when the font is being drawn, not embedded: a provider
+	// may then answer a name it does not know with a generic face chosen by
+	// the descriptor flags (ISO 32000-2 9.6.2.2, 9.8.2): serif, fixed pitch,
+	// else sans serif. Embedding leaves it unset, so a font with no
+	// metric-compatible face stays without one.
+	AnyFace bool
+}
+
+// A Substitute is a font program a [FontProvider] offers for a font the
+// document does not embed.
+type Substitute struct {
+	// Name identifies the face ("LiberationSans-Regular").
+	Name string
+	// CacheKey identifies the program for caches; equal keys mean equal
+	// programs. It defaults to Name.
+	CacheKey string
+	// Data is a TrueType, OpenType or bare CFF program; FaceIndex picks the
+	// font of a collection.
+	Data      []byte
+	FaceIndex int
+	// Fallbacks are faces to try, in order, for characters Data has no glyph for.
+	Fallbacks []*Substitute
+	// MapCodePoint, when set, maps a Unicode value to the one the face's
+	// character map is asked for (a face that holds Symbol's characters at
+	// other code points).
+	MapCodePoint func(cp int) int
 }
 
 // A FontProvider supplies a stand-in program for fonts a PDF does not
-// embed. It returns the bytes of a TrueType, OpenType or bare CFF program.
-// The library finds glyphs by name, then by Unicode, and scales them
+// embed. The library finds glyphs by name, then by Unicode, and scales them
 // horizontally to the widths the PDF gives, within 0.4 to 2.5 times. A
 // provider must be safe for concurrent use and must not fetch anything.
 type FontProvider interface {
-	FindFont(req FontRequest) (program []byte, ok bool)
+	// FindFont returns the face for a request, or false for none.
+	FindFont(req FontRequest) (*Substitute, bool)
 }
 
 var (
@@ -41,24 +69,121 @@ var (
 )
 
 // RegisterFontProvider adds a provider consulted, in registration order,
-// for every font without an embedded program. With no provider such fonts
-// keep their widths and Unicode but have no outlines.
+// for every font without an embedded program, and by
+// [Document.EmbedSubstituteFonts] when the document has no provider of its
+// own. Registering a provider that is already registered changes nothing.
+// With no provider such fonts keep their widths and Unicode but have no
+// outlines. The library reads installed fonts only when the caller turns
+// them on with [UseSystemFonts] or registers [SystemFontProvider].
 func RegisterFontProvider(p FontProvider) {
 	if p == nil {
 		return
 	}
 	providerMu.Lock()
+	defer providerMu.Unlock()
+	for _, q := range providers {
+		if fontProviderEqual(p, q) {
+			return
+		}
+	}
 	providers = append(providers, p)
-	providerMu.Unlock()
 }
 
-func findSubstitute(req FontRequest) *fontProgram {
+// fontProviderEqual compares two providers, false for values that cannot be
+// compared.
+func fontProviderEqual(a, b FontProvider) (eq bool) {
+	defer func() {
+		if recover() != nil {
+			eq = false
+		}
+	}()
+	return a == b
+}
+
+// defaultProvider is what [DefaultFontProvider] returns: the registered
+// providers in registration order, with installed fonts around them when
+// [UseSystemFonts] is on: a close match by name first, a generic family by
+// the flags last.
+type defaultProvider struct {
+	registered []FontProvider
+	system     *systemFonts
+}
+
+func (c defaultProvider) FindFont(req FontRequest) (*Substitute, bool) {
+	if c.system != nil {
+		if f, ok := c.system.closeMatch(req); ok {
+			if s, ok := c.system.substitute(f); ok {
+				return s, true
+			}
+		}
+	}
+	for _, p := range c.registered {
+		if s, ok := p.FindFont(req); ok && s != nil && len(s.Data) > 0 {
+			return s, true
+		}
+	}
+	if c.system != nil && req.AnyFace {
+		return c.system.findGeneric(req)
+	}
+	return nil, false
+}
+
+// DefaultFontProvider returns the providers every document without one of
+// its own uses, as one: the registered providers in registration order and,
+// when [UseSystemFonts] is on, installed fonts (see there for the order). It
+// is nil when there are none.
+func DefaultFontProvider() FontProvider {
 	providerMu.RLock()
-	ps := append([]FontProvider(nil), providers...)
-	providerMu.RUnlock()
+	defer providerMu.RUnlock()
+	return defaultProviderLocked()
+}
+
+func defaultProviderLocked() FontProvider {
+	var sys *systemFonts
+	if SystemFontsEnabled() {
+		sys, _ = SystemFontProvider().(*systemFonts)
+	}
+	if len(providers) == 0 && sys == nil {
+		return nil
+	}
+	return defaultProvider{append([]FontProvider(nil), providers...), sys}
+}
+
+// SetFontProvider sets the provider this document asks first, before the
+// registered ones, for substitutes and for outlines of fonts it does not
+// embed. nil removes it.
+func (d *Document) SetFontProvider(p FontProvider) {
+	d.mu.Lock()
+	d.fontProvider = p
+	d.mu.Unlock()
+}
+
+// FontProvider returns the provider set with [Document.SetFontProvider], nil if none.
+func (d *Document) FontProvider() FontProvider {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.fontProvider
+}
+
+// findSubstitute asks the document's provider, then the registered ones.
+func findSubstitute(d *Document, req FontRequest) *fontProgram {
+	var ps []FontProvider
+	if d != nil {
+		if p := d.FontProvider(); p != nil {
+			ps = append(ps, p)
+		}
+	}
+	if p := DefaultFontProvider(); p != nil {
+		ps = append(ps, p)
+	}
+	if req.Family == "" {
+		req.Family = req.Name
+	}
+	req.AnyFace = true
 	for _, p := range ps {
-		if data, ok := p.FindFont(req); ok && len(data) > 0 {
-			if prog, err := parseFontProgram(data); err == nil {
+		if sub, ok := p.FindFont(req); ok && sub != nil && len(sub.Data) > 0 {
+			if prog, err := parseFontProgramFace(sub.Data, sub.FaceIndex); err == nil {
+				prog.mapCP, prog.fbSubs = sub.MapCodePoint, sub.Fallbacks
 				return prog
 			}
 		}

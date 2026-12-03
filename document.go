@@ -14,6 +14,8 @@ import (
 //
 // A Document built from OpenFile holds the file open until Close.
 type Document struct {
+	fontProvider FontProvider // see SetFontProvider
+
 	src    source
 	cfg    config
 	limits Limits

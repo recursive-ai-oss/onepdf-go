@@ -272,3 +272,19 @@ func TestTagKeepsLeadingKerning(t *testing.T) {
 		t.Fatalf("glyphs moved:\nbefore %s\nafter  %s", want, got)
 	}
 }
+
+// PDF/UA preparation edits the tree's dictionaries, so a tree read before it is stale afterwards.
+func TestStructureStaleAfterPreparePDFUA(t *testing.T) {
+	doc, _ := onepdf.OpenBytes(tagSample(), onepdf.WithEditing())
+	if _, err := doc.Tag(tagText(t, doc), tagByRole); err != nil {
+		t.Fatal(err)
+	}
+	old := doc.Structure()
+	_, _ = doc.PreparePDFUA(onepdf.PDFUAOptions{})
+	if !old.IsStale() {
+		t.Fatal("the tree read before PreparePDFUA is not stale")
+	}
+	if doc.Structure() == nil {
+		t.Fatal("no tree after preparation")
+	}
+}

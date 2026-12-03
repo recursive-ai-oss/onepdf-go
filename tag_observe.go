@@ -203,7 +203,7 @@ func (ro *tagObserver) paintPath(p *device.Path, st *device.State, stroke bool) 
 	}
 	b := p.BoundsUnder(st.CTM)
 	if stroke {
-		w := st.LineWidth / 2
+		w := float64(st.LineWidth / 2) // explicit conversion: no fused multiply-add
 		if w > 0 {
 			b = device.Rect{X0: b.X0 - w, Y0: b.Y0 - w, X1: b.X1 + w, Y1: b.Y1 + w}
 		}

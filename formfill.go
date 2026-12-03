@@ -256,7 +256,7 @@ func (f *AcroForm) ResetAll(opts ...FillOption) (int, error) {
 // ---- Field.SetValue and friends --------------------------------------------------------------------
 
 // SetValue stores value in the field and, unless FillWithoutAppearances is given, regenerates
-// the field's widget appearances (docs: the appearance generator draws /DA, /Q, comb and multi-line from the flags).
+// the field's widget appearances; the generator draws /DA, /Q, comb cells and multi-line text from the field's flags.
 //
 //   - Text: /V becomes a text string (PDFDocEncoding when possible, else UTF-16BE) and a stale /RV is
 //     removed. /MaxLen counts code points: a longer value is FormTooLong, or cut with FillTruncate.

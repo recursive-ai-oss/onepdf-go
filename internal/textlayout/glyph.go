@@ -40,6 +40,9 @@ type Glyph struct {
 	Span          int
 	ActualText    string
 	HasActualText bool
+	// Source numbers the glyph among the glyph slots of its page, in the order the page
+	// shows them. It is what ties a glyph back to the content stream it came from.
+	Source int
 }
 
 // Default glyph box extents in em.

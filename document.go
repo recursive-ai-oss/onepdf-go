@@ -52,6 +52,7 @@ type Document struct {
 	model      modelCache   // lazily read catalog data (labels, names, outlines)
 	create     *createState // content creation: shared streams and work to finish before a save
 	redacted   bool         // Redact or ApplyRedactAnnotations changed the document
+	structTree *StructTree  // the structure tree as last read, until the catalog's root changes or it is made stale
 }
 
 // Diagnostic records something unusual the reader worked around.

@@ -1,0 +1,87 @@
+package onepdf
+
+import (
+	"math"
+	"strings"
+)
+
+// Text returns the text of the element's marked content and of everything below
+// it, in the order the tree lists it. Each marked-content reference is read from
+// text extraction of its page, where every glyph knows its MCID; spaces are
+// inferred from glyph positions (a gap of more than 0.15 em, or a new line).
+// Content in form XObjects is matched by identifier alone, because extraction
+// does not say which stream a glyph came from. It returns "" for an element with
+// no readable content.
+func (e *StructElem) Text() string {
+	t := e.tree()
+	if t == nil {
+		return ""
+	}
+	type frame struct {
+		kids []StructChild
+		i    int
+	}
+	var order []StructChild
+	fr := []frame{{e.Children, 0}}
+	for len(fr) > 0 && len(order) < structWalkCap {
+		f := &fr[len(fr)-1]
+		if f.i >= len(f.kids) {
+			fr = fr[:len(fr)-1]
+			continue
+		}
+		c := f.kids[f.i]
+		f.i++
+		switch c.Kind {
+		case StructElement:
+			fr = append(fr, frame{c.Elem.Children, 0})
+		case StructContent:
+			order = append(order, c)
+		}
+	}
+	glyphs := map[int][]TextGlyph{}
+	var sb strings.Builder
+	for _, c := range order {
+		if c.Page < 0 || c.MCID < 0 {
+			continue
+		}
+		gs, ok := glyphs[c.Page]
+		if !ok {
+			if p, err := t.doc.Page(c.Page); err == nil {
+				if pt, err := p.Text(WithRetainGlyphs(true), WithUseStructureTree(false), WithDetectHeadersAndFooters(false)); err == nil {
+					gs = pt.Glyphs()
+				}
+			}
+			glyphs[c.Page] = gs
+		}
+		var prev *TextGlyph
+		for i := range gs {
+			g := &gs[i]
+			if g.MCID != c.MCID || g.Text == "" {
+				continue
+			}
+			if prev != nil && structGap(prev, g) && !strings.HasSuffix(sb.String(), " ") && !strings.HasPrefix(g.Text, " ") {
+				sb.WriteByte(' ')
+			}
+			sb.WriteString(g.Text)
+			prev = g
+		}
+		if sb.Len() > 0 && !strings.HasSuffix(sb.String(), " ") {
+			sb.WriteByte(' ')
+		}
+	}
+	return strings.TrimSpace(sb.String())
+}
+
+// structGap reports whether a space belongs between two consecutive glyphs of one run.
+func structGap(a, b *TextGlyph) bool {
+	size := a.Size()
+	if size <= 0 {
+		return false
+	}
+	ax, ay := a.Origin()
+	bx, by := b.Origin()
+	if math.Abs(by-ay) > 0.5*size {
+		return true
+	}
+	return bx-(ax+float64(a.Advance*size)) > 0.15*size
+}

@@ -9,6 +9,8 @@ import (
 
 // uaPrepare makes the repairs PreparePDFUA lists.
 func (d *Document) uaPrepare(ctx context.Context, o PDFUAOptions) error {
+	// The repairs edit element dictionaries directly, so a structure tree read before is out of date.
+	defer d.structInvalidate()
 	cat := d.Catalog()
 	if cat == nil {
 		return nil

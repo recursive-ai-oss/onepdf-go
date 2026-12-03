@@ -63,6 +63,7 @@ func (p *Page) extractText(ctx context.Context, cfg textConfig, retain bool, tre
 	in := textlayout.Input{Index: p.index, Width: dev.width, Height: dev.height, Glyphs: dev.glyphs, Tree: tree}
 	res := textlayout.Analyze(in, cfg.opts)
 	pt := newPageText(res, cfg, retain)
+	pt.doc, pt.slots = p.doc, dev.slot
 	if !retain {
 		retainCfg := cfg
 		pt.reread = func() ([]TextGlyph, error) {

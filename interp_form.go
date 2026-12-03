@@ -206,7 +206,7 @@ func (in *interp) softMask(s *stream, d *Dict) *device.SoftMask {
 	if tr := d.Get("TR"); tr != nil {
 		if n, ok := tr.(Name); !ok || n != "Identity" {
 			m.Transfer = canonObject(tr)
-			if fn := in.doc.parseFunction(d.Raw("TR"), 0); fn != nil && fn.numIn() == 1 && fn.numOut() >= 1 {
+			if fn := in.doc.parseFunction(d.Raw("TR"), 0); fn != nil && fn.numIn() == 1 && fn.numOut() >= 1 && !in.skipOverBudget(fn, "transfer function") {
 				var tab [256]byte
 				var out [funcMaxOut]float64
 				for i := range tab {

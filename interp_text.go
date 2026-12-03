@@ -140,12 +140,12 @@ func (in *interp) showString(s *stream, b []byte) {
 	// The glyph budget is spent before the glyphs are built, so one string of
 	// millions of characters never allocates them (ISO 32000-2 9.4.3 has no
 	// bound; real pages show far fewer).
-	if in.glyphs >= interpMaxGlyphs {
-		in.err = limitErr("glyphs per page", interpMaxGlyphs)
+	if in.maxGlyphs > 0 && in.glyphs >= in.maxGlyphs {
+		in.err = limitErr("glyphs per page", int64(in.maxGlyphs))
 		return
 	}
 	cut := false
-	if room := interpMaxGlyphs - in.glyphs; len(b) > room {
+	if room := in.maxGlyphs - in.glyphs; in.maxGlyphs > 0 && len(b) > room {
 		b, cut = b[:room], true
 	}
 	in.glyphs += len(b)
@@ -206,7 +206,7 @@ func (in *interp) showString(s *stream, b []byte) {
 	s.tm = device.Translate(x, y).Mul(s.tm)
 	if cut && in.err == nil {
 		// The run's glyphs up to the budget were delivered.
-		in.err = limitErr("glyphs per page", interpMaxGlyphs)
+		in.err = limitErr("glyphs per page", int64(in.maxGlyphs))
 	}
 }
 

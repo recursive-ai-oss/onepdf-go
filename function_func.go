@@ -55,6 +55,23 @@ func (f *function) eval(in *[8]float64, out *[funcMaxOut]float64) {
 	}
 }
 
+// overBudget reports a Type 4 function that may run past its per-evaluation
+// operation budget (Limits.MaxFunctionOps). Its outputs are not reliable.
+func (f *function) overBudget() bool {
+	switch {
+	case f == nil:
+	case f.p != nil:
+		return f.p.over
+	case f.t != nil:
+		for _, sub := range f.t.fns {
+			if sub.overBudget() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // maxFuncDepth bounds how deep stitching functions nest.
 const maxFuncDepth = 16
 

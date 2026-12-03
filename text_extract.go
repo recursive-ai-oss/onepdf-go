@@ -48,11 +48,17 @@ func (p *Page) extractText(ctx context.Context, cfg textConfig, retain bool, tre
 		return nil, errTextUnavailable
 	}
 	dev := newTextDevice()
+	switch lim := p.doc.limits.MaxGlyphs; {
+	case lim < 0:
+		dev.maxGlyphs = 0
+	case lim > 0:
+		dev.maxGlyphs = lim
+	}
 	if err := textRunPage(ctx, p, dev); err != nil {
 		return nil, err
 	}
 	if dev.overflow {
-		return nil, limitErr("glyphs per page", textMaxGlyphs)
+		return nil, limitErr("glyphs per page", int64(dev.maxGlyphs))
 	}
 	in := textlayout.Input{Index: p.index, Width: dev.width, Height: dev.height, Glyphs: dev.glyphs, Tree: tree}
 	res := textlayout.Analyze(in, cfg.opts)

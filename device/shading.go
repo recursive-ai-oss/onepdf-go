@@ -56,6 +56,21 @@ type Mesh struct {
 	// types 4 and 5.
 	Patches, Div int
 	Truncated    bool
+	// PatchPoints holds the control points of every patch of a type 6 or 7
+	// mesh as decoded: 32 numbers per patch, x then y of the 16 points of the
+	// 4x4 control grid in row-major order (ISO 32000-2 8.7.4.5.7:
+	// row 0 is p00 p01 p02 p03, row 1 p10 p11 p12 p13, and so on). Interior
+	// points are read from the stream for a type 7 patch and derived from the
+	// boundary for a type 6 patch. A patch that continues the previous one
+	// (flag 1, 2 or 3) has its shared edge filled in. Coordinates are in
+	// shading space after /Decode. Nil for types 4 and 5.
+	PatchPoints []float64
+	// PatchParameters holds the colour operands of the four corners of every
+	// patch, as decoded from the stream before any conversion: per patch,
+	// four groups in the corner order of the stream, each of one parameter
+	// when the shading has a Function and otherwise one value per component
+	// of the shading's space. Nil for types 4 and 5.
+	PatchParameters []float64
 	// Counts, when set, overrides the vertex and triangle counts reported by
 	// NumVertices and NumTriangles. It is set by lists parsed from text.
 	Counts *MeshCounts

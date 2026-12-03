@@ -65,6 +65,8 @@ func (d *Document) parseTable(buf []byte, pos int, winOff int64, atEnd bool) (*x
 			e := xrefEntry{b: int32(clampGen(b.Int))}
 			if c.Bytes[0] == 'n' && a.Int > 0 {
 				e.kind, e.a = 1, a.Int
+			} else if c.Bytes[0] == 'f' {
+				e.a = a.Int // a free entry's first field is the next free object: an incremental save chains onto it
 			}
 			recs = append(recs, xrefRec{int(first + i), e})
 		}
@@ -188,7 +190,7 @@ func (d *Document) xrefStreamRecs(s *Stream) ([]xrefRec, error) {
 			var e xrefEntry
 			switch typ {
 			case 0:
-				e = xrefEntry{b: int32(clampGen(f3))}
+				e = xrefEntry{a: f2, b: int32(clampGen(f3))}
 			case 1:
 				e = xrefEntry{kind: 1, a: f2, b: int32(clampGen(f3))}
 				if f2 <= 0 {

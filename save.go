@@ -44,6 +44,9 @@ type saveConfig struct {
 	id          []byte
 	encAction   encAction
 	encSettings encryptSettings
+	// ua is set by WithPDFUA; capVersion lowers the header of a conformance save (ISO 14289-1 6.1).
+	ua         *PDFUAOptions
+	capVersion string
 }
 
 // WithXRefFormat sets the cross-reference format. The default is XRefAuto.
@@ -142,6 +145,11 @@ func (d *Document) Save(w io.Writer, opts ...SaveOption) error {
 func (d *Document) SaveContext(ctx context.Context, w io.Writer, opts ...SaveOption) (err error) {
 	defer recoverSave(&err)
 	cfg := newSaveConfig(opts)
+	if cfg.ua != nil {
+		if err := d.uaBeforeSave(ctx, &cfg); err != nil {
+			return err
+		}
+	}
 	out := newSaveOut(w)
 	if err := d.saveFull(ctx, out, cfg); err != nil {
 		return err
@@ -319,6 +327,9 @@ func (d *Document) saveFull(ctx context.Context, out *saveOut, cfg saveConfig) e
 			version = cfg.minVersion
 		}
 	}
+	if cfg.capVersion != "" && versionLess(cfg.capVersion, version) {
+		version = cfg.capVersion
+	}
 	trailer := d.trailer
 	// Encryption is decided before anything is written: it fixes the version and the identifier,
 	// which the file key of the older revisions depends on.
@@ -336,7 +347,7 @@ func (d *Document) saveFull(ctx context.Context, out *saveOut, cfg saveConfig) e
 			if wc.r >= 6 {
 				need = "2.0"
 			}
-			if versionLess(version, need) {
+			if versionLess(version, need) && (cfg.capVersion == "" || !versionLess(cfg.capVersion, need)) {
 				version = need
 			}
 		}

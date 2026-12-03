@@ -23,9 +23,8 @@ func (d *Document) setupSecurity() error {
 	}
 	d.mu.Lock()
 	d.sec = h
-	d.cache, d.cacheLen = nil, 0
-	d.objstms, d.stmLen = nil, 0
 	d.mu.Unlock()
+	d.cache.reset()
 	return nil
 }
 

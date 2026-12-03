@@ -1,9 +1,12 @@
 package onepdf
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
+	"sync/atomic"
+	"time"
 )
 
 // source gives the parser read access to the file's bytes.
@@ -81,6 +84,9 @@ func (s *readerSource) close() error {
 	return nil
 }
 
+// mtimeInterval is how often a file's modification time is compared with the one seen at open.
+const mtimeInterval = 100 * time.Millisecond
+
 func fileSource(f *os.File) (*readerSource, error) {
 	st, err := f.Stat()
 	if err != nil {
@@ -89,9 +95,13 @@ func fileSource(f *os.File) (*readerSource, error) {
 	if !st.Mode().IsRegular() {
 		return nil, fmt.Errorf("onepdf: %s is not a regular file", f.Name())
 	}
-	n := st.Size()
+	n, mtime := st.Size(), st.ModTime()
+	var lastCheck atomic.Int64
+	lastCheck.Store(time.Now().UnixNano())
 	return &readerSource{r: f, n: n, closer: f, check: func() error {
-		// ISO 32000-2 gives no rule here; reading a file that grew or shrank would mix two versions of it.
+		// ISO 32000-2 gives no rule here; reading a file that grew or shrank, or was
+		// rewritten at the same length, would mix two versions of it. The length costs
+		// nothing extra beside the Stat call; the time is compared at most every 100 ms.
 		cur, err := f.Stat()
 		if err != nil {
 			return err
@@ -99,6 +109,28 @@ func fileSource(f *os.File) (*readerSource, error) {
 		if cur.Size() != n {
 			return fmt.Errorf("%w: length was %d, now %d", ErrSourceChanged, n, cur.Size())
 		}
+		now := time.Now().UnixNano()
+		if last := lastCheck.Load(); now-last >= int64(mtimeInterval) && lastCheck.CompareAndSwap(last, now) {
+			if !cur.ModTime().Equal(mtime) {
+				return fmt.Errorf("%w: modification time was %s, now %s", ErrSourceChanged,
+					mtime.UTC().Format(time.RFC3339Nano), cur.ModTime().UTC().Format(time.RFC3339Nano))
+			}
+		}
 		return nil
 	}}, nil
+}
+
+// ctxSource fails reads once ctx is done. It wraps the source only while a
+// document is being opened, so that reading the structure or repairing a large
+// file can be cancelled.
+type ctxSource struct {
+	source
+	ctx context.Context
+}
+
+func (c ctxSource) window(off int64, n int) ([]byte, error) {
+	if err := c.ctx.Err(); err != nil {
+		return nil, err
+	}
+	return c.source.window(off, n)
 }

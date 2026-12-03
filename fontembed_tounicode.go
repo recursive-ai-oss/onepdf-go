@@ -245,8 +245,19 @@ type ToUnicodeReport struct {
 // skipped and not listed. Existing entries stay. The document must be
 // editable.
 func (d *Document) AddMissingToUnicode(opts ...ToUnicodeOption) (*ToUnicodeReport, error) {
+	return d.AddMissingToUnicodeContext(context.Background(), opts...)
+}
+
+// AddMissingToUnicodeContext is AddMissingToUnicode that stops with ctx.Err()
+// when ctx is done: while it scans the objects, while it reads the pages for
+// the codes they show, and between fonts. Fonts already given their map keep
+// it; nothing is half written.
+func (d *Document) AddMissingToUnicodeContext(ctx context.Context, opts ...ToUnicodeOption) (*ToUnicodeReport, error) {
 	if !d.Editable() {
 		return nil, ErrNotEditable
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	var cfg toUnicodeConfig
 	for _, o := range opts {
@@ -258,6 +269,11 @@ func (d *Document) AddMissingToUnicode(opts ...ToUnicodeOption) (*ToUnicodeRepor
 	var fonts []*Dict
 	var nums []int
 	for n := 1; n < d.ObjectCount(); n++ {
+		if n&255 == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		o, err := d.Object(n)
 		if err != nil {
 			continue
@@ -280,8 +296,14 @@ func (d *Document) AddMissingToUnicode(opts ...ToUnicodeOption) (*ToUnicodeRepor
 	if len(fonts) == 0 {
 		return rep, nil
 	}
-	shown := d.fontCodesShown(contextBackground(), fonts)
+	shown := d.fontCodesShown(ctx, fonts)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	for i, fd := range fonts {
+		if err := ctx.Err(); err != nil {
+			return rep, err
+		}
 		codes := fontSortedCodes(shown[i])
 		tf, err := loadPDFFont(d, fd)
 		if err != nil || tf == nil {
@@ -370,5 +392,3 @@ func fontEncodingExplainsUnicode(fd *Dict) bool {
 func fontGlyphNameOf(fd *Dict, code int) string {
 	return type3GlyphName(fd, uint32(code))
 }
-
-func contextBackground() context.Context { return context.Background() }

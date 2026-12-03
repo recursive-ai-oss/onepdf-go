@@ -8,12 +8,6 @@ import (
 	"recursiveai.org/go/onepdf/internal/lex"
 )
 
-// cacheBudget is the approximate memory the object cache may hold before it is emptied.
-const cacheBudget = 64 << 20
-
-// objStreamBudget bounds the decoded object streams kept for member lookups.
-const objStreamBudget = 128 << 20
-
 // maxLoadDepth bounds nested loads: a stream length that is an indirect
 // object, an object stream that sits in another object stream.
 const maxLoadDepth = 8
@@ -41,17 +35,53 @@ func (d *Document) loadObject(num, rev, depth int) (Object, error) {
 		return nil, nil
 	}
 	key := objKey{num: num, rev: rev, e: e}
-	d.mu.Lock()
-	v, hit := d.cache[key]
-	d.mu.Unlock()
-	if hit {
+	ck := makeCacheKey(cacheObject, key)
+	if v, hit := d.cache.get(ck); hit {
+		obj, _ := v.(Object)
 		if editing {
-			v = d.ed.pin(d, num, v)
+			obj = d.ed.pin(d, num, obj)
 		}
-		return v, nil
+		return obj, nil
 	}
-	var obj Object
-	var err error
+	// Goroutines asking for the same object at once share one load. Only a
+	// top-level call waits: a nested load (a stream length, an object
+	// stream) never does, so two loads that need each other cannot deadlock.
+	var fl *flight
+	if depth == 0 {
+		var led bool
+		if fl, led = d.cache.begin(key); !led {
+			if fl.err != nil {
+				return nil, fl.err
+			}
+			obj := fl.obj
+			if editing {
+				obj = d.ed.pin(d, num, obj)
+			}
+			return obj, nil
+		}
+	}
+	obj, err := d.loadEntry(num, e, key, rev, depth, fl)
+	if err != nil {
+		return nil, err
+	}
+	if editing {
+		obj = d.ed.pin(d, num, obj)
+	}
+	return obj, nil
+}
+
+// loadEntry reads the object for a cache miss and stores it. fl is the flight
+// this call leads, or nil; it is always ended.
+func (d *Document) loadEntry(num int, e xrefEntry, key objKey, rev, depth int, fl *flight) (obj Object, err error) {
+	if fl != nil {
+		defer func() {
+			if r := recover(); r != nil {
+				d.cache.end(key, fl, nil, formatErr(num, -1, "internal error while reading object %d: %v", num, r))
+				panic(r)
+			}
+			d.cache.end(key, fl, obj, err)
+		}()
+	}
 	if e.kind == 1 {
 		obj, err = d.loadInUse(num, e, rev, depth)
 	} else {
@@ -61,17 +91,7 @@ func (d *Document) loadObject(num, rev, depth int) (Object, error) {
 		d.note(DiagError, num, -1, "%v", err)
 		return nil, err
 	}
-	if editing {
-		obj = d.ed.pin(d, num, obj)
-	}
-	d.mu.Lock()
-	if d.cache == nil || d.cacheLen > cacheBudget {
-		d.cache = make(map[objKey]Object)
-		d.cacheLen = 0
-	}
-	d.cache[key] = obj
-	d.cacheLen += approxSize(obj)
-	d.mu.Unlock()
+	d.cache.putObject(makeCacheKey(cacheObject, key), obj, approxSize(obj))
 	return obj, nil
 }
 
@@ -367,11 +387,8 @@ func (d *Document) objStream(container, rev, depth int) (*objStream, error) {
 		return nil, d.warn(container, -1, "object stream %d is missing; its objects read as null", container)
 	}
 	key := objKey{num: container, rev: rev, e: e}
-	d.mu.Lock()
-	os, hit := d.objstms[key]
-	d.mu.Unlock()
-	if hit {
-		return os, nil
+	if v, hit := d.cache.get(makeCacheKey(cacheObjStm, key)); hit {
+		return v.(*objStream), nil
 	}
 	v, err := d.loadObject(container, rev, depth)
 	if err != nil {
@@ -388,18 +405,11 @@ func (d *Document) objStream(container, rev, depth int) (*objStream, error) {
 		}
 		return nil, d.warn(container, -1, "object stream %d cannot be decoded (%s); its objects read as null", container, causeText(err))
 	}
-	os, err = d.readObjStmHeader(container, data, s.dict.Int("N", -1), s.dict.Int("First", -1))
+	os, err := d.readObjStmHeader(container, data, s.dict.Int("N", -1), s.dict.Int("First", -1))
 	if err != nil {
 		return nil, err
 	}
-	d.mu.Lock()
-	if d.objstms == nil || d.stmLen > objStreamBudget {
-		d.objstms = make(map[objKey]*objStream)
-		d.stmLen = 0
-	}
-	d.objstms[key] = os
-	d.stmLen += int64(len(data))
-	d.mu.Unlock()
+	d.cache.putObject(makeCacheKey(cacheObjStm, key), os, int64(len(data))+16*int64(len(os.nums)))
 	return os, nil
 }
 

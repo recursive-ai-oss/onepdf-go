@@ -42,6 +42,7 @@ const (
 func (d *Document) scanFile() *repairScan {
 	sc := &repairScan{offs: map[int]int64{}, gens: map[int]int{}}
 	shadow := &Document{src: d.src, cfg: d.cfg, limits: d.limits, hdrOff: d.hdrOff}
+	shadow.cache.budget = d.cfg.cacheBytes
 	shadow.rep.winCap = scanObjectWindow
 	// Objects are parsed only to find stream data and types. The budget keeps a hostile file
 	// (a million headers, each followed by an unterminated string) from costing quadratic time.

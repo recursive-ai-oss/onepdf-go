@@ -209,22 +209,15 @@ func (p *Page) ClearUserUnit() error {
 	return nil
 }
 
-// SetBoxColor sets how a viewer outlines the crop, bleed, trim or art box (ISO 32000-2 14.11.2.2).
-// The media box has none, and colours outside 0 to 1 or a negative or non-finite line width are ErrArgument.
-func (p *Page) SetBoxColor(b PageBox, c BoxColor) error {
-	if err := p.pageopsEditable(); err != nil {
-		return err
-	}
-	if b != CropBox && b != BleedBox && b != TrimBox && b != ArtBox {
-		return argErr("the %s has no colour information", b)
-	}
+// boxColorEntry builds one /BoxColorInfo entry (ISO 32000-2 14.11.2.2, Table 363) from c.
+func boxColorEntry(c BoxColor) (*Dict, error) {
 	for _, v := range [...]float64{c.R, c.G, c.B} {
 		if !(v >= 0 && v <= 1) {
-			return argErr("a box colour component must be between 0 and 1")
+			return nil, argErr("a box colour component must be between 0 and 1")
 		}
 	}
 	if !(c.LineWidth >= 0) || math.IsInf(c.LineWidth, 0) {
-		return argErr("a box line width must be finite and not negative")
+		return nil, argErr("a box line width must be finite and not negative")
 	}
 	e := NewDict()
 	e.Set("C", NewArray(numObject(c.R), numObject(c.G), numObject(c.B)))
@@ -234,7 +227,7 @@ func (p *Page) SetBoxColor(b PageBox, c BoxColor) error {
 		dash := NewArray()
 		for _, v := range c.Dash {
 			if !(v >= 0) || math.IsInf(v, 0) {
-				return argErr("a dash length must be finite and not negative")
+				return nil, argErr("a dash length must be finite and not negative")
 			}
 			dash.Append(numObject(v))
 		}
@@ -243,6 +236,22 @@ func (p *Page) SetBoxColor(b PageBox, c BoxColor) error {
 		}
 	} else {
 		e.Set("S", Name("S"))
+	}
+	return e, nil
+}
+
+// SetBoxColor sets how a viewer outlines the crop, bleed, trim or art box (ISO 32000-2 14.11.2.2).
+// The media box has none, and colours outside 0 to 1 or a negative or non-finite line width are ErrArgument.
+func (p *Page) SetBoxColor(b PageBox, c BoxColor) error {
+	if err := p.pageopsEditable(); err != nil {
+		return err
+	}
+	if b != CropBox && b != BleedBox && b != TrimBox && b != ArtBox {
+		return argErr("the %s has no colour information", b)
+	}
+	e, err := boxColorEntry(c)
+	if err != nil {
+		return err
 	}
 	info := p.dict.Dict("BoxColorInfo")
 	if info == nil {

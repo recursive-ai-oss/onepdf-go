@@ -1,6 +1,7 @@
 package onepdf
 
 import (
+	"context"
 	"math"
 	"strings"
 )
@@ -211,6 +212,12 @@ func (f *AcroForm) formfillSettle(in *interp, skip *Field, fonts map[string]Ref)
 // fields get none. When every widget has an appearance afterwards, /NeedAppearances is cleared by
 // the rule that fills follow. It needs a document opened with WithEditing.
 func (f *AcroForm) GenerateMissingAppearances() (int, error) {
+	return f.GenerateMissingAppearancesContext(context.Background())
+}
+
+// GenerateMissingAppearancesContext is GenerateMissingAppearances that stops
+// with ctx.Err() when ctx is done, between widgets, returning how many it had stored.
+func (f *AcroForm) GenerateMissingAppearancesContext(ctx context.Context) (int, error) {
 	if err := f.formfillEditable(); err != nil {
 		return 0, err
 	}
@@ -224,6 +231,9 @@ func (f *AcroForm) GenerateMissingAppearances() (int, error) {
 		for _, w := range fl.Widgets {
 			if formfillWidgetHasAppearance(fl, w) {
 				continue
+			}
+			if err := ctx.Err(); err != nil {
+				return count, err
 			}
 			state := ""
 			if fl.kind == FieldCheckBox || fl.kind == FieldRadioButton {

@@ -62,7 +62,7 @@ func (s *Stream) Raw() ([]byte, error) {
 	}
 	// The stored size is checked before the bytes are read (the same bound as the decoded size).
 	if lim := bound(s.doc.limits.MaxDecodedStream); lim > 0 && s.n > lim {
-		return nil, limitErr("MaxDecodedStream", lim)
+		return nil, &LimitError{Limit: "MaxDecodedStream", Max: lim, Object: s.ref.Number, Offset: s.off}
 	}
 	b, err := s.doc.src.window(s.off, int(s.n))
 	if err != nil {
@@ -190,6 +190,14 @@ func (s *Stream) decodePartial(ctx context.Context, maxOut int64) (data []byte, 
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
+	// A stream read from the file of a document that is not being edited
+	// decodes the same way every time, so its result is kept within the cache budget.
+	cacheable := maxOut == 0 && s.doc != nil && s.doc.ed == nil && !s.mem && s.data == nil && s.dict.Has("Filter")
+	if cacheable {
+		if v, ok := s.doc.cache.getDecoded(s); ok {
+			return v, nil, nil
+		}
+	}
 	raw, err := s.Raw()
 	if err != nil {
 		return nil, nil, err
@@ -227,6 +235,9 @@ func (s *Stream) decodePartial(ctx context.Context, maxOut int64) (data []byte, 
 		}
 		data = out
 	}
+	if cacheable && s.doc.cache.fits(int64(len(data))) {
+		s.doc.cache.putDecoded(s, data, int64(len(data))+64)
+	}
 	return data, nil, nil
 }
 
@@ -259,7 +270,7 @@ func mapFilterError(err error, s *Stream) error {
 		if s.doc != nil {
 			max = s.doc.limits.MaxDecodedStream
 		}
-		return &LimitError{Limit: "MaxDecodedStream", Max: max}
+		return &LimitError{Limit: "MaxDecodedStream", Max: max, Object: s.ref.Number, Offset: s.off}
 	case errors.Is(err, filter.ErrUnsupported):
 		return fmt.Errorf("%w: %v", ErrUnsupported, err)
 	case errors.Is(err, filter.ErrFormat):

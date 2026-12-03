@@ -302,6 +302,12 @@ func (w *tagWalker) drain() error {
 // A Link or Figure that points at content that is not there is common in files from
 // some producers.
 func (t *StructTree) FindMissingContent() ([]StructChild, error) {
+	return t.FindMissingContentContext(context.Background())
+}
+
+// FindMissingContentContext is FindMissingContent that stops when ctx is done
+// and returns ctx's error with what it had found. It checks between references.
+func (t *StructTree) FindMissingContentContext(ctx context.Context) ([]StructChild, error) {
 	if t.stale {
 		return nil, structStaleError{}
 	}
@@ -340,6 +346,9 @@ func (t *StructTree) FindMissingContent() ([]StructChild, error) {
 		case StructElement:
 			stack = append(stack, frame{c.Elem.Children, 0})
 		case StructContent:
+			if err := ctx.Err(); err != nil {
+				return out, err
+			}
 			var ids map[int]bool
 			if c.Stream != nil {
 				if ids = streamIDs[c.Stream]; ids == nil {

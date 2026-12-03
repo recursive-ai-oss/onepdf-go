@@ -108,6 +108,9 @@ func (in *interp) initialState(base device.Matrix) {
 
 // page interprets p: content, then annotations.
 func (in *interp) runPage(p *Page) error {
+	if err := in.ctx.Err(); err != nil {
+		return err
+	}
 	in.pageInfo = p.pageGeometry(in.cfg)
 	in.initOC()
 	in.initialState(in.pageInfo.Base)

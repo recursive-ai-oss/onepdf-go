@@ -24,6 +24,19 @@ const (
 	AnnotationsNone
 )
 
+// String returns "view", "print" or "none".
+func (m AnnotationMode) String() string {
+	switch m {
+	case AnnotationsView:
+		return "view"
+	case AnnotationsPrint:
+		return "print"
+	case AnnotationsNone:
+		return "none"
+	}
+	return fmt.Sprintf("AnnotationMode(%d)", uint8(m))
+}
+
 type interpConfig struct {
 	box        device.PageBox
 	rotation   bool
@@ -117,8 +130,10 @@ func (p *Page) Interpret(dev device.Device, opts ...InterpretOption) error {
 	return p.InterpretContext(context.Background(), dev, opts...)
 }
 
-// InterpretContext is Interpret with cancellation: when ctx is done the page
-// stops at the next operator and ctx's error is returned.
+// InterpretContext is Interpret with cancellation: a context that is already
+// done returns its error before anything is drawn, and one that ends during
+// the page stops it within 1024 operators; ctx's error is returned and the
+// device has received a balanced prefix.
 func (p *Page) InterpretContext(ctx context.Context, dev device.Device, opts ...InterpretOption) (err error) {
 	cfg := newInterpConfig(opts)
 	in := newInterp(p.doc, ctx, dev, cfg)

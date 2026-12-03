@@ -593,7 +593,7 @@ func scaleSamples(raw []byte, w, h, stride, comps, chans, bpc int, decode, rng [
 		if span == 0 {
 			return 0
 		}
-		n := (v - rng[2*c]) / span * 255
+		n := float64((v - rng[2*c]) / span * 255) // no fused multiply-add
 		switch {
 		case !(n > 0):
 			return 0

@@ -1,4 +1,4 @@
-// Package onepdf reads PDF files.
+// Package onepdf reads, edits and writes PDF files.
 //
 // It is pure Go with no dependencies. Open a document from a file, a byte
 // slice or an io.ReaderAt:
@@ -22,6 +22,30 @@
 // the /Prev chain of incremental updates, and loads objects lazily. Every
 // update is a Revision whose objects, trailer and catalog can be read as they
 // were. Linearized files read like any other file.
+//
+// # Editing and saving
+//
+// A document opened with WithEditing can be changed: Dict.Put and Dict.Remove,
+// Array.Add, Insert, SetAt, RemoveAt and Clear, Stream.SetData and
+// SetStoredBytes change objects in place, and Document.AddObject, SetObject and
+// RemoveObject add, replace and free indirect objects. SetInfo, SetXMP,
+// AttachFile, InsertBlankPage and RemovePage are the document-level edits built
+// on them. An editable document keeps every object it reads in memory, and each
+// change marks the indirect object it lives in, however deeply nested, so that
+// nothing is lost and an incremental save knows what to write. A value that is
+// already an indirect object is stored as its reference, a stream with no
+// document is added as a new object, and a value of another document is refused
+// with ErrArgument. Changes on a document opened without WithEditing, or on an
+// object of an earlier Revision, return ErrNotEditable. Editing is for one
+// goroutine at a time; reading stays concurrent.
+//
+// Save writes a new, clean file (classic table, or cross-reference stream with
+// object streams); SaveIncremental appends an update to the original bytes.
+// Both take SaveOption values (WithXRefFormat, WithObjectStreams,
+// WithCompressedStreams, WithMinimumVersion, WithDocumentID, WithEncryption and
+// WithoutEncryption). The same document and options give the same bytes,
+// except that encryption uses random salts and vectors. New makes an empty
+// editable document.
 //
 // # Hostile input
 //

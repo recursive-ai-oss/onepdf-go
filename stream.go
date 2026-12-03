@@ -19,7 +19,8 @@ type Stream struct {
 	dict *Dict
 	off  int64  // where the stored bytes start in the document's source
 	n    int64  // how many bytes are stored
-	data []byte // the stored bytes, for a stream not read from a document
+	data []byte // the stored bytes, for a stream not read from a document or one whose data was replaced
+	mem  bool   // data holds the stored bytes, whatever the source says
 }
 
 // NewStream returns a stream with the given dictionary and stored bytes. It
@@ -40,7 +41,7 @@ func (s *Stream) Ref() Ref { return s.ref }
 // StoredLength returns the number of stored bytes, which can differ from the
 // dictionary's /Length when that was wrong.
 func (s *Stream) StoredLength() int64 {
-	if s.data != nil || s.doc == nil {
+	if s.mem || s.doc == nil {
 		return int64(len(s.data))
 	}
 	return s.n
@@ -48,7 +49,7 @@ func (s *Stream) StoredLength() int64 {
 
 // Raw returns the stored bytes, still filtered. The result must not be modified.
 func (s *Stream) Raw() ([]byte, error) {
-	if s.doc == nil || s.data != nil {
+	if s.mem || s.doc == nil || s.data != nil {
 		return s.data, nil
 	}
 	if s.n > math.MaxInt32 && s.n > int64(math.MaxInt) {

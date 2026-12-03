@@ -10,6 +10,7 @@ type Option interface {
 type config struct {
 	limits   Limits
 	password string
+	editing  bool
 	decoders *ImageDecoders
 }
 
@@ -27,6 +28,15 @@ func WithLimits(l Limits) Option {
 // the user or the owner password; without it the empty user password is tried.
 func WithPassword(password string) Option {
 	return optionFunc(func(c *config) { c.password = password })
+}
+
+// WithEditing opens the document so that it can be changed and saved: the
+// mutators of objects and of the document work, and every object the
+// document reads stays in memory so that a change cannot be lost. Without it
+// every mutator returns ErrNotEditable and the document only reads (Save and
+// SaveIncremental still work and write what was read).
+func WithEditing() Option {
+	return optionFunc(func(c *config) { c.editing = true })
 }
 
 func newConfig(opts []Option) config {

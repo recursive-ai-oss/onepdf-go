@@ -883,7 +883,7 @@ func (c *pdfCanvas) Link(r Rect, l Link) {
 	}
 	var err error
 	if l.URI != "" {
-		err = c.p.AddLink(area, l.URI, elem, l.Contents)
+		err = c.p.AddLink(area, encodeURI(l.URI), elem, l.Contents)
 	} else {
 		err = c.p.AddLinkToDestination(area, l.Anchor, elem, l.Contents)
 	}
@@ -911,6 +911,16 @@ func (c *pdfCanvas) Bookmark(title string, level int, x, y float64) {
 	if err := c.t.w.AddBookmark(title, lvl, c.t.index, max(c.y(y)+c.oy, 0.01)); err != nil && !errors.Is(err, onepdf.ErrArgument) {
 		c.t.fail(err)
 		return
+	}
+	if c.t.tagged {
+		// A heading's outline entry also names its structure element, which
+		// PDF/UA-2 turns into a structure destination (ISO 14289-2 8.8).
+		for i := len(c.nodes) - 1; i >= 0; i-- {
+			if c.nodes[i] != nil {
+				c.t.fail(c.t.w.SetBookmarkElement(c.t.prevBM, c.nodes[i]))
+				break
+			}
+		}
 	}
 	c.t.prevBM++
 	c.t.bmLvl = lvl
@@ -1012,4 +1022,31 @@ func (d *Document) AppendTo(target *onepdf.Document, opts ...PDFOption) ([]Diagn
 		idx[i] = i
 	}
 	return diags, target.ImportPages(src, idx)
+}
+
+// encodeURI percent-encodes what a URI may not hold: bytes of non-ASCII
+// characters (as UTF-8), spaces and control characters. Everything else,
+// including existing escapes, is kept (RFC 3986 2.1; ISO 32000-2 12.6.4.7
+// asks for 7-bit ASCII).
+func encodeURI(u string) string {
+	clean := true
+	for i := 0; i < len(u); i++ {
+		if c := u[i]; c <= ' ' || c >= 0x7f {
+			clean = false
+			break
+		}
+	}
+	if clean {
+		return u
+	}
+	const hex = "0123456789ABCDEF"
+	b := make([]byte, 0, len(u)+8)
+	for i := 0; i < len(u); i++ {
+		if c := u[i]; c <= ' ' || c >= 0x7f {
+			b = append(b, '%', hex[c>>4], hex[c&15])
+		} else {
+			b = append(b, c)
+		}
+	}
+	return string(b)
 }

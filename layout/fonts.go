@@ -3,8 +3,10 @@ package layout
 import (
 	"errors"
 	"fmt"
+	"strconv"
 
 	"recursiveai.org/go/onefont"
+	"recursiveai.org/go/onepdf"
 )
 
 // Errors returned by the engine. Match them with errors.Is.
@@ -114,6 +116,44 @@ type Fonts struct {
 
 	faces   []*FontFace
 	aliases map[string]string
+
+	provider onepdf.FontProvider
+	// asked remembers the families and styles the provider was asked for, so
+	// that it is asked once for each.
+	asked map[string]*FontFace
+}
+
+// UseProvider makes the registry ask p for a family no registered face has,
+// before it falls back to Default. The answer is parsed and registered under
+// the requested family, weight and style, so the provider is asked once for
+// each. A provider is the way to reach installed fonts (see
+// [onepdf.UseSystemFonts]); the engine never reads them by itself, so output
+// does not depend on the machine unless a provider is set.
+func (f *Fonts) UseProvider(p onepdf.FontProvider) { f.provider = p }
+
+// fromProvider asks the provider for a face of family, or returns nil.
+func (f *Fonts) fromProvider(family string, weight, width int, italic bool) *FontFace {
+	if f.provider == nil || family == "" {
+		return nil
+	}
+	key := asciiFold(family) + "/" + strconv.Itoa(weight) + "/" + strconv.FormatBool(italic)
+	if ff, ok := f.asked[key]; ok {
+		return ff
+	}
+	if f.asked == nil {
+		f.asked = map[string]*FontFace{}
+	}
+	f.asked[key] = nil
+	sub, ok := f.provider.FindFont(onepdf.FontRequest{Name: family, Family: family, Bold: weight >= 600, Italic: italic})
+	if !ok || sub == nil || len(sub.Data) == 0 {
+		return nil
+	}
+	ff, err := f.Add(sub.Data, FontSpec{Family: family, Weight: weight, Width: width, Italic: italic, Index: sub.FaceIndex})
+	if err != nil {
+		return nil
+	}
+	f.asked[key] = ff
+	return ff
 }
 
 // AddAlias makes alias another name for a family: a style that asks for
@@ -210,7 +250,7 @@ func (f *Fonts) pick(family string, weight, width int, italic bool) *FontFace {
 		if t, ok := f.aliases[fam]; ok && t != fam {
 			return f.pick(t, weight, width, italic)
 		}
-		return nil
+		return f.fromProvider(family, weight, width, italic)
 	}
 	// Italic first: faces with the right flag win outright if any exist.
 	var same []*FontFace

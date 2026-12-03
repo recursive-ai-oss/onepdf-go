@@ -277,7 +277,7 @@ func (s *pageState) collect(body *Node) (*pageData, error) {
 			}
 			t, err := pd.sum[e.key].Add(e.amount)
 			if err != nil && firstErr == nil {
-				firstErr = fmt.Errorf("%w: account %q", err, e.key)
+				firstErr = fmt.Errorf("%w: the sum of account %q is beyond the range of a decimal", ErrInvalid, e.key)
 			}
 			if err == nil {
 				pd.sum[e.key] = t
@@ -290,7 +290,7 @@ func (s *pageState) collect(body *Node) (*pageData, error) {
 	for k, v := range pd.sum {
 		t, err := pd.before[k].Add(v)
 		if err != nil && firstErr == nil {
-			firstErr = fmt.Errorf("%w: account %q", err, k)
+			firstErr = fmt.Errorf("%w: the total of account %q is beyond the range of a decimal", ErrInvalid, k)
 		}
 		s.totals[k] = t
 	}

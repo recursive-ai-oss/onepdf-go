@@ -135,8 +135,65 @@ type DrawState struct {
 	// the section; both are known when a page is drawn.
 	Total, SectionTotal int
 	art                 int
+	ctx *Context
+	// toc is set while the page is drawn to collect the table of contents.
+	toc func(ContentsEntry)
 	// stack holds the transforms of the nodes being drawn, outermost first.
 	stack []Matrix
+}
+
+// note records a diagnostic found while painting, at the path of the element
+// that painted.
+func (d *DrawState) note(path, format string, args ...any) {
+	if d.ctx != nil {
+		d.ctx.noteAt(path, fmt.Sprintf(format, args...))
+	}
+}
+
+// noLinkCanvas drops the links drawn inside a rotation or scale, with a note.
+type noLinkCanvas struct {
+	Canvas
+	d     *DrawState
+	name  string
+	noted bool
+}
+
+func (c *noLinkCanvas) Link(Rect, Link) {
+	if !c.noted {
+		c.noted = true
+		c.d.note(c.name, "a link inside a rotation or scale is not recorded")
+	}
+}
+
+// defineAnchor notes a name drawn a second time, which keeps its first place.
+func (d *DrawState) defineAnchor(name string) {
+	if d.ctx == nil || name == "" {
+		return
+	}
+	if d.ctx.anchors == nil {
+		d.ctx.anchors = map[string]bool{}
+	}
+	if d.ctx.anchors[name] {
+		d.ctx.noteAt("Anchor", fmt.Sprintf("anchor %q is defined more than once: the first one is kept", name))
+		return
+	}
+	d.ctx.anchors[name] = true
+}
+
+// linkAnchor remembers a link to a name, checked against the anchors drawn
+// when the document is done.
+func (d *DrawState) linkAnchor(name string) {
+	if d.ctx != nil && name != "" {
+		d.ctx.linked = append(d.ctx.linked, name)
+	}
+}
+
+// listed records an entry of the table of contents, if one is being
+// collected.
+func (d *DrawState) listed(title string, level int, anchor string) {
+	if d.toc != nil && title != "" {
+		d.toc(ContentsEntry{Title: title, Level: level, Anchor: anchor})
+	}
 }
 
 // PagePoint maps a point given in the coordinates a node's Paint function
@@ -187,6 +244,10 @@ func (n *Node) Draw(c Canvas, d *DrawState, ox, oy float64) {
 		if n.Transform != nil {
 			m := n.Transform.Mul(Matrix{1, 0, 0, 1, ax, ay})
 			c.Concat(m)
+			if t := n.Transform; t.A != 1 || t.B != 0 || t.C != 0 || t.D != 1 {
+				// A rotated or scaled link would need a quadrilateral: none is recorded.
+				c = &noLinkCanvas{Canvas: c, d: d, name: n.Name}
+			}
 			d.stack = append(d.stack, m)
 			defer func() { d.stack = d.stack[:len(d.stack)-1] }()
 			ax, ay = 0, 0
@@ -288,6 +349,13 @@ type Context struct {
 	texts    map[*TextBlock]*textCache
 	tags     map[any]*Tag
 	noPara   int
+	// noContents is above zero inside a header, footer, background,
+	// foreground or table cell, where headings are not listed.
+	noContents int
+	anchors    map[string]bool // anchor names drawn
+	linked     []string        // anchor names linked to, in drawing order
+	lastBM     int // level of the last bookmark laid out, for the jump note
+	bmNoted    map[*Bookmark]bool
 	headingN int    // headings placed so far, naming their anchors
 	lang     string // language of the enclosing Language element
 
@@ -346,6 +414,10 @@ func (ctx *Context) Fail(err error) {
 
 // Note records a diagnostic at the current element path.
 func (ctx *Context) Note(format string, args ...any) {
+	ctx.noteAt(ctx.pathString(), fmt.Sprintf(format, args...))
+}
+
+func (ctx *Context) noteAt(path, msg string) {
 	limit := ctx.opts.MaxDiagnostics
 	if limit <= 0 {
 		limit = 1000
@@ -353,7 +425,18 @@ func (ctx *Context) Note(format string, args ...any) {
 	if len(ctx.diags) >= limit {
 		return
 	}
-	ctx.diags = append(ctx.diags, Diagnostic{Path: ctx.pathString(), Message: fmt.Sprintf(format, args...)})
+	ctx.diags = append(ctx.diags, Diagnostic{Path: path, Message: msg})
+}
+
+// checkAnchors notes every link to a name no anchor of the document has.
+func (ctx *Context) checkAnchors() {
+	seen := map[string]bool{}
+	for _, n := range ctx.linked {
+		if !ctx.anchors[n] && !seen[n] {
+			seen[n] = true
+			ctx.noteAt("Linked", fmt.Sprintf("a link points at anchor %q, which the document does not have", n))
+		}
+	}
 }
 
 // Diagnostics returns the notes recorded so far.

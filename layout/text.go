@@ -60,6 +60,9 @@ func (t *TextBlock) shaped(ctx *Context) (*Shaped, bool) {
 			ctx.warnings = append(ctx.warnings, w)
 		}
 	}
+	for _, n := range sp.Notes {
+		ctx.Note("%s", n)
+	}
 	ctx.texts[t] = &textCache{sp: sp}
 	return sp, true
 }
@@ -284,9 +287,14 @@ func (k KeepWithNext) keepWithNext() bool { return true }
 type Heading struct {
 	Level int
 	// NoContents leaves the heading out of the table of contents. By default
-	// a heading is listed there, at its level, under its text.
+	// a heading is listed there, at its level, under its text. A heading
+	// inside a header, footer, background, foreground or table cell is never
+	// listed.
 	NoContents bool
-	Child      Element
+	// ListedAs is the text the table of contents lists the heading under,
+	// when it is not the heading's own text.
+	ListedAs string
+	Child    Element
 
 	tag  *Tag
 	cont bool
@@ -304,20 +312,30 @@ func (h Heading) Layout(ctx *Context, c Constraint) Result {
 	ctx.noPara--
 	if r.Node != nil {
 		r.Node = &Node{W: r.W, H: r.H, Tag: tag, Children: []*Node{r.Node}, Name: "Heading"}
-		if !h.NoContents && !h.cont && r.Status != NoFit && !r.skip {
-			// The heading is a bookmark under its own text, which is what a
-			// table of contents lists. Its anchor is named by order.
+		if !h.cont && r.Status != NoFit && !r.skip {
+			// The heading is a bookmark under its own text; a table of
+			// contents lists it under that text or ListedAs. Its anchor is
+			// named by order.
 			ctx.headingN++
 			name, title := "heading-"+strconv.Itoa(ctx.headingN), strings.TrimSpace(r.Node.words())
+			listed := h.ListedAs
+			if listed == "" {
+				listed = title
+			}
+			list := !h.NoContents && ctx.noContents == 0
 			r.Node.Paint = func(cv Canvas, d *DrawState, x, y float64) {
 				px, py := d.PagePoint(x, y)
+				d.defineAnchor(name)
 				cv.Anchor(name, px, py)
 				cv.Bookmark(title, lvl, px, py)
+				if list {
+					d.listed(listed, lvl, name)
+				}
 			}
 		}
 	}
 	if r.Next != nil {
-		r.Next = Heading{Level: h.Level, NoContents: h.NoContents, Child: r.Next, tag: tag, cont: true}
+		r.Next = Heading{Level: h.Level, NoContents: h.NoContents, ListedAs: h.ListedAs, Child: r.Next, tag: tag, cont: true}
 	}
 	return r
 }

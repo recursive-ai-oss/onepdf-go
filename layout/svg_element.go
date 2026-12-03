@@ -115,7 +115,7 @@ func (s *SVG) Layout(ctx *Context, c Constraint) Result {
 		node = &Node{W: w, H: h, Artifact: true, Children: []*Node{node}, Name: "SVG"}
 	default:
 		if alt == "" {
-			ctx.Note("SVG has no alternate text")
+			ctx.Note("SVG has no AltText (alternate text): give it one or mark it Decorative")
 		}
 		if tag := ctx.newTag("Figure"); tag != nil {
 			tag.Alt = alt

@@ -714,7 +714,9 @@ func (st *tableState) layoutRows(ctx *Context, r0, r1 int, H float64, conts []El
 						h = 0
 					}
 				}
+				ctx.noContents++
 				cr.r = ctx.Layout("Cell", g.col, content, Constraint{W: max(w, 0), H: h, AtTop: atTop})
+				ctx.noContents--
 				if ctx.Err() != nil {
 					ctx.pop()
 					return nil, false, nil, false

@@ -25,6 +25,7 @@ func (a Anchor) Layout(ctx *Context, c Constraint) Result {
 	r.Node = &Node{W: r.W, H: r.H, Children: nodeList(r.Node), Name: "Anchor",
 		Paint: func(cv Canvas, d *DrawState, x, y float64) {
 			px, py := d.PagePoint(x, y)
+			d.defineAnchor(name)
 			cv.Anchor(name, px, py)
 		}}
 	// Only the first piece carries the anchor.
@@ -78,6 +79,7 @@ func (l Linked) Layout(ctx *Context, c Constraint) Result {
 	w, h := r.W, r.H
 	r.Node = &Node{W: w, H: h, Children: []*Node{r.Node}, Name: "Linked", Tag: tag,
 		Paint: func(cv Canvas, d *DrawState, x, y float64) {
+			d.linkAnchor(link.Anchor)
 			cv.Link(d.PageRect(Rect{X: x, Y: y, W: w, H: h}), link)
 		}}
 	if r.Next != nil {
@@ -106,15 +108,25 @@ type Bookmark struct {
 // Layout implements [Element].
 func (b *Bookmark) Layout(ctx *Context, c Constraint) Result {
 	r := ctx.Layout("Bookmark", -1, b.Child, c)
-	if r.Status == NoFit || r.skip {
+	if r.Status == NoFit || r.skip || strings.TrimSpace(b.Title) == "" {
 		return r
 	}
 	name := ctx.bookmarkName(b)
 	level := max(b.Level, 1)
 	title := b.Title
+	if level > ctx.lastBM+1 && !ctx.bmNoted[b] {
+		// The outline can only go one level deeper at a time.
+		if ctx.bmNoted == nil {
+			ctx.bmNoted = map[*Bookmark]bool{}
+		}
+		ctx.bmNoted[b] = true
+		ctx.Note("bookmark %q is at level %d after level %d: lifted to level %d", title, level, ctx.lastBM, ctx.lastBM+1)
+	}
+	ctx.lastBM = min(level, ctx.lastBM+1)
 	r.Node = &Node{W: r.W, H: r.H, Children: nodeList(r.Node), Name: "Bookmark",
 		Paint: func(cv Canvas, d *DrawState, x, y float64) {
 			px, py := d.PagePoint(x, y)
+			d.defineAnchor(name)
 			cv.Anchor(name, px, py)
 			cv.Bookmark(title, level, px, py)
 		}}
@@ -142,6 +154,41 @@ func (ctx *Context) bookmarkName(b *Bookmark) string {
 	return n
 }
 
+// TocEntry lists its child in the table of contents under Title at Level
+// (1 when zero), as a link to the child's top-left corner, and adds no
+// outline entry. Inside a header, footer, background, foreground or table
+// cell it lists nothing.
+type TocEntry struct {
+	Title string
+	Level int
+	Child Element
+}
+
+// Layout implements [Element].
+func (t *TocEntry) Layout(ctx *Context, c Constraint) Result {
+	r := ctx.Layout("TocEntry", -1, t.Child, c)
+	if r.Status == NoFit || r.skip || ctx.noContents > 0 || strings.TrimSpace(t.Title) == "" {
+		return r
+	}
+	ctx.headingN++
+	name := "heading-" + strconv.Itoa(ctx.headingN)
+	level, title := max(t.Level, 1), t.Title
+	r.Node = &Node{W: r.W, H: r.H, Children: nodeList(r.Node), Name: "TocEntry",
+		Paint: func(cv Canvas, d *DrawState, x, y float64) {
+			px, py := d.PagePoint(x, y)
+			d.defineAnchor(name)
+			cv.Anchor(name, px, py)
+			d.listed(title, level, name)
+		}}
+	return r
+}
+
+// MinMax implements [MinMaxer].
+func (t *TocEntry) MinMax(ctx *Context) (float64, float64) {
+	return ctx.minMax("TocEntry", -1, t.Child)
+}
+func (t *TocEntry) keepWithNext() bool { return isKeepWithNext(t.Child) }
+
 // DynamicText is a line of text whose content is made when it is laid out,
 // from the page it starts on: a running header, a section title, a figure
 // number. Make is called once per layout of the element with the page and
@@ -158,6 +205,10 @@ type DynamicText struct {
 	MakeValues func(PageValues) string
 	Style      TextStyle
 	Align      Alignment
+	// Sample is a typical text, which sizes the line in a slot that offers no
+	// width (an auto-sized row item); empty means "0". The line is always one
+	// line: a text wider than its box is condensed to it, with a note.
+	Sample string
 }
 
 func (d DynamicText) text(ctx *Context) (string, bool) {
@@ -176,23 +227,34 @@ func (d DynamicText) text(ctx *Context) (string, bool) {
 // Layout implements [Element].
 func (d DynamicText) Layout(ctx *Context, c Constraint) Result {
 	s, ok := d.text(ctx)
-	if !ok {
+	if !ok || s == "" {
 		return hidden()
 	}
-	if s == "" {
-		return hidden()
+	measure := s
+	if !finite(c.W) {
+		measure = d.sample()
 	}
-	tb := &TextBlock{Paragraph: Paragraph{Spans: []Span{{Text: s}}, Style: d.Style, Align: d.Align}, Name: "DynamicText"}
-	return tb.Layout(ctx, c)
+	return ctx.oneLine(oneLine{name: "DynamicText", style: d.Style, align: d.Align, noteWhat: "dynamic text", measure: measure,
+		text: func(*DrawState) string { return s }}, c)
 }
 
-// MinMax implements [MinMaxer].
+// sample is the text that sizes the line in a slot that offers no width.
+func (d DynamicText) sample() string {
+	if d.Sample == "" {
+		return "0"
+	}
+	return d.Sample
+}
+
+// MinMax implements [MinMaxer]. A dynamic text is sized by its sample, so it
+// is as wide as the sample at every size.
 func (d DynamicText) MinMax(ctx *Context) (float64, float64) {
 	s, ok := d.text(ctx)
 	if !ok || s == "" {
 		return 0, 0
 	}
-	return (&TextBlock{Paragraph: Paragraph{Spans: []Span{{Text: s}}, Style: d.Style}}).MinMax(ctx)
+	r := ctx.Layout("DynamicText", -1, d, Constraint{W: Inf, H: Inf})
+	return r.W, r.W
 }
 
 // ContentsEntry is one line of a table of contents: a [Bookmark] as the
@@ -211,23 +273,28 @@ type ContentsEntry struct {
 // at the end edge, as a link to the bookmark. It needs [Document.ResolveContents]
 // because the page labels are known only after the document is laid out.
 type TableOfContents struct {
-	// MinLevel and MaxLevel limit the levels shown; 0 means no limit on that
-	// side.
+	// MinLevel and MaxLevel limit the levels shown. The zero values mean the
+	// default range, levels 1 to 3; a larger MaxLevel lists deeper headings.
 	MinLevel int
 	MaxLevel int
-	// Indent is the extra start indent per level below the first.
+	// Indent is the extra start indent per level below the first. Zero means
+	// the default of 14 points; a negative value means no indent.
 	Indent float64
 	// Leader is the filler between title and page label: 0 means '.', a
 	// space means no leader.
 	Leader rune
-	// Gap is the room kept either side of the leader; 0 means 4 points.
+	// Gap is the room kept either side of the leader; 0 means 6 points.
 	Gap float64
-	// Spacing is the vertical gap between entries.
+	// Spacing is the vertical gap between entries. Zero means the default of
+	// 3 points; a negative value means no gap.
 	Spacing float64
 	// Style is the text style of every entry; LevelStyle, when set, returns
 	// the style of an entry of that level instead (it overrides Style).
 	Style      TextStyle
 	LevelStyle func(level int) TextStyle
+	// LevelSpaceBefore, when set, returns extra room above the entries of a
+	// level, in points. The first entry of the list has none.
+	LevelSpaceBefore func(level int) float64
 }
 
 // Layout implements [Element].
@@ -236,13 +303,24 @@ func (t *TableOfContents) Layout(ctx *Context, c Constraint) Result {
 		ctx.Fail(fmt.Errorf("%w: a table of contents needs Document.ResolveContents", ErrInvalid))
 		return Result{Status: NoFit}
 	}
-	col := &Column{Spacing: t.Spacing, Name: "Contents"}
+	spacing := t.Spacing
+	switch {
+	case spacing == 0:
+		spacing = 3
+	case spacing < 0:
+		spacing = 0
+	}
+	minLevel, maxLevel := max(t.MinLevel, 1), t.MaxLevel
+	if maxLevel == 0 {
+		maxLevel = 3
+	}
+	col := &Column{Spacing: spacing, Name: "Contents"}
 	for i := range ctx.toc {
 		e := ctx.toc[i]
-		if t.MaxLevel > 0 && e.Level > t.MaxLevel || e.Level < t.MinLevel {
+		if e.Level > maxLevel || e.Level < minLevel {
 			continue
 		}
-		col.Items = append(col.Items, &tocLine{t: t, e: e})
+		col.Items = append(col.Items, &tocLine{t: t, e: e, first: len(col.Items) == 0})
 	}
 	if len(col.Items) == 0 {
 		return hidden()
@@ -254,8 +332,9 @@ func (t *TableOfContents) Layout(ctx *Context, c Constraint) Result {
 func (t *TableOfContents) MinMax(ctx *Context) (float64, float64) { return 0, 0 }
 
 type tocLine struct {
-	t *TableOfContents
-	e ContentsEntry
+	t     *TableOfContents
+	e     ContentsEntry
+	first bool
 }
 
 func (l *tocLine) style() TextStyle {
@@ -296,9 +375,20 @@ func (l *tocLine) Layout(ctx *Context, c Constraint) Result {
 	}
 	gap := l.t.Gap
 	if gap == 0 {
-		gap = 4
+		gap = 6
 	}
-	indent := float64(float64(max(l.e.Level-1, 0)) * l.t.Indent)
+	step := l.t.Indent
+	switch {
+	case step == 0:
+		step = 14
+	case step < 0:
+		step = 0
+	}
+	indent := float64(float64(max(l.e.Level-1, 0)) * step)
+	before := 0.0
+	if l.t.LevelSpaceBefore != nil && !l.first {
+		before = max(l.t.LevelSpaceBefore(l.e.Level), 0)
+	}
 	numW := num.MaxContent()
 	titleW := max(c.W-indent-numW-gap, 1)
 	tl := title.Layout(titleW)
@@ -307,7 +397,7 @@ func (l *tocLine) Layout(ctx *Context, c Constraint) Result {
 		return hidden()
 	}
 	last := tl.Lines[len(tl.Lines)-1]
-	h := max(tl.Height, last.Top+nl.Height)
+	h := max(tl.Height, last.Top+nl.Height) + before
 	if finite(c.H) && h > c.H+fitEps {
 		if c.AtTop {
 			ctx.Overflow(c, c.W, h)
@@ -353,13 +443,14 @@ func (l *tocLine) Layout(ctx *Context, c Constraint) Result {
 			nx = x
 			lx = nx + numW + gap
 		}
+		y += before
 		tl.Draw(cv, tx, y, 0, len(tl.Lines))
 		nl.Draw(cv, nx, y+last.Top+last.Baseline-nl.Lines[0].Baseline, 0, len(nl.Lines))
 		if lead != nil {
 			lead.Draw(cv, lx, y+last.Top+last.Baseline-lead.Lines[0].Baseline, 0, len(lead.Lines))
 		}
 		if anchor != "" {
-			cv.Link(d.PageRect(Rect{X: x, Y: y, W: c.W, H: h}), Link{Anchor: anchor})
+			cv.Link(d.PageRect(Rect{X: x, Y: y, W: c.W, H: h - before}), Link{Anchor: anchor})
 		}
 	}
 	return Result{Status: Complete, W: c.W, H: h, Node: node}

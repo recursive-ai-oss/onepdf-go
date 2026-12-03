@@ -37,6 +37,10 @@ type InlineObject struct {
 	// with Artifact set, is drawn as an artifact.
 	Alt      string
 	Artifact bool
+	// AltAsText also puts Alt in the page's text at the object (an empty
+	// glyph under /ActualText), for a picture, which has no text of its own;
+	// an object that draws its own text leaves it off.
+	AltAsText bool
 	// BaselineOffset raises a baseline-aligned object (lowers it when
 	// negative). InnerBaseline is the height of the object's own baseline
 	// above its bottom edge (0: the bottom edge is the baseline), as for an
@@ -91,7 +95,7 @@ func (o *InlineObject) top(baseY, lineTop, lineH, asc, desc float64) float64 {
 	return baseY - o.BaselineOffset + o.InnerBaseline - o.Height
 }
 
-func (o *InlineObject) draw(c Canvas, r Rect) {
+func (o *InlineObject) draw(c Canvas, r Rect, alt *GlyphRun) {
 	if o.Paint == nil {
 		return
 	}
@@ -107,6 +111,13 @@ func (o *InlineObject) draw(c Canvas, r Rect) {
 		}
 		c.BeginTag(o.tag)
 		o.Paint(c, r)
+		if alt != nil {
+			// The alternate text as text: an empty glyph under /ActualText, at the object, so that
+			// extraction finds it where the object stands.
+			alt.Text = o.Alt
+			alt.Clusters = []Cluster{{TextStart: 0, TextEnd: len(o.Alt), GlyphStart: 0, GlyphEnd: 1}}
+			c.GlyphRun(alt)
+		}
 		c.EndTag()
 		return
 	}

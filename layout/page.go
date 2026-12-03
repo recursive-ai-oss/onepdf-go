@@ -89,6 +89,7 @@ type Page struct {
 	roots []*Node
 	// needsTotals is true when something on the page draws the page count.
 	needsTotals bool
+	ctx         *Context
 }
 
 // NeedsTotals reports whether the page shows the document's or the
@@ -101,6 +102,12 @@ func (p *Page) NeedsTotals() bool { return p.needsTotals }
 // [Page.NeedsTotals] is true).
 func (p *Page) Draw(c Canvas, total, sectionTotal int) {
 	ds := &DrawState{Page: p.Info, Total: total, SectionTotal: sectionTotal}
+	if cc, ok := c.(*contentsCollector); ok {
+		ds.toc = cc.add
+	}
+	if _, ok := c.(*contentsCollector); !ok {
+		ds.ctx = p.ctx
+	}
 	for _, n := range p.roots {
 		n.Draw(c, ds, 0, 0)
 	}
@@ -227,7 +234,7 @@ func (r *Run) pages() iter.Seq2[*Page, error] {
 				ctx.repeat = secPage > 0
 				ctx.totals = false
 				ctx.push("Page["+strconv.Itoa(info.Index)+"]", -1)
-				page := &Page{Info: info}
+				page := &Page{Info: info, ctx: ctx}
 				pick := func(first, even, plain Element) Element {
 					switch {
 					case secPage == 0 && first != nil:
@@ -240,7 +247,9 @@ func (r *Run) pages() iter.Seq2[*Page, error] {
 					return plain
 				}
 				place := func(name string, e Element, y0 float64, kind ArtifactKind) (float64, bool) {
+					ctx.noContents++
 					r := ctx.Layout(name, -1, e, Constraint{W: cw, H: Inf})
+					ctx.noContents--
 					if ctx.Err() != nil {
 						return 0, false
 					}
@@ -262,7 +271,9 @@ func (r *Run) pages() iter.Seq2[*Page, error] {
 						h += print.Bleed.Top + print.Bleed.Bottom
 						ox, oy = -print.Bleed.Left, -print.Bleed.Top
 					}
+					ctx.noContents++
 					r := ctx.Layout(name, -1, e, Constraint{W: w, H: h, AtTop: true})
+					ctx.noContents--
 					if ctx.Err() != nil {
 						return false
 					}
@@ -441,6 +452,7 @@ func (d *Document) RenderContext(ctx context.Context, t Target) ([]Diagnostic, e
 			return run.Diagnostics(), err
 		}
 	}
+	run.ctx.checkAnchors()
 	return run.Diagnostics(), nil
 }
 
@@ -520,21 +532,26 @@ func parseFormat(f string) ([]pnPart, error) {
 	return parts, nil
 }
 
-func (p *PageNumberText) text(parts []pnPart, info PageInfo, total, secTotal int, reserved int) string {
+// text makes the line. With all set, every placeholder is the reserved number
+// of zeros: the widest the line will be, which sizes a slot that offers no
+// width.
+func (p *PageNumberText) text(parts []pnPart, info PageInfo, total, secTotal int, reserved int, all bool) string {
 	var b strings.Builder
 	for _, pt := range parts {
-		switch pt.kind {
-		case 0:
+		switch {
+		case pt.kind == 0:
 			b.WriteString(pt.lit)
-		case 1:
+		case all:
+			b.WriteString(strings.Repeat("0", reserved))
+		case pt.kind == 1:
 			b.WriteString(FormatNumber(info.Number, info.NumberStyle))
-		case 2:
+		case pt.kind == 2:
 			if total == 0 {
 				b.WriteString(strings.Repeat("0", reserved))
 			} else {
 				b.WriteString(strconv.Itoa(total))
 			}
-		case 3:
+		case pt.kind == 3:
 			if secTotal == 0 {
 				b.WriteString(strings.Repeat("0", reserved))
 			} else {
@@ -566,69 +583,14 @@ func (p *PageNumberText) Layout(ctx *Context, c Constraint) Result {
 	if align == AlignStart {
 		align = AlignEnd
 	}
-	info := ctx.page
-	mk := func(s string) *Paragraph {
-		return &Paragraph{Spans: []Span{{Text: s}}, Style: p.Style, Align: AlignStart, Direction: ctx.dirForText()}
-	}
-	sp, err := ctx.Engine.Shape(mk(p.text(parts, info, 0, 0, reserved)))
-	if err != nil {
-		ctx.Fail(err)
-		return Result{Status: NoFit}
-	}
-	pl := sp.Layout(Inf)
-	h := pl.Height
-	w := c.W
-	if !finite(w) {
-		w = sp.MaxContent()
-	}
-	if finite(c.H) && h > c.H+fitEps {
-		if c.AtTop {
-			ctx.Overflow(c, w, h)
-		}
-		return Result{Status: NoFit}
-	}
-	node := &Node{W: w, H: h, Name: "PageNumberText"}
-	if tag := ctx.newTag("P"); tag != nil && ctx.noPara == 0 {
-		node.Tag = tag
-	}
+	unbounded := !finite(c.W)
 	if counts {
 		ctx.totals = true
 	}
-	eng := ctx.Engine
-	rtl := ctx.Direction() == RTL
-	node.Paint = func(cv Canvas, d *DrawState, x, y float64) {
-		s := p.text(parts, d.Page, d.Total, d.SectionTotal, reserved)
-		sh, err := eng.Shape(mk(s))
-		if err != nil {
-			return
-		}
-		l := sh.Layout(Inf)
-		if len(l.Lines) == 0 {
-			return
-		}
-		tw := l.Lines[0].Width
-		off := 0.0
-		if tw <= w {
-			switch align {
-			case AlignCenter:
-				off = (w - tw) / 2
-			case AlignRight:
-				off = w - tw
-			case AlignEnd:
-				if !rtl {
-					off = w - tw
-				}
-			case AlignStart:
-				if rtl {
-					off = w - tw
-				}
-			}
-		} else if rtl {
-			off = w - tw
-		}
-		l.Draw(cv, x+off, y, 0, 1)
-	}
-	return Result{Status: Complete, W: w, H: h, Node: node}
+	info := ctx.page
+	return ctx.oneLine(oneLine{name: "PageNumberText", style: p.Style, align: align, noteWhat: "page number text",
+		measure: p.text(parts, info, 0, 0, reserved, unbounded),
+		text: func(d *DrawState) string { return p.text(parts, d.Page, d.Total, d.SectionTotal, reserved, false) }}, c)
 }
 
 // MinMax implements [MinMaxer].

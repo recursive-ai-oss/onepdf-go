@@ -150,6 +150,8 @@ type Shaped struct {
 	// Warnings lists characters no font of their style had; they are drawn
 	// as the first font's missing-glyph box.
 	Warnings []string
+	// Notes are the diagnostics of the paragraph's inline objects.
+	Notes []string
 
 	align  Alignment
 	dir    Direction
@@ -281,9 +283,7 @@ func (e *Engine) Shape(p *Paragraph) (*Shaped, error) {
 		return nil, fmt.Errorf("%w: paragraph of more than %d characters", ErrLimit, MaxParagraphChars)
 	}
 	sp := &Shaped{p: p, text: string(textB), spanEnds: ends, align: p.Align, dir: p.Direction, indent: p.FirstLineIndent, jls: p.JustifyWithLetterSpacing}
-	for _, n := range notes {
-		sp.warnOnce(n)
-	}
+	sp.Notes = notes
 	base := e.Defaults.merge(&p.Style)
 	sp.items = make([]item, 0, min(len(sp.text)+4, 1<<20))
 	sp.glyphs = make([]glyphRec, 0, min(len(sp.text)+4, 1<<20))

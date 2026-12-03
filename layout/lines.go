@@ -597,7 +597,14 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 			obj := sp.p.Spans[it.span].Inline
 			fa, fd := faceBox(it.face, it.size)
 			top := obj.top(baseY, lineTop, l.Height, fa, fd)
-			obj.draw(c, Rect{X: pen, Y: top, W: obj.Width, H: obj.Height})
+			var alt *GlyphRun
+			if obj.Alt != "" && !obj.Artifact && obj.AltAsText {
+				if id := it.face.Font.GlyphIndex(' '); id != 0 {
+					alt = &GlyphRun{Font: it.face, Size: it.size, Color: *st.Color, Y: baseY - it.raise, Raise: it.raise,
+						Glyphs: []Glyph{{ID: uint16(id), X: pen}}}
+				}
+			}
+			obj.draw(c, Rect{X: pen, Y: top, W: obj.Width, H: obj.Height}, alt)
 			pen += it.adv
 			if st.Link != nil {
 				lk := st.Link

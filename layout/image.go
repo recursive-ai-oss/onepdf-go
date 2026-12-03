@@ -165,7 +165,7 @@ func (im *Image) Layout(ctx *Context, c Constraint) Result {
 		return Result{Status: NoFit}
 	}
 	if !im.Decorative && im.Alt == "" {
-		ctx.Note("image has no alternate text")
+		ctx.Note("image has no AltText (alternate text): give it one or mark it Decorative")
 	}
 	node := &Node{W: w, H: h, Name: "Image"}
 	src := im.Source

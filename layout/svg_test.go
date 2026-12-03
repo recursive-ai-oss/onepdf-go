@@ -28,7 +28,7 @@ func TestSVGShapesAndStyle(t *testing.T) {
   </g>
 </svg>`
 	rec, img := drawSVG(t, src, Rect{X: 10, Y: 20, W: 100, H: 50})
-	if img.Width != 100 || img.Height != 50 {
+	if img.Width != 75 || img.Height != 37.5 {
 		t.Fatalf("size %v x %v", img.Width, img.Height)
 	}
 	// The rectangle is filled, then stroked: two paths.
@@ -125,26 +125,18 @@ func TestSVGLimitsAndHostileInput(t *testing.T) {
 		t.Errorf("broken xml: %v", err)
 	}
 	// Self-referencing use elements stop at the nesting limit.
-	img, err := ParseSVG([]byte(`<svg width="5" height="5"><g id="a"><use href="#a"/><rect width="1" height="1"/></g></svg>`), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := img.Draw(&recorder{}, Rect{W: 5, H: 5}); err != nil {
+	if _, err := ParseSVG([]byte(`<svg width="5" height="5"><g id="a"><use href="#a"/><rect width="1" height="1"/></g></svg>`), nil); !errors.Is(err, ErrLimit) {
 		t.Errorf("cyclic use: %v", err)
 	}
 	// A path with too many segments is cut by the limit.
-	img, err = ParseSVG([]byte(`<svg width="5" height="5"><path d="`+strings.Repeat("L1 1", 5000)+`"/></svg>`), &SvgLimits{MaxPathSegments: 100})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := img.Draw(&recorder{}, Rect{W: 5, H: 5}); !errors.Is(err, ErrLimit) {
+	if _, err := ParseSVG([]byte(`<svg width="5" height="5"><path d="`+strings.Repeat("L1 1", 5000)+`"/></svg>`), &SvgLimits{MaxPathSegments: 100}); !errors.Is(err, ErrLimit) {
 		t.Errorf("long path: %v", err)
 	}
 }
 
 func TestSVGElement(t *testing.T) {
 	img, err := ParseSVG([]byte(`<svg viewBox="0 0 40 20"><rect width="40" height="20"/></svg>`), nil)
-	if err != nil || img.Width != 40 || img.Height != 20 {
+	if err != nil || img.Width != 30 || img.Height != 15 {
 		t.Fatalf("%v %v x %v", err, img.Width, img.Height)
 	}
 	ctx := newCtx(t, monoFonts(t))

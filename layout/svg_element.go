@@ -63,6 +63,15 @@ func (s *SVG) Layout(ctx *Context, c Constraint) Result {
 		return Result{Status: NoFit}
 	}
 	w, h := fitPicture(s.Fit, nw, nh, c)
+	explicit := s.Fit == FitWidth && (s.Width > 0 || s.Height > 0)
+	if explicit {
+		// A size set by the caller is the size, not a width to fill.
+		w, h = nw, nh
+	}
+	if s.Fit == FitWidth && (s.Width > 0 || s.Height > 0) {
+		// A size set by the caller is the size, not a width to fill.
+		w, h = nw, nh
+	}
 	if finite(c.W) && w > c.W+fitEps {
 		h, w = float64(h*c.W/w), c.W
 	}
@@ -115,5 +124,8 @@ func (s *SVG) Layout(ctx *Context, c Constraint) Result {
 	}
 	px, py, outW, outH := placePicture(s.Fit, s.Align, s.VAlign, ctx.Direction() == RTL, c, w, h)
 	node.X, node.Y = px, py
+	if explicit {
+		outW = w
+	}
 	return Result{Status: Complete, W: outW, H: outH, Node: node}
 }

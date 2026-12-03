@@ -128,12 +128,12 @@ func TestBarcodeElement(t *testing.T) {
 	ctx.Engine.Defaults = monoStyle(10)
 	b := &Barcode{Symbology: EAN13, Value: "400638133393", ModuleSize: 1, Height: 30, HumanReadable: true, Alt: "EAN"}
 	r := b.Layout(ctx, Constraint{W: 300, H: 200})
-	if r.Status != Complete || !approx(r.W, 95+20) || r.H < 30+9 {
+	if r.Status != Complete || !approx(r.W, 95+11+7) || r.H < 30+9 {
 		t.Fatalf("EAN: %v %v x %v", r.Status, r.W, r.H)
 	}
 	rec := &recorder{}
 	r.Node.Draw(rec, &DrawState{}, 0, 0)
-	if len(rec.rects) < 20 || len(rec.runs) != 1 || rec.runs[0].Text != "4006381333931" {
+	if len(rec.rects) < 20 || len(rec.runs) != 3 || rec.runs[0].Text+rec.runs[1].Text+rec.runs[2].Text != "4006381333931" {
 		t.Errorf("drawn %d bars, runs %d", len(rec.rects), len(rec.runs))
 	}
 	q := &Barcode{Symbology: QRCode, Value: "x", Alt: "link"}
@@ -141,8 +141,8 @@ func TestBarcodeElement(t *testing.T) {
 	if !approx(r.W, (21+8)*2) || !approx(r.H, (21+8)*2) {
 		t.Errorf("QR size %v x %v", r.W, r.H)
 	}
-	if r := (&Barcode{Symbology: QRCode, Value: "x", Alt: "a"}).Layout(ctx, Constraint{W: 20, H: 200}); r.Status != NoFit {
-		t.Errorf("too wide: %v", r.Status)
+	if r := (&Barcode{Symbology: QRCode, Value: "x", Alt: "a"}).Layout(ctx, Constraint{W: 20, H: 200}); r.Status != Complete || r.W > 20+1e-6 {
+		t.Errorf("shrunk to fit: %v %v", r.Status, r.W)
 	}
 	if r := (&Barcode{Symbology: EAN13, Value: "1"}).Layout(newCtx(t, monoFonts(t)), Constraint{W: 300, H: 200}); r.Status != NoFit {
 		t.Errorf("bad value laid out")

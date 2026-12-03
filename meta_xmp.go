@@ -2,6 +2,7 @@ package onepdf
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/xml"
 	"errors"
@@ -69,7 +70,7 @@ func (d *Document) XMP() *XMP {
 	}
 	// The decoder stops at MaxMetadata, so a small compressed packet cannot
 	// grow past the bound before it is checked.
-	data, rest, err := s.decodePartial(d.limits.MaxMetadata)
+	data, rest, err := s.decodePartial(context.Background(), d.limits.MaxMetadata)
 	if errors.Is(err, ErrLimit) {
 		d.note(DiagWarning, s.Ref().Number, -1, "metadata is larger than MaxMetadata; ignored")
 		return nil

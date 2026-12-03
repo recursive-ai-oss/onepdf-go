@@ -40,6 +40,22 @@ type Annotation struct {
 	// Generated is true when the library built the appearance because the
 	// file stored none.
 	Generated bool
+
+	// The fields below are the annotation dictionary's identity, read from
+	// the file so a device does not have to re-parse it. A zero value means
+	// the entry is absent.
+	//
+	// Name is /NM, the annotation's unique name on the page (a text string).
+	Name string
+	// Contents is /Contents, the text or alternate description (a text string).
+	Contents string
+	// Title is /T, the author or title of a markup annotation (a text string).
+	Title string
+	// State is /AS, the appearance state of a button or check box, without the slash.
+	State string
+	// Object is the object number of the annotation dictionary, 0 when it is
+	// a direct object or the annotation was made up by the library.
+	Object int
 }
 
 // MarkedContent is a marked-content sequence (BMC or BDC).
@@ -49,6 +65,20 @@ type MarkedContent struct {
 	// Props is the property list in the canonical object form of the text
 	// format, resolved when it named a Properties resource; "" when none.
 	Props string
+
+	// The fields below are read from the property list so a tagging or
+	// accessibility device does not have to parse Props (ISO 32000-2 14.6,
+	// 14.9.4). A zero value means the entry is absent.
+	//
+	// MCID is the marked-content identifier (/MCID); HasMCID tells 0 from absent.
+	MCID    int
+	HasMCID bool
+	// Lang is /Lang, ActualText is /ActualText, Alt is /Alt and Expansion is
+	// /E, all text strings decoded to UTF-8.
+	Lang, ActualText, Alt, Expansion string
+	// Group is, for an /OC sequence, the name of the optional content group
+	// (the names of the groups of a membership dictionary, joined by ", ").
+	Group string
 }
 
 // Device receives what a page draws. The interpreter calls it in content

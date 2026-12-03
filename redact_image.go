@@ -1,6 +1,7 @@
 package onepdf
 
 import (
+	"context"
 	"errors"
 )
 
@@ -74,7 +75,7 @@ func redReadSamples(stm *Stream, res *Dict, dec *ImageDecoders) (s *redSamples, 
 				req.ColorTransform = int(v)
 			}
 		}
-		out, derr := runDecoder(codec, req)
+		out, derr := runDecoder(context.Background(), codec, req)
 		if derr != nil || checkDecoded(out, stm.pixelLimit()) != "" || out.HasAlpha {
 			return nil, true
 		}

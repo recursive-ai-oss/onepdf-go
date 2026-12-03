@@ -53,7 +53,7 @@ func TestRemovePageBreaksPageTreeCycles(t *testing.T) {
 	if d.NumPages() != 3 {
 		t.Fatalf("pages %d", d.NumPages())
 	}
-	if err := d.RemovePage(1); err != nil {
+	if err := d.RemovePages(1); err != nil {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer

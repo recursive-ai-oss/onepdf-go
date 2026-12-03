@@ -149,17 +149,36 @@ func (ctx *Context) bookmarkName(b *Bookmark) string {
 // splits like [TextBlock]; when Make returns an empty string nothing is
 // placed.
 type DynamicText struct {
-	Make  func(PageInfo) string
-	Style TextStyle
-	Align Alignment
+	Make func(PageInfo) string
+	// MakeValues, when set, is used instead of Make and also sees what the
+	// page's content recorded with [Accumulate] and [Marker]. The text is
+	// made twice on a page that has it: once to measure the header or footer
+	// before the content is placed, with no recorded values, and again when
+	// they are known; keep the text's height the same.
+	MakeValues func(PageValues) string
+	Style      TextStyle
+	Align      Alignment
+}
+
+func (d DynamicText) text(ctx *Context) (string, bool) {
+	if d.MakeValues != nil {
+		if ctx.pv == nil {
+			ctx.usesValues = true
+		}
+		return d.MakeValues(PageValues{PageInfo: ctx.page, pg: ctx.pv}), true
+	}
+	if d.Make == nil {
+		return "", false
+	}
+	return d.Make(ctx.page), true
 }
 
 // Layout implements [Element].
 func (d DynamicText) Layout(ctx *Context, c Constraint) Result {
-	if d.Make == nil {
+	s, ok := d.text(ctx)
+	if !ok {
 		return hidden()
 	}
-	s := d.Make(ctx.page)
 	if s == "" {
 		return hidden()
 	}
@@ -169,11 +188,8 @@ func (d DynamicText) Layout(ctx *Context, c Constraint) Result {
 
 // MinMax implements [MinMaxer].
 func (d DynamicText) MinMax(ctx *Context) (float64, float64) {
-	if d.Make == nil {
-		return 0, 0
-	}
-	s := d.Make(ctx.page)
-	if s == "" {
+	s, ok := d.text(ctx)
+	if !ok || s == "" {
 		return 0, 0
 	}
 	return (&TextBlock{Paragraph: Paragraph{Spans: []Span{{Text: s}}, Style: d.Style}}).MinMax(ctx)

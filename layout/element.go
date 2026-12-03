@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"strconv"
@@ -106,6 +107,8 @@ type Node struct {
 	// Text is the words the node paints itself, for descriptions of what a
 	// link covers.
 	Text string
+	// values are the amounts and markers recorded by the node itself.
+	values []valueEntry
 }
 
 // words returns the text painted by the node and its descendants, in order,
@@ -282,10 +285,19 @@ type Context struct {
 	diags []Diagnostic
 	page  PageInfo
 
-	texts     map[*TextBlock]*textCache
-	tags      map[any]*Tag
-	noPara    int
-	lang      string // language of the enclosing Language element
+	texts  map[*TextBlock]*textCache
+	tags   map[any]*Tag
+	noPara int
+	lang   string // language of the enclosing Language element
+
+	// pv is what the body of the page being laid out recorded; nil while
+	// the header and footer are measured, before the body is placed.
+	pv         *pageData
+	usesValues bool // a header or footer asked for page values
+	state      pageState
+
+	done      context.Context // the caller's context, checked every few elements
+	ticks     int
 	totals    bool
 	listDepth int
 	warnings  []string
@@ -403,6 +415,14 @@ func (ctx *Context) leave(n int) {
 func (ctx *Context) Layout(label string, idx int, e Element, c Constraint) Result {
 	if ctx.err != nil || e == nil {
 		return Result{Status: NoFit}
+	}
+	if ctx.done != nil {
+		if ctx.ticks++; ctx.ticks&127 == 0 {
+			if err := ctx.done.Err(); err != nil {
+				ctx.Fail(err)
+				return Result{Status: NoFit}
+			}
+		}
 	}
 	n := ctx.enter(label, idx, e)
 	if n < 0 {

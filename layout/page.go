@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"context"
 	"fmt"
 	"iter"
 	"strconv"
@@ -58,6 +59,8 @@ type Section struct {
 	StartNumber int
 	LabelPrefix string
 	Name        string
+	// Print, when set, replaces the document's print geometry for the section.
+	Print *Print
 }
 
 // Document is a list of sections laid out on pages.
@@ -69,7 +72,9 @@ type Document struct {
 	// DefaultStyle is the style all text starts from.
 	DefaultStyle TextStyle
 	Options      Options
-	Sections     []*Section
+	// Print is the print geometry of every section that sets none.
+	Print    *Print
+	Sections []*Section
 	// ResolveContents lays the document out in passes, up to four, until the
 	// bookmarks and their page labels stop changing, so a [TableOfContents]
 	// can list them. Pages are then not streamed: all are laid out before the
@@ -194,6 +199,16 @@ func (r *Run) pages() iter.Seq2[*Page, error] {
 				labelStart = sec.NumberStyle != prev.NumberStyle || sec.LabelPrefix != prev.LabelPrefix
 			}
 			prev = sec
+			print := sec.Print
+			if print == nil {
+				print = d.Print
+			}
+			if print != nil {
+				if err := print.validate(); err != nil {
+					yield(nil, err)
+					return
+				}
+			}
 			var elem Element = sec.Content
 			if elem == nil {
 				elem = Spacer{}
@@ -206,7 +221,7 @@ func (r *Run) pages() iter.Seq2[*Page, error] {
 				}
 				info := PageInfo{Index: r.total, Section: si, Number: number, Width: size.W, Height: size.H, Direction: dir,
 					NumberStyle: sec.NumberStyle, LabelPrefix: sec.LabelPrefix, StartNumber: sec.StartNumber,
-					LabelStart: labelStart && secPage == 0}
+					LabelStart: labelStart && secPage == 0, Print: print}
 				info.Label = sec.LabelPrefix + FormatNumber(number, sec.NumberStyle)
 				ctx.page = info
 				ctx.repeat = secPage > 0
@@ -239,12 +254,20 @@ func (r *Run) pages() iter.Seq2[*Page, error] {
 					if e == nil {
 						return true
 					}
-					r := ctx.Layout(name, -1, e, Constraint{W: size.W, H: size.H, AtTop: true})
+					w, h, ox, oy := size.W, size.H, 0.0, 0.0
+					if name == "Background" && print.bleedOn() {
+						// A background runs into the bleed: it is laid out over the trim size
+						// grown by the bleed on each side.
+						w += print.Bleed.Left + print.Bleed.Right
+						h += print.Bleed.Top + print.Bleed.Bottom
+						ox, oy = -print.Bleed.Left, -print.Bleed.Top
+					}
+					r := ctx.Layout(name, -1, e, Constraint{W: w, H: h, AtTop: true})
 					if ctx.Err() != nil {
 						return false
 					}
 					if r.Node != nil {
-						page.roots = append(page.roots, &Node{W: r.W, H: r.H, Artifact: true, ArtifactKind: kind, Children: []*Node{r.Node}, Name: name})
+						page.roots = append(page.roots, &Node{X: ox, Y: oy, W: r.W, H: r.H, Artifact: true, ArtifactKind: kind, Children: []*Node{r.Node}, Name: name})
 					}
 					return true
 				}
@@ -259,12 +282,15 @@ func (r *Run) pages() iter.Seq2[*Page, error] {
 				// Header and footer are laid out first: their height decides
 				// the room for the content. The content node goes between
 				// them in drawing order.
+				ctx.pv, ctx.usesValues = nil, false
 				hh, ok := 0.0, true
+				hdrAt, hdrN := len(page.roots), 0
 				if h := pick(sec.FirstHeader, sec.EvenHeader, sec.Header); h != nil {
 					if hh, ok = place("Header", h, mt, ArtifactPagination); !ok {
 						fail()
 						return
 					}
+					hdrN = len(page.roots) - hdrAt
 				}
 				fh := 0.0
 				var footerNode *Node
@@ -304,6 +330,40 @@ func (r *Run) pages() iter.Seq2[*Page, error] {
 					res.Node.X += ml
 					res.Node.Y += mt + hh
 					page.roots = append(page.roots, res.Node)
+				}
+				pd, perr := ctx.state.collect(res.Node)
+				if perr != nil {
+					ctx.Fail(perr)
+					fail()
+					return
+				}
+				if ctx.usesValues {
+					// The header and footer show what the body recorded: lay them out
+					// again now that it is known, in the room already measured.
+					ctx.pv = pd
+					ctx.repeat = secPage > 0
+					if h := pick(sec.FirstHeader, sec.EvenHeader, sec.Header); h != nil {
+						tail := append([]*Node(nil), page.roots[hdrAt+hdrN:]...)
+						page.roots = page.roots[:hdrAt]
+						if _, ok := place("Header", h, mt, ArtifactPagination); !ok {
+							fail()
+							return
+						}
+						page.roots = append(page.roots, tail...)
+					}
+					if f := pick(sec.FirstFooter, sec.EvenFooter, sec.Footer); f != nil {
+						nb := len(page.roots)
+						if _, ok := place("Footer", f, 0, ArtifactPagination); !ok {
+							fail()
+							return
+						}
+						footerNode = nil
+						if len(page.roots) > nb {
+							footerNode = page.roots[nb]
+							footerNode.Y = size.H - mb - fh
+							page.roots = page.roots[:nb]
+						}
+					}
 				}
 				if footerNode != nil {
 					page.roots = append(page.roots, footerNode)
@@ -346,7 +406,15 @@ func bad(f float64) bool { return f != f || f > 1e7 }
 // (and every page after them, so the order is kept); other pages are drawn as
 // soon as they are laid out. It returns the diagnostics of the run.
 func (d *Document) Render(t Target) ([]Diagnostic, error) {
+	return d.RenderContext(context.Background(), t)
+}
+
+// RenderContext is [Document.Render] that stops when ctx is done, between pages
+// and every few elements within a page, returning an error that wraps
+// ctx.Err(). Nothing is drawn for the page being laid out.
+func (d *Document) RenderContext(ctx context.Context, t Target) ([]Diagnostic, error) {
 	run := d.Start()
+	run.ctx.done = ctx
 	var pending []*Page
 	drawPage := func(p *Page, total, sec int) error {
 		c := t.BeginPage(p.Info)
@@ -354,6 +422,9 @@ func (d *Document) Render(t Target) ([]Diagnostic, error) {
 		return t.EndPage()
 	}
 	for p, err := range run.Pages() {
+		if err == nil {
+			err = ctx.Err()
+		}
 		if err != nil {
 			return run.Diagnostics(), err
 		}

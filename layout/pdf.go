@@ -1,6 +1,8 @@
 package layout
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -20,6 +22,8 @@ type pdfConfig struct {
 	tagged                                    bool
 	prefs                                     *onepdf.ViewerPreferences
 	writer                                    []onepdf.WriterOption
+	save                                      []onepdf.SaveOption
+	saving                                    bool
 }
 
 func newPDFConfig(opts []PDFOption) pdfConfig {
@@ -59,6 +63,21 @@ func WithLanguage(tag string) PDFOption { return func(c *pdfConfig) { c.language
 // of tagged documents.
 func WithViewerPreferences(p onepdf.ViewerPreferences) PDFOption {
 	return func(c *pdfConfig) { c.prefs = &p }
+}
+
+// WithSaveOptions writes the document through the core library's save, so
+// the options of [onepdf.Document.Save] apply to layout output: a PDF/UA
+// conformance save ([onepdf.WithPDFUA]), encryption, object streams, the
+// version. The pages are laid out into memory first, opened as an editable
+// [onepdf.Document] and saved with the options; the whole file is in memory
+// while that happens, where a plain [Document.WritePDF] streams. A save that
+// finds the document does not conform returns the core library's error and
+// writes nothing. Calling it with no options still takes this route.
+func WithSaveOptions(o ...onepdf.SaveOption) PDFOption {
+	return func(c *pdfConfig) {
+		c.saving = true
+		c.save = append(c.save, o...)
+	}
 }
 
 // WithTagging turns the structure tree on or off. It is on by default: the
@@ -101,9 +120,23 @@ type RasterImage struct {
 // derives its document ID from the content unless onepdf.WithWriterDocumentID
 // is passed through [WithWriterOptions].
 func (d *Document) WritePDF(out io.Writer, opts ...PDFOption) ([]Diagnostic, error) {
+	return d.WritePDFContext(context.Background(), out, opts...)
+}
+
+// WritePDFContext is [Document.WritePDF] that stops when ctx is done: between
+// pages and every few elements within one. It returns an error wrapping
+// ctx.Err() and what was already written to out is not a complete file.
+func (d *Document) WritePDFContext(ctx context.Context, out io.Writer, opts ...PDFOption) ([]Diagnostic, error) {
 	cfg := newPDFConfig(opts)
+	if cfg.saving {
+		doc, diags, err := d.PDFContext(ctx, opts...)
+		if err != nil {
+			return diags, err
+		}
+		return diags, doc.Save(out, cfg.save...)
+	}
 	w := onepdf.NewDocumentWriter(out, pdfWriterOptions(cfg)...)
-	diags, err := d.RenderPDF(w, opts...)
+	diags, err := d.RenderPDFContext(ctx, w, opts...)
 	if err != nil {
 		return diags, err
 	}
@@ -131,13 +164,18 @@ func pdfWriterOptions(cfg pdfConfig) []onepdf.WriterOption {
 // caller can add pages of its own, images made by the writer or a bookmark
 // tree around them. It does not call Finish.
 func (d *Document) RenderPDF(w *onepdf.DocumentWriter, opts ...PDFOption) ([]Diagnostic, error) {
+	return d.RenderPDFContext(context.Background(), w, opts...)
+}
+
+// RenderPDFContext is [Document.RenderPDF] that stops when ctx is done.
+func (d *Document) RenderPDFContext(ctx context.Context, w *onepdf.DocumentWriter, opts ...PDFOption) ([]Diagnostic, error) {
 	cfg := newPDFConfig(opts)
 	if d.Options.Untagged {
 		cfg.tagged = false
 	}
 	t := NewPDFTarget(w, opts...)
 	t.tagged = cfg.tagged
-	diags, err := d.Render(t)
+	diags, err := d.RenderContext(ctx, t)
 	if err == nil {
 		err = t.Close()
 	}
@@ -205,7 +243,14 @@ func (t *PDFTarget) BeginPage(p PageInfo) Canvas {
 	if t.err != nil {
 		return CanvasBase{}
 	}
-	sp, err := t.w.BeginPage(p.Width, p.Height, 0)
+	var sp *onepdf.StreamPage
+	var err error
+	ox, oy := 0.0, 0.0
+	if pr := p.Print; pr != nil {
+		sp, ox, oy, err = t.printPage(p, pr)
+	} else {
+		sp, err = t.w.BeginPage(p.Width, p.Height, 0)
+	}
 	if err != nil {
 		t.fail(err)
 		return CanvasBase{}
@@ -229,7 +274,12 @@ func (t *PDFTarget) BeginPage(p PageInfo) Canvas {
 		}
 		t.fail(t.w.AddPageLabelRange(p.Index, st, p.LabelPrefix, start))
 	}
-	t.canvas = &pdfCanvas{t: t, p: sp, h: p.Height}
+	t.canvas = &pdfCanvas{t: t, p: sp, h: p.Height, ox: ox, oy: oy}
+	if ox != 0 || oy != 0 {
+		// Everything is drawn relative to the trim box.
+		sp.Save()
+		sp.Transform(1, 0, 0, 1, ox, oy)
+	}
 	return t.canvas
 }
 
@@ -239,6 +289,9 @@ func (t *PDFTarget) EndPage() error {
 		return t.err
 	}
 	t.canvas.closeContent()
+	if t.canvas.ox != 0 || t.canvas.oy != 0 {
+		t.canvas.p.Restore()
+	}
 	if err := t.canvas.p.Err(); err != nil {
 		t.fail(err)
 	}
@@ -375,6 +428,9 @@ type pdfCanvas struct {
 	t *PDFTarget
 	p *onepdf.StreamPage
 	h float64
+	// ox and oy are where the trim box starts in the media box, for what is
+	// not drawn through the content stream (links, destinations).
+	ox, oy float64
 
 	tags   []*Tag
 	nodes  []*onepdf.StructNode
@@ -799,7 +855,7 @@ func (c *pdfCanvas) EndArtifact() {
 // an object reference to the annotation (ISO 32000-2 14.7.4.3), under the
 // element the link lies in.
 func (c *pdfCanvas) Link(r Rect, l Link) {
-	area := onepdf.NewRect(r.X, c.y(r.Y+r.H), r.X+r.W, c.y(r.Y))
+	area := onepdf.NewRect(r.X+c.ox, c.y(r.Y+r.H)+c.oy, r.X+r.W+c.ox, c.y(r.Y)+c.oy)
 	var elem *onepdf.StructNode
 	if c.t.tagged && len(c.art) == 0 {
 		if n := len(c.tags); n > 0 && c.tags[n-1].Role == "Link" && c.nodes[n-1] != nil {
@@ -839,7 +895,7 @@ func (c *pdfCanvas) Anchor(name string, x, y float64) {
 		return
 	}
 	c.t.dests[name] = true
-	c.t.fail(c.t.w.AddNamedDestination(name, c.t.index, max(c.y(y), 0.01)))
+	c.t.fail(c.t.w.AddNamedDestination(name, c.t.index, max(c.y(y)+c.oy, 0.01)))
 }
 
 // Bookmark implements [Canvas]. Levels start at 1 and may rise by one at a
@@ -851,7 +907,7 @@ func (c *pdfCanvas) Bookmark(title string, level int, x, y float64) {
 	} else if lvl > c.t.bmLvl+1 {
 		lvl = c.t.bmLvl + 1
 	}
-	if err := c.t.w.AddBookmark(title, lvl, c.t.index, max(c.y(y), 0.01)); err != nil && !errors.Is(err, onepdf.ErrArgument) {
+	if err := c.t.w.AddBookmark(title, lvl, c.t.index, max(c.y(y)+c.oy, 0.01)); err != nil && !errors.Is(err, onepdf.ErrArgument) {
 		c.t.fail(err)
 		return
 	}
@@ -879,4 +935,80 @@ func (c *pdfCanvas) standardRun(r *GlyphRun, f onepdf.CreatedFont) {
 			c.p.DrawText(r.Text[cl.TextStart:cl.TextEnd], r.Glyphs[cl.GlyphStart].X, c.y(r.Y))
 		}
 	}
+}
+
+// printPage begins a page with bleed, slug, marks and the boxes of pr, and
+// returns where the trim box starts in the media box.
+func (t *PDFTarget) printPage(p PageInfo, pr *Print) (sp *onepdf.StreamPage, ox, oy float64, err error) {
+	bleed := onepdf.PrintMargins{Left: pr.Bleed.Left, Bottom: pr.Bleed.Bottom, Right: pr.Bleed.Right, Top: pr.Bleed.Top}
+	slug := onepdf.PrintMargins{Left: pr.Slug.Left, Bottom: pr.Slug.Bottom, Right: pr.Slug.Right, Top: pr.Slug.Top}
+	sp, err = t.w.BeginPrintPage(p.Width, p.Height, onepdf.PrintSetup{Bleed: bleed, Slug: slug, Marks: pr.Marks})
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	ox, oy = slug.Left+bleed.Left, slug.Bottom+bleed.Bottom
+	box := func(r *onepdf.Rect, set func(onepdf.Rect) error) {
+		if r != nil && err == nil {
+			err = set(onepdf.Rect{Left: r.Left + ox, Bottom: r.Bottom + oy, Right: r.Right + ox, Top: r.Top + oy})
+		}
+	}
+	box(pr.CropBox, sp.SetCropBox)
+	box(pr.ArtBox, sp.SetArtBox)
+	for _, bc := range []struct {
+		c   *BoxColor
+		box onepdf.PageBox
+	}{{pr.CropColor, onepdf.CropBox}, {pr.BleedColor, onepdf.BleedBox}, {pr.TrimColor, onepdf.TrimBox}, {pr.ArtColor, onepdf.ArtBox}} {
+		if bc.c == nil || err != nil {
+			continue
+		}
+		w := bc.c.LineWidth
+		if w == 0 {
+			w = 1
+		}
+		if err = sp.SetBoxColorInfo(bc.box, bc.c.R, bc.c.G, bc.c.B, w); err == nil && len(bc.c.Dash) > 0 {
+			err = sp.SetBoxColorDash(bc.box, bc.c.Dash)
+		}
+	}
+	return sp, ox, oy, err
+}
+
+// PDF lays the document out and returns it as an editable core document, for
+// what only the core can do to a finished file: signing, a conformance save,
+// encryption, page operations. It is the same file [Document.WritePDF] writes.
+func (d *Document) PDF(opts ...PDFOption) (*onepdf.Document, []Diagnostic, error) {
+	return d.PDFContext(context.Background(), opts...)
+}
+
+// PDFContext is [Document.PDF] that stops when ctx is done.
+func (d *Document) PDFContext(ctx context.Context, opts ...PDFOption) (*onepdf.Document, []Diagnostic, error) {
+	cfg := newPDFConfig(opts)
+	var buf bytes.Buffer
+	w := onepdf.NewDocumentWriter(&buf, pdfWriterOptions(cfg)...)
+	diags, err := d.RenderPDFContext(ctx, w, opts...)
+	if err == nil {
+		err = w.Finish()
+	}
+	if err != nil {
+		return nil, diags, err
+	}
+	doc, err := onepdf.OpenBytes(buf.Bytes(), onepdf.WithEditing())
+	return doc, diags, err
+}
+
+// AppendTo lays the document out and adds its pages to the end of an
+// existing editable document. The pages come in as an import does: fonts and
+// images are copied, and the structure tree, page labels and outline of the
+// laid-out file are carried as the core import carries them. The target's
+// own viewer preferences and metadata are left alone.
+func (d *Document) AppendTo(target *onepdf.Document, opts ...PDFOption) ([]Diagnostic, error) {
+	src, diags, err := d.PDF(opts...)
+	if err != nil {
+		return diags, err
+	}
+	n := src.PageCount()
+	idx := make([]int, n)
+	for i := range idx {
+		idx[i] = i
+	}
+	return diags, target.ImportPages(src, idx)
 }

@@ -105,6 +105,9 @@ type PageInfo struct {
 	LabelPrefix string
 	// StartNumber is the number of this page when LabelStart is true.
 	StartNumber int
+	// Print is the section's print geometry, nil for an ordinary page. The
+	// page's own coordinates stay relative to the trim box.
+	Print *Print
 }
 
 // GlyphRun is a run of glyphs in one font, size and colour, positioned

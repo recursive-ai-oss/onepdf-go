@@ -31,6 +31,7 @@ type boxColorInfo struct {
 	box     PageBox
 	r, g, b float64
 	width   float64
+	dash    []float64 // a dashed outline, or nil for a solid one
 }
 
 // PageIndex is the zero-based position of the page in the document.
@@ -308,8 +309,31 @@ func (p *StreamPage) SetBoxColorInfo(box PageBox, r, g, b, lineWidth float64) er
 	if box == MediaBox || box < CropBox || box > ArtBox || !contentFinite(r, g, b, lineWidth) {
 		return argErr("a box colour needs a page box other than MediaBox and finite numbers")
 	}
-	p.boxColors = append(p.boxColors, boxColorInfo{box, clamp01c(r), clamp01c(g), clamp01c(b), lineWidth})
+	p.boxColors = append(p.boxColors, boxColorInfo{box: box, r: clamp01c(r), g: clamp01c(g), b: clamp01c(b), width: lineWidth})
 	return nil
+}
+
+// SetBoxColorDash makes viewers outline a box whose colour SetBoxColorInfo
+// set with a dashed line (/S /D with the dash array, ISO 32000-2 Table 366).
+// The dash lengths are finite and not negative, and not all zero.
+func (p *StreamPage) SetBoxColorDash(box PageBox, dash []float64) error {
+	sum := 0.0
+	for _, d := range dash {
+		if !contentFinite(d) || d < 0 {
+			return argErr("a dash length is finite and not negative")
+		}
+		sum += d
+	}
+	if len(dash) == 0 || sum == 0 {
+		return argErr("a dash pattern needs a length above zero")
+	}
+	for i := range p.boxColors {
+		if p.boxColors[i].box == box {
+			p.boxColors[i].dash = append([]float64(nil), dash...)
+			return nil
+		}
+	}
+	return argErr("set the box colour with SetBoxColorInfo first")
 }
 
 // Close drops the page without writing it. The page's reference stays
@@ -389,6 +413,14 @@ func (w *DocumentWriter) commitPage(p *StreamPage) error {
 			e := NewDict()
 			e.Set("C", NewArray(Real(c.r), Real(c.g), Real(c.b)))
 			e.Set("W", numObject(c.width))
+			if len(c.dash) > 0 {
+				e.Set("S", Name("D"))
+				da := NewArray()
+				for _, d := range c.dash {
+					da.Append(numObject(d))
+				}
+				e.Set("D", da)
+			}
 			bc.Set(c.box.String(), e)
 		}
 		pd.Set("BoxColorInfo", bc)

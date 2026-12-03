@@ -165,11 +165,10 @@ func (f *Fonts) Add(data []byte, spec FontSpec) (*FontFace, error) {
 // Mono for Courier). baseFont is the standard name, such as "Times-Roman".
 // Text in the face is unshaped and a PDF writer does not embed it.
 func (f *Fonts) AddStandard(family, baseFont string, measure *FontFace) *FontFace {
-	ff := *measure
-	ff.Family, ff.Standard, ff.id = family, baseFont, len(f.faces)
-	ff.colr = colorState{}
-	f.faces = append(f.faces, &ff)
-	return &ff
+	ff := &FontFace{Family: family, Weight: measure.Weight, Width: measure.Width, Italic: measure.Italic,
+		Font: measure.Font, Data: measure.Data, Index: measure.Index, Standard: baseFont, id: len(f.faces)}
+	f.faces = append(f.faces, ff)
+	return ff
 }
 
 // Faces returns the registered faces in registration order.

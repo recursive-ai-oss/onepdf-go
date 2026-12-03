@@ -28,6 +28,18 @@ func run(text string, x, y, size float64) []Glyph {
 	return out
 }
 
+// endX is where run(text, x, ...) ends.
+func endX(text string, x, size float64) float64 {
+	for _, r := range text {
+		if r == ' ' {
+			x += 0.25 * size
+		} else {
+			x += 0.5 * size
+		}
+	}
+	return x
+}
+
 func lines(x, y, size, leading float64, texts ...string) []Glyph {
 	var out []Glyph
 	for i, t := range texts {
@@ -189,7 +201,7 @@ func TestNarrowGutterColumns(t *testing.T) {
 		y := 380 - float64(i)*12
 		l := fmt.Sprintf("left column line %02d running text", i)
 		gs = append(gs, run(l, 20, y, 10)...)
-		w := float64(len(l))*5 + 20
+		w := endX(l, 20, 10)
 		gs = append(gs, run(fmt.Sprintf("right column line %02d running text", i), w+8, y, 10)...)
 	}
 	p := analyze(gs, defaults())
@@ -204,8 +216,8 @@ func TestGutterCrossedByAFewGlyphs(t *testing.T) {
 		y := 390 - float64(i)*11
 		l := fmt.Sprintf("left column line %02d running text", i)
 		gs = append(gs, run(l, 20, y, 9)...)
-		w := float64(len(l))*4.5 + 20
-		gs = append(gs, run(fmt.Sprintf("right column line %02d running text", i), w+9, y, 9)...)
+		w := endX(l, 20, 9)
+		gs = append(gs, run(fmt.Sprintf("right column line %02d running text", i), w+7, y, 9)...)
 		if i == 3 || i == 17 {
 			// A run-on word reaches over the gutter.
 			gs = append(gs, run("xx", w-1, y, 9)...)
@@ -244,13 +256,13 @@ func TestColumnContinuationStaysWithItsColumn(t *testing.T) {
 
 func TestMixedCutHeadingTightAboveColumns(t *testing.T) {
 	// A heading set tight above two columns (no band gap) is its own block.
-	gs := run("Heading line", 20, 390, 10)
+	gs := run("Heading that spans both of the columns below it", 20, 390, 10)
 	for i := 0; i < 4; i++ {
 		gs = append(gs, run(fmt.Sprintf("column one running text %d", i), 20, 378-float64(i)*12, 10)...)
 		gs = append(gs, run(fmt.Sprintf("column two running text %d", i), 170, 378-float64(i)*12, 10)...)
 	}
 	p := analyze(gs, defaults())
-	if len(p.Blocks) < 2 || p.Blocks[0].Lines[0].Text() != "Heading line" {
+	if len(p.Blocks) != 3 || p.Blocks[0].Lines[0].Text() != "Heading that spans both of the columns below it" {
 		t.Fatalf("%q", blockTexts(p))
 	}
 }

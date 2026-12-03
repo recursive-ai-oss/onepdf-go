@@ -1,0 +1,355 @@
+package onepdf
+
+import (
+	"iter"
+
+	"recursiveai.org/go/onepdf/device"
+	"recursiveai.org/go/onepdf/internal/textlayout"
+)
+
+// TextMode selects one of the plain-text forms of a page.
+type TextMode int
+
+// The plain-text forms.
+const (
+	// TextReadingOrder is the default: blocks in reading order, separated by
+	// a blank line, lines by a line feed and table cells by a tab.
+	TextReadingOrder TextMode = iota
+	// TextContentOrder is the text in the order the producer drew it.
+	TextContentOrder
+	// TextLayout is a monospace spatial form like `pdftotext -layout`: words
+	// sit on a grid whose cell is half the median glyph size.
+	TextLayout
+)
+
+// TextRole says what a [TextBlock] is on its page.
+type TextRole int
+
+// Block roles. Only whole-document extraction (or [FlagHeadersAndFooters])
+// flags headers and footers, because it takes the same text on several pages.
+const (
+	TextBody TextRole = iota
+	TextHeader
+	TextFooter
+)
+
+// TextGlyph is one shown character with its geometry.
+//
+// Matrix maps the glyph's em space (one unit is the font size, y up) to upright
+// page space: points, origin at the bottom left of the page as a viewer shows
+// it, with the page's /Rotate and box applied. The glyph box runs from 0 to
+// Advance along x and from Descent to Ascent along y; a vertical glyph's box
+// hangs from its origin, one em wide and Advance tall.
+type TextGlyph struct {
+	// Text is the Unicode text after ligature decomposition, compatibility
+	// folding and /ActualText substitution. It may be empty: the glyphs of an
+	// /ActualText span after the first keep their geometry and lose their text.
+	Text string
+	// Font is the font's base name, "" if unknown, and FontID numbers fonts
+	// in order of first use on the page; -1 when unknown.
+	Font   string
+	FontID int
+	Matrix device.Matrix
+	// Advance is the advance in em along the writing direction.
+	Advance float64
+	// Ascent and Descent bound the glyph box in em. Both zero means the
+	// defaults 0.9 and -0.2: font descriptor values are too often wrong to
+	// steer line formation.
+	Ascent, Descent float64
+	Vertical        bool
+	// RenderMode is the text rendering mode, 0 to 7.
+	RenderMode int
+	// Invisible is true for invisible text: render modes 3 and 7, or an
+	// opacity of zero (OCR layers).
+	Invisible bool
+	// Clipped is true when the glyph box lies outside the clip path.
+	Clipped bool
+	// Color is the fill colour as 0xRRGGBB, or -1 when unknown (patterns, Lab).
+	Color int32
+	// MCID is the innermost marked-content id, -1 for none.
+	MCID int
+	// Span numbers the /ActualText span the glyph belongs to, 0 for none. The
+	// first glyph of a span carries the replacement text.
+	Span          int
+	ActualText    string
+	HasActualText bool
+}
+
+// Size is the em size in points.
+func (g TextGlyph) Size() float64 { return g.toLayout().Size() }
+
+// Origin is the glyph origin in page space.
+func (g TextGlyph) Origin() (x, y float64) { return g.Matrix.E, g.Matrix.F }
+
+// Quad returns the glyph box corners in page space: bottom left, bottom right,
+// top right, top left of the glyph's own frame.
+func (g TextGlyph) Quad() [4]device.Point {
+	q := g.toLayout().Quad()
+	return [4]device.Point{{X: q[0], Y: q[1]}, {X: q[2], Y: q[3]}, {X: q[4], Y: q[5]}, {X: q[6], Y: q[7]}}
+}
+
+// Bounds is the axis-aligned box around the glyph in page space.
+func (g TextGlyph) Bounds() device.Rect {
+	b := g.toLayout().Bounds()
+	return device.Rect{X0: b[0], Y0: b[1], X1: b[2], Y1: b[3]}
+}
+
+// WithText returns a copy of g with other text and the same geometry.
+func (g TextGlyph) WithText(text string) TextGlyph {
+	g.Text = text
+	return g
+}
+
+func (g TextGlyph) toLayout() *textlayout.Glyph {
+	return &textlayout.Glyph{
+		Text: g.Text,
+		M:    [6]float64{g.Matrix.A, g.Matrix.B, g.Matrix.C, g.Matrix.D, g.Matrix.E, g.Matrix.F},
+		// Advance and extents as given.
+		Advance: g.Advance, Ascent: g.Ascent, Descent: g.Descent,
+		Vertical: g.Vertical, RenderMode: g.RenderMode, Invisible: g.Invisible, Clipped: g.Clipped,
+		Color: g.Color, MCID: g.MCID, FontID: g.FontID, Font: g.Font,
+		Span: g.Span, ActualText: g.ActualText, HasActualText: g.HasActualText,
+	}
+}
+
+func textGlyphFrom(g *textlayout.Glyph) TextGlyph {
+	asc, desc := g.Ascent, g.Descent
+	if asc == 0 && desc == 0 {
+		asc, desc = textlayout.DefaultAscent, textlayout.DefaultDescent
+	}
+	return TextGlyph{
+		Text: g.Text, Font: g.Font, FontID: g.FontID,
+		Matrix:  device.Matrix{A: g.M[0], B: g.M[1], C: g.M[2], D: g.M[3], E: g.M[4], F: g.M[5]},
+		Advance: g.Advance, Ascent: asc, Descent: desc,
+		Vertical: g.Vertical, RenderMode: g.RenderMode, Invisible: g.Invisible, Clipped: g.Clipped,
+		Color: g.Color, MCID: g.MCID, Span: g.Span, ActualText: g.ActualText, HasActualText: g.HasActualText,
+	}
+}
+
+// TextWord is a run of glyphs set without a space.
+type TextWord struct {
+	// Text is in logical order.
+	Text   string
+	Bounds device.Rect
+	// Visible is false when every glyph of the word is invisible.
+	Visible bool
+	// Glyphs are indices into [PageText.Glyphs], in visual order along the
+	// reading direction.
+	Glyphs []int
+}
+
+// TextLine is one line of a block; in a table block it is a row.
+type TextLine struct {
+	// RTL is the base direction used to put the line in logical order.
+	RTL bool
+	// Vertical is true for vertical writing.
+	Vertical bool
+	Bounds   device.Rect
+	// CellStarts holds the indices into Words where a cell (a run set apart by
+	// a wide gap) starts; the first is 0.
+	CellStarts []int
+	// Words are in logical order: right to left on the page for right-to-left text.
+	Words []TextWord
+	text  string
+}
+
+// Text joins the words with a space and the cells with a tab.
+func (l TextLine) Text() string { return l.text }
+
+// TextBlock is a run of lines that belong together: a paragraph, a column, a
+// heading, a table.
+type TextBlock struct {
+	Role TextRole
+	// Table is true for a grid of short cells whose lines are rows.
+	Table  bool
+	Bounds device.Rect
+	Lines  []TextLine
+}
+
+func rectFrom(b [4]float64) device.Rect { return device.Rect{X0: b[0], Y0: b[1], X1: b[2], Y1: b[3]} }
+
+func blockFrom(b *textlayout.Block) TextBlock {
+	out := TextBlock{Role: TextRole(b.Role), Table: b.Table, Bounds: rectFrom(b.Bounds)}
+	out.Lines = make([]TextLine, len(b.Lines))
+	for i := range b.Lines {
+		l := &b.Lines[i]
+		tl := TextLine{RTL: l.RTL, Vertical: l.Vertical, Bounds: rectFrom(l.Bounds), CellStarts: l.Cells, text: l.Text()}
+		tl.Words = make([]TextWord, len(l.Words))
+		for j := range l.Words {
+			w := &l.Words[j]
+			tl.Words[j] = TextWord{Text: w.Text, Bounds: rectFrom(w.Bounds), Visible: w.Visible, Glyphs: w.Glyphs}
+		}
+		out.Lines[i] = tl
+	}
+	return out
+}
+
+// PageText is the text of one page: glyphs, words, lines and blocks in reading
+// order, and the plain text in each [TextMode]. A PageText is immutable except
+// for the roles [FlagHeadersAndFooters] sets, and is safe for concurrent reads.
+type PageText struct {
+	// Index is the zero-based page index; Width and Height are the page size
+	// in points as a viewer shows it.
+	Index         int
+	Width, Height float64
+	// UsedStructureTree is true when the document's structure tree decided
+	// the reading order of this page.
+	UsedStructureTree bool
+	// Diagnostics are notes about this page, for example a structure tree
+	// that covered too little of it.
+	Diagnostics []string
+	// Blocks are in reading order.
+	Blocks []TextBlock
+
+	glyphs   []TextGlyph
+	retained bool
+	opts     textlayout.Options
+	content  string
+	layout   string
+	reread   func() ([]TextGlyph, error)
+}
+
+// Glyphs returns the glyphs that took part in extraction: clipped and
+// off-page glyphs and duplicates are gone unless the options kept them. It is
+// nil when the extraction did not keep glyphs (whole-document extraction
+// drops them by default to bound memory); [PageText.ReadGlyphs] reads them
+// on request.
+func (p *PageText) Glyphs() []TextGlyph { return p.glyphs }
+
+// ReadGlyphs returns the page's glyphs, re-reading the page when they were
+// not kept.
+func (p *PageText) ReadGlyphs() ([]TextGlyph, error) {
+	if p.retained || p.reread == nil {
+		return p.glyphs, nil
+	}
+	return p.reread()
+}
+
+// Text returns the plain text in the mode the page was extracted with
+// ([WithTextMode]); reading order by default.
+func (p *PageText) Text() string { return p.TextIn(TextMode(p.opts.Mode)) }
+
+// TextIn returns the plain text in the given mode.
+func (p *PageText) TextIn(m TextMode) string {
+	switch m {
+	case TextContentOrder:
+		return p.content
+	case TextLayout:
+		return p.layout
+	}
+	return p.readingText()
+}
+
+func (p *PageText) readingText() string {
+	// Rebuild the internal blocks' view the plain text needs.
+	bs := make([]textlayout.Block, len(p.Blocks))
+	for i := range p.Blocks {
+		b := &p.Blocks[i]
+		bs[i] = textlayout.Block{Role: textlayout.Role(b.Role)}
+		bs[i].Lines = make([]textlayout.Line, len(b.Lines))
+		for j := range b.Lines {
+			bs[i].Lines[j] = textlayout.Line{Cells: b.Lines[j].CellStarts}
+			ws := make([]textlayout.Word, len(b.Lines[j].Words))
+			for k := range ws {
+				ws[k].Text = b.Lines[j].Words[k].Text
+			}
+			bs[i].Lines[j].Words = ws
+		}
+	}
+	return textlayout.ReadingText(bs, &p.opts)
+}
+
+// Words yields every word of the page in reading order.
+func (p *PageText) Words() iter.Seq[TextWord] {
+	return func(yield func(TextWord) bool) {
+		for bi := range p.Blocks {
+			for li := range p.Blocks[bi].Lines {
+				for _, w := range p.Blocks[bi].Lines[li].Words {
+					if !yield(w) {
+						return
+					}
+				}
+			}
+		}
+	}
+}
+
+// FlagHeadersAndFooters marks blocks as headers or footers across pages that
+// were extracted one by one: a block that lies entirely in the top (bottom)
+// 12% of its page and whose text (digits replaced, lower-cased, white space
+// collapsed) appears in that band on at least half of the pages, and at least
+// two, gets the role [TextHeader] ([TextFooter]). It keeps its place in the
+// reading order. Whole-document extraction does this itself.
+func FlagHeadersAndFooters(pages []*PageText) {
+	lp := make([]*textlayout.Page, len(pages))
+	for i, p := range pages {
+		lp[i] = &textlayout.Page{Height: p.Height, Blocks: toLayoutBlocks(p.Blocks)}
+	}
+	textlayout.FlagHeadersAndFooters(lp)
+	for i, p := range pages {
+		for j := range p.Blocks {
+			p.Blocks[j].Role = TextRole(lp[i].Blocks[j].Role)
+		}
+	}
+}
+
+func toLayoutBlocks(bs []TextBlock) []textlayout.Block {
+	out := make([]textlayout.Block, len(bs))
+	for i := range bs {
+		b := &bs[i]
+		out[i] = textlayout.Block{Role: textlayout.Role(b.Role), Table: b.Table,
+			Bounds: [4]float64{b.Bounds.X0, b.Bounds.Y0, b.Bounds.X1, b.Bounds.Y1}}
+		out[i].Lines = make([]textlayout.Line, len(b.Lines))
+		for j := range b.Lines {
+			ws := make([]textlayout.Word, len(b.Lines[j].Words))
+			for k := range ws {
+				ws[k].Text = b.Lines[j].Words[k].Text
+			}
+			out[i].Lines[j] = textlayout.Line{Cells: b.Lines[j].CellStarts, Words: ws}
+		}
+	}
+	return out
+}
+
+// GlyphPage is a page of glyphs supplied by the caller, for [AnalyzeGlyphs].
+// Glyphs are in content order in upright page space.
+type GlyphPage struct {
+	Index         int
+	Width, Height float64
+	Glyphs        []TextGlyph
+}
+
+// AnalyzeGlyphs runs the layout analysis on glyphs the caller supplies: the
+// same cleaning, words, lines, blocks and reading order as extraction from a
+// page, without a document. The page's glyphs are kept in the result.
+func AnalyzeGlyphs(page GlyphPage, opts ...TextOption) *PageText {
+	cfg := newTextConfig(opts)
+	return analyzeGlyphPage(page, cfg, nil)
+}
+
+func analyzeGlyphPage(page GlyphPage, cfg textConfig, tree *textlayout.TreeInfo) *PageText {
+	in := textlayout.Input{Index: page.Index, Width: page.Width, Height: page.Height, Tree: tree}
+	in.Glyphs = make([]textlayout.Glyph, len(page.Glyphs))
+	for i := range page.Glyphs {
+		in.Glyphs[i] = *page.Glyphs[i].toLayout()
+	}
+	return newPageText(textlayout.Analyze(in, cfg.opts), cfg, true)
+}
+
+func newPageText(r *textlayout.Page, cfg textConfig, keep bool) *PageText {
+	p := &PageText{
+		Index: r.Index, Width: r.Width, Height: r.Height, UsedStructureTree: r.UsedTree,
+		Diagnostics: r.Diagnostics, opts: cfg.opts, content: r.Content, layout: r.Layout, retained: keep,
+	}
+	p.Blocks = make([]TextBlock, len(r.Blocks))
+	for i := range r.Blocks {
+		p.Blocks[i] = blockFrom(&r.Blocks[i])
+	}
+	if keep {
+		p.glyphs = make([]TextGlyph, len(r.Glyphs))
+		for i := range r.Glyphs {
+			p.glyphs[i] = textGlyphFrom(&r.Glyphs[i])
+		}
+	}
+	return p
+}

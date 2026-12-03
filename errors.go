@@ -18,6 +18,12 @@ var (
 	ErrEncryption = errors.New("onepdf: unsupported or damaged encryption")
 	// ErrSourceChanged means the bytes behind a document changed after it was opened.
 	ErrSourceChanged = errors.New("onepdf: source changed since the document was opened")
+	// ErrArgument means a call was given a value it cannot use: an index out of range, an object number that does
+	// not exist, a value that belongs to another document, a size that is not positive.
+	ErrArgument = errors.New("onepdf: invalid argument")
+	// ErrNotEditable means the call would change a document that was not opened with WithEditing, or an object
+	// that belongs to an earlier revision, or the call is one the document's state forbids.
+	ErrNotEditable = errors.New("onepdf: the document or object cannot be edited")
 	// ErrUnsupported means the request names something this library does not do, such as a stream filter it cannot decode.
 	ErrUnsupported = errors.New("onepdf: unsupported")
 )
@@ -66,3 +72,11 @@ func formatErr(obj int, off int64, format string, args ...any) error {
 }
 
 func limitErr(name string, max int64) error { return &LimitError{Limit: name, Max: max} }
+
+func argErr(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrArgument, sprintf(format, args...))
+}
+
+func editErr(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrNotEditable, sprintf(format, args...))
+}

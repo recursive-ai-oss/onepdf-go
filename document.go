@@ -31,6 +31,7 @@ type Document struct {
 	trailer  *Dict
 
 	sec securityHandler // nil unless the document is encrypted
+	ed  *editState      // nil unless the document was opened with WithEditing
 
 	mu       sync.Mutex
 	cache    map[objKey]Object
@@ -172,6 +173,10 @@ func openSource(src source, cfg config) (doc *Document, err error) {
 	}
 	if err := d.setupSecurity(); err != nil {
 		return nil, err
+	}
+	if cfg.editing {
+		d.ed = newEditState(d)
+		editSetOwner(d.trailer, trailerOwner, d, d.newest)
 	}
 	return d, nil
 }

@@ -223,6 +223,7 @@ func (in *interp) type3Glyphs(s *stream, fe *fontEntry, run *device.GlyphRun) {
 			Font: fe.dev, Code: int(gl.Code), Name: type3GlyphName(fe.dict, gl.Code),
 			Advance: gl.Width, Unicode: gl.Unicode,
 		}, &in.gs.st)
+		in.src = streamSrc{kind: srcType3, stm: proc}
 		in.runStream(data, res, false)
 		in.dev.EndType3Glyph()
 		in.depth--

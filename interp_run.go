@@ -54,6 +54,8 @@ type interp struct {
 	gs        gstate
 	stack     []frame
 	clipDepth int
+	obs       interpObserver // watches the operators and what they draw; nil outside redaction
+	src       streamSrc      // what the next runStream call executes, set by its caller for obs
 	ops       int
 	depth     int
 	hidden    int
@@ -197,6 +199,7 @@ type stream struct {
 	qBase     int
 	clipBase  int
 	uncolored bool // colour operators are ignored (uncoloured tiling cell, Type 3 d1 glyph)
+	lastEnd   int  // where the last executed operator ended in the stream data
 	ops       []operand
 	compat    int
 }
@@ -209,8 +212,17 @@ func (in *interp) runStream(data []byte, res *Dict, uncolored bool) {
 	p := newParser(data, in.doc, in.doc.newest)
 	defer p.release()
 	lx := &p.lx
+	if in.obs != nil {
+		src := in.src
+		in.src = streamSrc{}
+		in.obs.beginStream(s, src, data)
+	}
+	opStart := 0
 	for in.err == nil {
 		tok := lx.Next()
+		if len(s.ops) == 0 {
+			opStart = tok.Start
+		}
 		switch tok.Kind {
 		case lex.EOF:
 			in.finishStream(s)
@@ -259,10 +271,17 @@ func (in *interp) runStream(data []byte, res *Dict, uncolored bool) {
 					return
 				}
 			}
+			if in.obs != nil {
+				in.obs.beginOp(s, string(kw), opStart, tok.End)
+			}
 			if string(kw) == "BI" {
 				in.inlineImage(s, p)
 			} else {
 				in.operator(s, kw)
+			}
+			s.lastEnd = lx.Pos()
+			if in.obs != nil {
+				in.obs.endOp(s, s.lastEnd)
 			}
 			s.ops = s.ops[:0]
 		default:
@@ -282,6 +301,9 @@ func (in *interp) push(s *stream, o operand) {
 
 // finishStream closes what the stream left open so every bracket balances.
 func (in *interp) finishStream(s *stream) {
+	if in.obs != nil {
+		in.obs.endStream(s)
+	}
 	if s.inText {
 		in.endText(s)
 	}

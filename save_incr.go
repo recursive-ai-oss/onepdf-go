@@ -200,6 +200,9 @@ func (d *Document) saveIncremental(ctx context.Context, out *saveOut, cfg saveCo
 }
 
 func (d *Document) incrementalCheck(cfg saveConfig) error {
+	if d.IsRedacted() {
+		return editErr("a redacted document needs a full Save: an incremental save would keep the removed bytes")
+	}
 	if cfg.encAction != encKeep {
 		return argErr("an incremental save cannot add or remove encryption; use Save")
 	}

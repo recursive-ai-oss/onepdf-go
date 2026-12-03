@@ -46,6 +46,7 @@ type interpConfig struct {
 	generate   bool
 	outlines   bool
 	ocOverride func(group *Dict) (visible, decided bool)
+	rawBase    bool // the output space is default user space itself: no flip, rotation or scale (redaction)
 }
 
 // InterpretOption configures Interpret.
@@ -164,6 +165,9 @@ func (p *Page) pageGeometry(cfg *interpConfig) device.Page {
 	unit := 1.0
 	if cfg.userUnit {
 		unit = p.UserUnit()
+	}
+	if cfg.rawBase {
+		return device.Page{Box: box, BoxName: cfg.box, UserUnit: unit, Scale: 1, Width: box.Width(), Height: box.Height(), Base: device.Identity}
 	}
 	scale := cfg.scale
 	if cfg.dpi > 0 {

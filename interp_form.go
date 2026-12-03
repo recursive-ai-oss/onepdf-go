@@ -63,10 +63,16 @@ func matrixOf(a *Array) device.Matrix {
 func (in *interp) formEnter(stm *Stream) bool {
 	if in.depth >= in.maxRec {
 		in.warn("form XObject nesting is deeper than %d", in.maxRec)
+		if in.obs != nil {
+			in.obs.problem("form XObjects are nested too deeply")
+		}
 		return false
 	}
 	if in.active[stm] {
 		in.warn("form XObject uses itself")
+		if in.obs != nil {
+			in.obs.problem("a form XObject uses itself")
+		}
 		return false
 	}
 	in.active[stm] = true
@@ -85,8 +91,11 @@ func (in *interp) formLeave(stm *Stream) {
 func (in *interp) drawForm(s *stream, stm *Stream) {
 	dict := stm.Dict()
 	data, err := stm.Decode()
-	if err != nil && len(data) == 0 {
+	if err != nil && (len(data) == 0 || in.obs != nil) {
 		in.warn("form XObject could not be decoded: %v", err)
+		if in.obs != nil {
+			in.obs.problem("a form XObject could not be decoded")
+		}
 		return
 	}
 	if !in.formEnter(stm) {
@@ -132,6 +141,7 @@ func (in *interp) drawForm(s *stream, stm *Stream) {
 	if res == nil {
 		res = s.res
 	}
+	in.src = streamSrc{kind: srcForm, stm: stm, group: group != nil}
 	in.runStream(data, res, s.uncolored)
 	in.popClips(clipMark)
 	if report {
@@ -230,6 +240,7 @@ func (in *interp) softMask(s *stream, d *Dict) *device.SoftMask {
 		if res == nil {
 			res = s.res
 		}
+		in.src = streamSrc{kind: srcMask, stm: stm}
 		in.runStream(data, res, false)
 		in.popClips(clipMark)
 	})
@@ -305,6 +316,7 @@ func (in *interp) pattern(s *stream, name string) *device.Pattern {
 			p.Rect(bbox.X0, bbox.Y0, bbox.Width(), bbox.Height())
 			in.dev.Clip(&p, device.NonZero, &in.gs.st)
 			in.clipDepth++
+			in.src = streamSrc{kind: srcPattern, stm: stm}
 			in.runStream(data, cellRes, pat.PaintType == 2)
 			in.popClips(0)
 		})

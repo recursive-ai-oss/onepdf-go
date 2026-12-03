@@ -47,6 +47,7 @@ type Document struct {
 	strictErr error
 	pageTab   pageTable  // the page tree, flattened on first use
 	model     modelCache // lazily read catalog data (labels, names, outlines)
+	redacted  bool       // Redact or ApplyRedactAnnotations changed the document
 }
 
 // Diagnostic records something unusual the reader worked around.

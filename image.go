@@ -1,6 +1,7 @@
 package onepdf
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -92,6 +93,12 @@ type ImageOptions struct {
 	// PreferEncoded leaves DCT and JPX images undecoded: the result is
 	// ImageEncoded with the stored bytes and Semantics. Other images are unaffected.
 	PreferEncoded bool
+	// TargetWidth and TargetHeight, when positive, say how many pixels the
+	// image will be drawn at. They go to the codec's decoder as a hint (see
+	// ImageRequest), and a decoder that honours them returns a smaller image:
+	// the result's Width and Height are then smaller than the dictionary's.
+	// Zero, the default, means full size.
+	TargetWidth, TargetHeight int
 }
 
 // DecodeImage turns an image XObject, or an inline image made by
@@ -106,7 +113,16 @@ type ImageOptions struct {
 // describe an image gives Kind ImageNone. The error is non-nil only for
 // problems in reading the stream itself (a limit, unreadable bytes).
 func (s *Stream) DecodeImage(opt ImageOptions) (*Image, error) {
-	return s.decodeImage(opt, false)
+	return s.decodeImage(context.Background(), opt, false)
+}
+
+// DecodeImageContext is DecodeImage that stops when ctx is done: the filters
+// before the codec are checked as in DecodeContext, the codec's decoder gets
+// ctx when it implements ContextImageDecoder, and soft and explicit masks are
+// decoded under the same context. A cancelled decode returns ctx.Err() and no
+// image; it is not recorded as a damaged image.
+func (s *Stream) DecodeImageContext(ctx context.Context, opt ImageOptions) (*Image, error) {
+	return s.decodeImage(ctx, opt, false)
 }
 
 func (s *Stream) note(sev DiagSeverity, format string, args ...any) {
@@ -125,7 +141,10 @@ func (s *Stream) pixelLimit() int64 {
 // maxImageBytes bounds the finished buffers of one image.
 const maxImageBytes = 1 << 31
 
-func (s *Stream) decodeImage(opt ImageOptions, asMask bool) (*Image, error) {
+func (s *Stream) decodeImage(ctx context.Context, opt ImageOptions, asMask bool) (*Image, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	d := s.dict
 	img := &Image{AdobeTransform: -1, Interpolate: d.Bool("Interpolate", d.Bool("I", false))}
 	if n, ok := d.Name("Intent"); ok {
@@ -183,9 +202,9 @@ func (s *Stream) decodeImage(opt ImageOptions, asMask bool) (*Image, error) {
 	var alphaInRaw bool // raw carries an opacity channel after the colour channels
 	padByte := byte(0)
 	if codec != "" {
-		data, rest, err := s.DecodePartial()
+		data, rest, err := s.decodePartial(ctx, 0)
 		if err != nil && !errors.Is(err, ErrFormat) {
-			return nil, err
+			return nil, err // a limit, unreadable bytes or a cancelled context
 		}
 		if err != nil {
 			s.note(DiagWarning, "image data damaged: %v", err)
@@ -209,11 +228,11 @@ func (s *Stream) decodeImage(opt ImageOptions, asMask bool) (*Image, error) {
 				// Masks that are not codec data themselves travel as finished
 				// planes beside the encoded samples.
 				if sm := d.Stream("SMask"); sm != nil {
-					if mi, err := sm.decodeImage(ImageOptions{}, true); err == nil && mi.Kind == ImageDecoded && mi.Space.Components == 1 {
+					if mi, err := sm.decodeImage(ctx, ImageOptions{}, true); err == nil && mi.Kind == ImageDecoded && mi.Space.Components == 1 {
 						img.Alpha = &ImagePlane{Width: mi.Width, Height: mi.Height, Pix: mi.Samples}
 					}
 				} else if mm := d.Stream("Mask"); mm != nil {
-					if mi, err := mm.decodeImage(ImageOptions{}, true); err == nil && mi.Kind == ImageStencil {
+					if mi, err := mm.decodeImage(ctx, ImageOptions{}, true); err == nil && mi.Kind == ImageStencil {
 						img.Alpha = &ImagePlane{Width: mi.Width, Height: mi.Height, Pix: mi.Coverage}
 					}
 				}
@@ -231,13 +250,17 @@ func (s *Stream) decodeImage(opt ImageOptions, asMask bool) (*Image, error) {
 			return encoded(fmt.Sprintf("no image decoder registered for %s", codec))
 		}
 		req := &ImageRequest{Filter: string(codec), Data: data, Globals: s.globals(rest[0]),
-			Width: w, Height: h, BitsPerComponent: bpc, ColorTransform: -1, MaxPixels: s.pixelLimit()}
+			Width: w, Height: h, BitsPerComponent: bpc, ColorTransform: -1, MaxPixels: s.pixelLimit(),
+			TargetWidth: max(opt.TargetWidth, 0), TargetHeight: max(opt.TargetHeight, 0)}
 		if p := rest[0].Params; p != nil {
 			if v, ok := p.Get("ColorTransform").(Int); ok {
 				req.ColorTransform = int(v)
 			}
 		}
-		out, err := runDecoder(dec, req)
+		out, err := runDecoder(ctx, dec, req)
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, cerr
+		}
 		if err != nil {
 			return encoded(fmt.Sprintf("%s decoder failed: %v", codec, err))
 		}
@@ -257,6 +280,11 @@ func (s *Stream) decodeImage(opt ImageOptions, asMask bool) (*Image, error) {
 		if isMask {
 			comps = 1
 		}
+		// ISO 32000-2 8.9.5.3: the codestream's own colour space is used only
+		// when the dictionary has no /ColorSpace.
+		if !haveSpace && out.Space != nil && out.Space.Components == comps && !isMask {
+			sp, haveSpace = *out.Space, true
+		}
 		if !haveSpace || sp.Components != comps {
 			if haveSpace {
 				s.note(DiagWarning, "image colour space has %d components, decoder gave %d", sp.Components, comps)
@@ -273,7 +301,7 @@ func (s *Stream) decodeImage(opt ImageOptions, asMask bool) (*Image, error) {
 	} else {
 		data, _, err := s.DecodePartial()
 		if err != nil && !errors.Is(err, ErrFormat) {
-			return nil, err
+			return nil, err // a limit, unreadable bytes or a cancelled context
 		}
 		if err != nil {
 			s.note(DiagWarning, "image data damaged: %v", err)
@@ -395,7 +423,7 @@ func (s *Stream) decodeImage(opt ImageOptions, asMask bool) (*Image, error) {
 
 	// Soft mask and explicit mask streams.
 	if sm := d.Stream("SMask"); sm != nil {
-		mi, err := sm.decodeImage(ImageOptions{}, true)
+		mi, err := sm.decodeImage(ctx, ImageOptions{}, true)
 		if err != nil {
 			return nil, err
 		}
@@ -417,7 +445,7 @@ func (s *Stream) decodeImage(opt ImageOptions, asMask bool) (*Image, error) {
 			s.note(DiagWarning, "soft mask not decoded; image drawn opaque")
 		}
 	} else if mm := d.Stream("Mask"); mm != nil {
-		mi, err := mm.decodeImage(ImageOptions{}, true)
+		mi, err := mm.decodeImage(ctx, ImageOptions{}, true)
 		if err != nil {
 			return nil, err
 		}

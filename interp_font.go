@@ -61,7 +61,10 @@ func (in *interp) fontFor(fd *Dict, resName string) *fontEntry {
 	if n, ok := fd.Name("BaseFont"); ok {
 		fe.dev.BaseFont = string(n)
 	}
-	if st, _ := fd.Name("Subtype"); st == "Type3" {
+	st, _ := fd.Name("Subtype")
+	fe.dev.Subtype = string(st)
+	fe.dev.Descriptor = fontDescriptorOf(in.doc, fd)
+	if st == "Type3" {
 		fe.type3 = true
 		fe.dev.Type3 = true
 	}
@@ -94,4 +97,46 @@ func type3GlyphName(fd *Dict, code uint32) string {
 		}
 	}
 	return name
+}
+
+// fontDescriptorOf reads the font descriptor of fd, or of its first
+// descendant font for a Type 0 font; nil when there is none.
+func fontDescriptorOf(doc *Document, fd *Dict) *device.FontDescriptor {
+	if st, _ := fd.Name("Subtype"); st == "Type0" {
+		if arr := fd.Array("DescendantFonts"); arr != nil && arr.Len() > 0 {
+			if d, ok := arr.Get(0).(*Dict); ok {
+				fd = d
+			}
+		}
+	}
+	fdd := fd.Dict("FontDescriptor")
+	if fdd == nil {
+		return nil
+	}
+	out := &device.FontDescriptor{
+		Flags:       int(clampInt32(fdd.Int("Flags", 0))),
+		Weight:      int(clampInt32(fdd.Int("FontWeight", 0))),
+		ItalicAngle: fdd.Real("ItalicAngle", 0),
+		Ascent:      fdd.Real("Ascent", 0),
+		Descent:     fdd.Real("Descent", 0),
+		CapHeight:   fdd.Real("CapHeight", 0),
+		XHeight:     fdd.Real("XHeight", 0),
+		StemV:       fdd.Real("StemV", 0),
+	}
+	if n, ok := fdd.Name("FontName"); ok {
+		out.FontName = string(n)
+	}
+	if n, ok := fdd.Name("FontStretch"); ok {
+		out.Stretch = string(n)
+	}
+	if s, ok := fdd.String("FontFamily"); ok {
+		out.Family = s.Text()
+	}
+	for _, k := range [...]string{"FontFile", "FontFile2", "FontFile3"} {
+		if fdd.Has(k) {
+			out.Embedded, out.Program = true, k
+			break
+		}
+	}
+	return out
 }

@@ -93,7 +93,9 @@ func (in *interp) annotation(p *Page, d *Dict) {
 	in.initialState(in.pageInfo.Base)
 	in.gs.st.CTM = a.Mul(in.pageInfo.Base)
 	in.base = in.pageInfo.Base
-	in.dev.BeginAnnotation(&device.Annotation{Subtype: string(sub), Rect: rect, Flags: flags, Generated: generated})
+	ann := &device.Annotation{Subtype: string(sub), Rect: rect, Flags: flags, Generated: generated}
+	annotIdentity(ann, d)
+	in.dev.BeginAnnotation(ann)
 	empty := &stream{res: NewDict()}
 	in.drawForm(empty, app)
 	in.dev.EndAnnotation()
@@ -118,4 +120,21 @@ func (in *interp) normalAppearance(d *Dict) *Stream {
 		}
 	}
 	return nil
+}
+
+// annotIdentity fills the identity fields of a device annotation from its dictionary.
+func annotIdentity(a *device.Annotation, d *Dict) {
+	text := func(key string) string {
+		if s, ok := d.String(key); ok {
+			return s.Text()
+		}
+		return ""
+	}
+	a.Name, a.Contents, a.Title = text("NM"), text("Contents"), text("T")
+	if n, ok := d.Name("AS"); ok {
+		a.State = string(n)
+	}
+	// A reference to the annotation tells its object number; a direct
+	// dictionary has none.
+	a.Object = int(clampInt32(int64(d.Ref().Number)))
 }

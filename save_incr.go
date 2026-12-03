@@ -203,6 +203,9 @@ func (d *Document) saveIncremental(ctx context.Context, out *saveOut, cfg saveCo
 }
 
 func (d *Document) incrementalCheck(cfg saveConfig) error {
+	if cfg.ua != nil {
+		return argErr("a PDF/UA conformance save rewrites the document; use Save, not SaveIncremental")
+	}
 	if d.IsRedacted() {
 		return editErr("a redacted document needs a full Save: an incremental save would keep the removed bytes")
 	}

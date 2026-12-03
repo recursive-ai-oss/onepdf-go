@@ -73,6 +73,7 @@ type Field struct {
 	maxLen Opt[int]
 
 	ftNameStore Name
+	form        *AcroForm
 }
 
 // Form returns the document's AcroForm, or nil when the catalog has none.
@@ -158,7 +159,7 @@ func (f *AcroForm) read() {
 }
 
 func (f *AcroForm) newField(dict *Dict, parent *Field) *Field {
-	fl := &Field{Dict: dict, Parent: parent}
+	fl := &Field{Dict: dict, Parent: parent, form: f}
 	if s, ok := textOf(dict.Get("T")); ok {
 		fl.PartialName = s
 	}

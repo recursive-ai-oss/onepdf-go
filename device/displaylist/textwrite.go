@@ -361,7 +361,7 @@ func appendImageData(b []byte, img *device.Image) []byte {
 		b = append(b, "decoded:"...)
 		b = dim(b)
 		b = append(b, ':')
-		b = appendSpaceName(b, img.Space)
+		b = appendSpaceKind(b, img.Space)
 		b = append(b, ':')
 		if dig != nil {
 			b = appendHash(b, dig.Samples)
@@ -412,7 +412,7 @@ func (t *TextWriter) writeShading(sh *device.Shading) {
 	b = append(b, "shading type="...)
 	b = strconv.AppendInt(b, int64(sh.Type), 10)
 	b = append(b, " cs="...)
-	b = appendSpaceName(b, sh.Space)
+	b = appendSpaceKind(b, sh.Space)
 	b = append(b, " fn="...)
 	b = appendBool(b, sh.Function != nil)
 	b = append(b, " bbox="...)
@@ -631,7 +631,11 @@ func (t *TextWriter) emitState(st *device.State) {
 	b = append(b, " flat="...)
 	b = appendNum(b, st.Flatness)
 	b = append(b, " ri="...)
-	b = append(b, st.Intent.String()...)
+	if st.IntentName != "" {
+		b = append(b, appendName(nil, st.IntentName)[1:]...)
+	} else {
+		b = append(b, st.Intent.String()...)
+	}
 	b = append(b, " fa="...)
 	b = appendNum(b, st.FillAlpha)
 	b = append(b, " sa="...)
@@ -940,6 +944,17 @@ func appendObject(b []byte, s string) []byte {
 		return append(b, "null"...)
 	}
 	return append(b, s...)
+}
+
+// appendSpaceKind names the space without its profile: images and shadings
+// print an ICC space as icc<N> only, since the profile is stated by the
+// colours and the image dictionary.
+func appendSpaceKind(b []byte, s device.ColorSpace) []byte {
+	if s.Kind == device.ICC {
+		b = append(b, "icc"...)
+		return strconv.AppendInt(b, int64(s.NumComps()), 10)
+	}
+	return appendSpaceName(b, s)
 }
 
 func appendSpaceName(b []byte, s device.ColorSpace) []byte {

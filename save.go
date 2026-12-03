@@ -477,7 +477,7 @@ func (s *saver) writeObject(num int, obj Object) error {
 		return s.packMember(num, obj)
 	}
 	s.enc.buf = s.enc.buf[:0]
-	s.enc.str = s.stringCipher(num)
+	s.enc.str = sigContentsPlain(obj, s.stringCipher(num))
 	if err := s.enc.encode(obj); err != nil {
 		return err
 	}

@@ -128,10 +128,9 @@ func (in *interp) widgetAppearance(p *Page, d *Dict, rect device.Rect) (*Stream,
 		q = int(af.Int("Q", 0))
 	}
 	fontName, m := in.widgetFont(b, d, af, fontAlias)
-	inset := bw + 1
 	switch ft {
 	case "Tx", "Ch":
-		in.widgetText(b, d, ft, ff, m, fontName, size, col, q, lw, lh, inset, bc)
+		in.widgetText(b, d, ft, ff, m, fontName, size, col, q, lw, lh, bw, bc)
 	case "Btn":
 		in.widgetButton(b, d, mk, ff, m, fontName, size, col, lw, lh, bw, radio)
 	}
@@ -175,7 +174,7 @@ func (in *interp) widgetFont(b *appBuilder, d *Dict, af *Dict, alias string) (st
 	return "F0", in.measurer(base)
 }
 
-func (in *interp) widgetText(b *appBuilder, d *Dict, ft Name, ff int64, m *textMeasure, fontName string, size float64, col []float64, q int, lw, lh, inset float64, bc []float64) {
+func (in *interp) widgetText(b *appBuilder, d *Dict, ft Name, ff int64, m *textMeasure, fontName string, size float64, col []float64, q int, lw, lh, bw float64, bc []float64) {
 	val := in.capText(widgetValueString(in.fieldAttr(d, "V")), "a field value")
 	multiline := ft == "Tx" && ff&(1<<12) != 0
 	password := ft == "Tx" && ff&(1<<13) != 0
@@ -203,10 +202,13 @@ func (in *interp) widgetText(b *appBuilder, d *Dict, ft Name, ff int64, m *textM
 			val = string(r[:maxLen])
 		}
 	}
-	x0, x1 := inset+1, lw-inset-1
-	innerH := lh - 2*inset
+	// ISO 32000-2 12.7.4.3: the text sits inside the border. Without a border
+	// (no /MK /BC) bw is 0, so the clip is the whole widget and nothing is inset.
+	pad := bw + 2
+	x0, x1 := pad, lw-pad
+	innerH := lh - 2*bw
 	b.sb.WriteString("/Tx BMC\nq\n")
-	b.rect(inset, inset, lw-2*inset, innerH)
+	b.rect(bw, bw, lw-2*bw, innerH)
 	b.sb.WriteString("W n\n")
 	b.color(col, false)
 	enc, dropped := interpLatin1(val)
@@ -223,48 +225,49 @@ func (in *interp) widgetText(b *appBuilder, d *Dict, ft Name, ff int64, m *textM
 		sel := in.selectedRows(d, opts)
 		ti := int(in.intAttr(d, "TI"))
 		for i := ti; i < len(opts) && i >= 0; i++ {
-			top := lh - inset - float64(float64(i-ti)*row)
-			if top < inset {
+			top := lh - bw - float64(float64(i-ti)*row)
+			if top < bw {
 				break
 			}
 			if sel[i] {
 				b.sb.WriteString("0.6 0.75 0.85 rg\n")
-				b.rect(inset, top-row, lw-2*inset, row)
+				b.rect(bw, top-row, lw-2*bw, row)
 				b.sb.WriteString("f\n")
 				b.color(col, false)
 			}
 			e, _ := interpLatin1(opts[i].display)
-			b.showLines([][]byte{e}, m, fontName, rowSize, x0, x1, top-float64(rowSize*0.9)-float64((row-rowSize)/2), q, row)
+			b.showLines([][]byte{e}, m, fontName, rowSize, x0, x1, fieldBaseline(top-row, row, rowSize), q, row)
 		}
 	case comb:
 		sz := size
 		if sz <= 0 {
 			sz = math.Max(4, math.Min(float64(0.75*innerH), 12))
 		}
-		cw := lw / float64(maxLen)
-		if len(bc) > 0 {
-			b.color(bc, true)
-		} else {
-			b.sb.WriteString("0 G\n")
-		}
-		b.sb.WriteString("0.5 w\n")
-		for i := 1; i < maxLen; i++ {
-			x := float64(i) * cw
-			b.move(x, inset)
-			b.line(x, lh-inset)
-		}
-		b.sb.WriteString("S\n")
-		base := float64((lh-sz)/2) + float64(0.22*sz)
+		// Cells divide the width inside the border (12.7.4.3, Comb).
+		cw := (lw - 2*bw) / float64(maxLen)
+		base := fieldBaseline(0, lh, sz)
 		b.sb.WriteString("BT\n/" + fontName + " " + b.num(sz) + " Tf\n")
 		px, py := 0.0, 0.0
 		for i := 0; i < len(enc) && i < maxLen; i++ {
 			cwid := float64(m.width(enc[i:i+1]) * sz)
-			x := float64(float64(i)*cw) + float64((cw-cwid)/2)
+			x := bw + float64(float64(i)*cw) + float64((cw-cwid)/2)
 			b.pt(x, base)
 			b.sb.WriteString(b.num(x-px) + " " + b.num(base-py) + " Td\n" + pdfString(enc[i:i+1]) + " Tj\n")
 			px, py = x, base
 		}
 		b.sb.WriteString("ET\n")
+		// Cell separators belong to the border: a field with no border colour
+		// or a zero border width has none.
+		if len(bc) > 0 && bw > 0 {
+			b.color(bc, true)
+			b.sb.WriteString("1 w\n")
+			for i := 1; i < maxLen; i++ {
+				x := bw + float64(float64(i)*cw)
+				b.move(x, bw)
+				b.line(x, lh-bw)
+			}
+			b.sb.WriteString("S\n")
+		}
 	case multiline:
 		sz := size
 		if sz <= 0 {
@@ -277,7 +280,7 @@ func (in *interp) widgetText(b *appBuilder, d *Dict, ft Name, ff int64, m *textM
 			}
 		}
 		lines := m.wrapLines(enc, sz, x1-x0)
-		b.showLines(lines, m, fontName, sz, x0, x1, lh-inset-float64(sz*0.9), q, float64(sz*1.15))
+		b.showLines(lines, m, fontName, sz, x0, x1, lh-pad-float64(sz*0.9), q, float64(sz*1.15))
 	default:
 		sz := size
 		if sz <= 0 {
@@ -286,7 +289,7 @@ func (in *interp) widgetText(b *appBuilder, d *Dict, ft Name, ff int64, m *textM
 				sz = math.Max(4, (x1-x0)/wd)
 			}
 		}
-		base := float64((lh-sz)/2) + float64(0.22*sz)
+		base := fieldBaseline(0, lh, sz)
 		if len(enc) > 0 {
 			b.showLines([][]byte{enc}, m, fontName, sz, x0, x1, base, q, 0)
 		}
@@ -375,7 +378,7 @@ func (in *interp) widgetButton(b *appBuilder, d *Dict, mk *Dict, ff int64, m *te
 			}
 		}
 		b.color(col, false)
-		b.showLines([][]byte{enc}, m, fontName, sz, bw+1, lw-bw-1, float64((lh-sz)/2)+float64(0.22*sz), 1, 0)
+		b.showLines([][]byte{enc}, m, fontName, sz, bw+1, lw-bw-1, fieldBaseline(0, lh, sz), 1, 0)
 		return
 	}
 	on := false
@@ -433,3 +436,11 @@ func (in *interp) widgetButton(b *appBuilder, d *Dict, mk *Dict, ff int64, m *te
 }
 
 func (b *appBuilder) col(c []float64) { b.color(c, true) }
+
+// fieldBaseline is the baseline of one line of size sz centred in a band that
+// starts at bottom and is h tall. The line is centred on a cap height of
+// 0.72 em, which for the usual text faces puts the baseline 0.14 em above the
+// centre of an em box.
+func fieldBaseline(bottom, h, sz float64) float64 {
+	return bottom + float64((h-sz)/2) + float64(0.14*sz)
+}

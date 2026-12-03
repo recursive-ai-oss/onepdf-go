@@ -33,9 +33,9 @@ type Barcode struct {
 }
 
 type barcodeGeom struct {
-	sym         *Symbol
-	ms, bh, q   float64
-	w, h, textH float64
+	sym       *Symbol
+	ms, bh, q float64
+	w, h      float64
 }
 
 func (b *Barcode) geom(ctx *Context) (barcodeGeom, bool) {

@@ -439,7 +439,7 @@ func (m *qrMatrix) penalty() int {
 			copy(hist[1:], hist[:6])
 			hist[0] = run
 			// 1:1:3:1:1 dark pattern with 4 light modules on a side.
-			if get(i-1) == false && hist[1] > 0 && hist[2] == 1 && hist[3] == 3 && hist[4] == 1 && hist[5] == 1 && hist[6] >= 4 && hist[0] >= 4 {
+			if !get(i-1) && hist[1] > 0 && hist[2] == 1 && hist[3] == 3 && hist[4] == 1 && hist[5] == 1 && hist[6] >= 4 && hist[0] >= 4 {
 				score += 40
 			}
 			run = 1

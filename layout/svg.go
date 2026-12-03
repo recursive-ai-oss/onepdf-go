@@ -59,7 +59,6 @@ type svgNode struct {
 	name     string
 	attrs    map[string]string
 	children []*svgNode
-	text     string
 }
 
 // SVGImage is a parsed SVG picture. It is immutable and may be placed any
@@ -88,7 +87,6 @@ type SVGImage struct {
 	par     string
 	ids     map[string]*svgNode
 	limits  SvgLimits
-	segs    int
 	nodeCnt int
 }
 

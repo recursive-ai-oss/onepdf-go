@@ -325,7 +325,7 @@ func (c *layoutClass) continueGroup(bands [][]int, info []bandInfo, i, j int, un
 			largest = c.frags[f].size
 		}
 	}
-	if g.hi-g.lo < columnGutter*largest-1e-9 {
+	if g.hi-g.lo < float64(columnGutter*largest)-1e-9 {
 		return j
 	}
 	wideL, wideR := 0, 0

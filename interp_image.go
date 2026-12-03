@@ -23,7 +23,7 @@ func (in *interp) drawImage(s *stream, name string, stm *Stream) {
 		}
 		in.images[key] = img
 	}
-	if img != nil && in.hidden == 0 {
+	if img != nil && in.hidden == 0 && in.spendCall() {
 		in.dev.DrawImage(img, &in.gs.st)
 	}
 }
@@ -403,7 +403,7 @@ data:
 	data := append([]byte(nil), buf[start:end]...)
 	stm := in.doc.NewInlineImage(dict, data)
 	img := in.buildImage(s, "", stm)
-	if img != nil && in.hidden == 0 {
+	if img != nil && in.hidden == 0 && in.spendCall() {
 		in.dev.DrawImage(img, &in.gs.st)
 	}
 }

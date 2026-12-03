@@ -98,8 +98,8 @@ func contentText(gs []Glyph, o *Options) string {
 		if prev != nil {
 			sameDir := directionClass(ux, uy) == directionClass(pux, puy)
 			// Offsets of this origin from the previous glyph's end, along and across.
-			ex := ox - (prev.M[4] + endAlong(prev)*pux)
-			ey := oy - (prev.M[5] + endAlong(prev)*puy)
+			ex := ox - (prev.M[4] + float64(endAlong(prev)*pux))
+			ey := oy - (prev.M[5] + float64(endAlong(prev)*puy))
 			along := float64(ex*pux) + float64(ey*puy)
 			across := float64(ex*puy) - float64(ey*pux)
 			_ = pend

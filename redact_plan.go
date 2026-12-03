@@ -64,6 +64,9 @@ type redOp struct {
 	pathHit  bool
 	pathCTM  device.Matrix
 	pathBox  device.Rect
+	pats     []string // the tiling patterns this operator paints with
+	removed  bool     // nothing of what the operator painted is left
+	pathTile bool     // painted with a tiling pattern: its cell cannot be cut, so the path goes whole
 	imgs     []redImgCall
 	shHit    bool
 	t3       int // index of the glyph whose procedure is running, in the last run
@@ -91,6 +94,7 @@ type redUnit struct {
 	changed bool
 	noPrune bool
 	inherit []*redUnit // forms that use this unit's resources
+	painted map[string]bool
 }
 
 const (
@@ -127,6 +131,7 @@ type redFrame struct {
 	nameSeq int
 	newX    []redNewX
 	inherit []*redUnit
+	painted map[string]bool // tiling patterns that something kept is painted with
 }
 
 // redCounts are the totals of one page.
@@ -218,6 +223,12 @@ func (ro *redObserver) endStream(s *stream) {
 			for n := range fr.shown {
 				parent.shown[n] = true
 			}
+			for n := range fr.used[redP] {
+				if parent.painted == nil {
+					parent.painted = map[string]bool{}
+				}
+				parent.painted[n] = true
+			}
 		}
 		// A glyph procedure, pattern cell or soft mask: it is not rewritten, but what it
 		// drew under an area takes its glyph (a Type 3 procedure) with it.
@@ -249,7 +260,7 @@ func (ro *redObserver) endStream(s *stream) {
 
 // finishUnit turns a finished frame into a unit.
 func (ro *redObserver) finishUnit(fr *redFrame, openMC int) *redUnit {
-	u := &redUnit{form: fr.src.stm, res: fr.res, used: fr.used, shown: fr.shown, props: fr.props, newX: fr.newX, inherit: fr.inherit}
+	u := &redUnit{form: fr.src.stm, res: fr.res, used: fr.used, shown: fr.shown, props: fr.props, newX: fr.newX, inherit: fr.inherit, painted: fr.painted}
 	if fr.kind == srcPage {
 		u.ownRes = true
 	} else if fr.src.stm != nil {
@@ -357,6 +368,16 @@ func (ro *redObserver) endOp(s *stream, end int) {
 		return
 	}
 	idx := fr.rw.add(fr.cur.start, end, op == "BI")
+	defer func() {
+		if !fr.cur.removed {
+			for _, n := range fr.cur.pats {
+				if fr.painted == nil {
+					fr.painted = map[string]bool{}
+				}
+				fr.painted[n] = true
+			}
+		}
+	}()
 	switch {
 	case isPathBuild(op):
 		fr.pathOps = append(fr.pathOps, idx)
@@ -429,15 +450,21 @@ func (ro *redObserver) pathPaint(fr *redFrame, idx int) {
 	switch {
 	case clip:
 		// The clip must stay (ISO 32000-2 8.5.4): only the painting goes.
+		c.removed = true
 		fr.rw.replace(idx, []byte("n"))
-	case ro.cfg.clipOut && len(pathOps) > 0:
+	case ro.cfg.clipOut && !c.pathTile && len(pathOps) > 0:
 		if clipText, ok := ro.clipOutText(c.pathCTM, c.pathBox); ok {
 			fr.rw.insertBefore(pathOps[0], clipText)
 			fr.rw.insertAfter(idx, []byte("Q"))
 			return
 		}
-		fallthrough
+		c.removed = true
+		for _, i := range pathOps {
+			fr.rw.drop(i)
+		}
+		fr.rw.drop(idx)
 	default:
+		c.removed = true
 		for _, i := range pathOps {
 			fr.rw.drop(i)
 		}
@@ -497,31 +524,50 @@ func redStrokeBounds(p *device.Path, st *device.State, stroke bool) device.Rect 
 	return redTransform(b, st.CTM)
 }
 
-func (ro *redObserver) paintPath(p *device.Path, st *device.State, stroke bool) {
+// Which parts of a path an operator paints.
+const (
+	redPaintFill = 1 << iota
+	redPaintStroke
+)
+
+func (ro *redObserver) paintPath(p *device.Path, st *device.State, mode int) {
 	fr := ro.top()
 	if fr == nil || len(p.Points) == 0 {
 		return
 	}
-	b := redStrokeBounds(p, st, stroke)
-	if ro.anyMeets(b) {
-		fr.cur.pathHit = true
-		fr.cur.pathBox = b
-		fr.cur.pathCTM = st.CTM
-		fr.hit = true
+	if mode&redPaintFill != 0 && st.Fill.Pattern != nil && st.Fill.Pattern.Kind == device.TilingPattern {
+		fr.cur.pats = append(fr.cur.pats, st.Fill.Pattern.Name)
+	}
+	if mode&redPaintStroke != 0 && st.Stroke.Pattern != nil && st.Stroke.Pattern.Kind == device.TilingPattern {
+		fr.cur.pats = append(fr.cur.pats, st.Stroke.Pattern.Name)
+	}
+	b := redStrokeBounds(p, st, mode&redPaintStroke != 0)
+	if !ro.anyMeets(b) {
+		return
+	}
+	fr.cur.pathHit = true
+	fr.cur.pathBox = b
+	fr.cur.pathCTM = st.CTM
+	fr.hit = true
+	if mode&redPaintFill != 0 && st.Fill.Pattern != nil && st.Fill.Pattern.Kind == device.TilingPattern ||
+		mode&redPaintStroke != 0 && st.Stroke.Pattern != nil && st.Stroke.Pattern.Kind == device.TilingPattern {
+		fr.cur.pathTile = true
 	}
 }
 
 // FillPath implements device.Device.
 func (ro *redObserver) FillPath(p *device.Path, _ device.FillRule, st *device.State) {
-	ro.paintPath(p, st, false)
+	ro.paintPath(p, st, redPaintFill)
 }
 
 // StrokePath implements device.Device.
-func (ro *redObserver) StrokePath(p *device.Path, st *device.State) { ro.paintPath(p, st, true) }
+func (ro *redObserver) StrokePath(p *device.Path, st *device.State) {
+	ro.paintPath(p, st, redPaintStroke)
+}
 
 // FillStrokePath implements device.FillStroker.
 func (ro *redObserver) FillStrokePath(p *device.Path, _ device.FillRule, st *device.State) {
-	ro.paintPath(p, st, true)
+	ro.paintPath(p, st, redPaintFill|redPaintStroke)
 }
 
 // Clip implements device.Device: the observer tracks clip bounds for sh.
@@ -658,6 +704,12 @@ func (ro *redObserver) ShowText(run *device.GlyphRun, st *device.State) {
 		}
 	}
 	r.bad = r.tf == nil || len(r.spans) != len(run.Glyphs)
+	if run.Mode.Fills() && st.Fill.Pattern != nil && st.Fill.Pattern.Kind == device.TilingPattern {
+		fr.cur.pats = append(fr.cur.pats, st.Fill.Pattern.Name)
+	}
+	if run.Mode.Strokes() && st.Stroke.Pattern != nil && st.Stroke.Pattern.Kind == device.TilingPattern {
+		fr.cur.pats = append(fr.cur.pats, st.Stroke.Pattern.Name)
+	}
 	for i := range run.Glyphs {
 		if run.Size != 0 {
 			r.hits[i] = ro.glyphHit(redGlyphBox(run, i, st.CTM))
@@ -800,6 +852,16 @@ func (ro *redObserver) textOp(fr *redFrame, idx int) {
 		out = w.b
 	}
 	fr.rw.replace(idx, out)
+	keptAny := false
+	for _, r := range runs {
+		if r == nil {
+			continue
+		}
+		for _, h := range r.hits {
+			keptAny = keptAny || !h
+		}
+	}
+	c.removed = !keptAny
 	ro.counts.glyphs += removedHere
 	ro.markRemoved(fr)
 }

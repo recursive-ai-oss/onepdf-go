@@ -28,6 +28,12 @@ func redMergeInherited(u *redUnit) {
 		for n := range c.shown {
 			u.shown[n] = true
 		}
+		for n := range c.painted {
+			if u.painted == nil {
+				u.painted = map[string]bool{}
+			}
+			u.painted[n] = true
+		}
 	}
 }
 
@@ -55,6 +61,17 @@ func (ap *redApplier) resources(u *redUnit, base *Dict, prune bool) (*Dict, erro
 					continue
 				}
 				v := redCopyRaw(sub.Raw(k))
+				if ci == redP && prune && !u.painted[k] {
+					// A tiling pattern that nothing kept is painted with: its cell may still hold removed
+					// content, so the entry becomes an empty cell of the same name.
+					if st := sub.Stream(k); st != nil && st.Dict().Int("PatternType", 0) == 1 {
+						ref, err := ap.emptyPattern(st)
+						if err != nil {
+							return nil, err
+						}
+						v = ref
+					}
+				}
 				if ci == redF && prune && !u.shown[k] {
 					if f := sub.Dict(k); f != nil {
 						if st, _ := f.Name("Subtype"); st != "Type3" {
@@ -176,4 +193,22 @@ func (ap *redApplier) page(p *Page, u *redUnit, noPrune bool) error {
 		return err
 	}
 	return p.dict.Put("Resources", res)
+}
+
+// emptyPattern writes a copy of the tiling pattern src with an empty cell.
+func (ap *redApplier) emptyPattern(src *Stream) (Ref, error) {
+	nd := NewDict()
+	for _, k := range src.Dict().Keys() {
+		switch k {
+		case "Length", "Filter", "DecodeParms", "Resources":
+			continue
+		}
+		nd.Set(k, redCopyRaw(src.Dict().Raw(k)))
+	}
+	nd.Set("Resources", NewDict())
+	st := NewStream(nd, nil)
+	if err := st.SetData(nil, false); err != nil {
+		return Ref{}, err
+	}
+	return ap.doc.AddObject(st)
 }

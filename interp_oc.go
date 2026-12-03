@@ -225,7 +225,7 @@ func (in *interp) beginMC(s *stream, tag string, props *operand) {
 		hide = true
 	}
 	s.mc = append(s.mc, hide)
-	if in.cfg.textOp != nil {
+	if in.obs != nil {
 		in.ocNames = append(in.ocNames, ocName)
 	}
 	if hide {
@@ -238,7 +238,7 @@ func (in *interp) beginMC(s *stream, tag string, props *operand) {
 func (in *interp) endMC(s *stream) {
 	hide := s.mc[len(s.mc)-1]
 	s.mc = s.mc[:len(s.mc)-1]
-	if in.cfg.textOp != nil && len(in.ocNames) > 0 {
+	if in.obs != nil && len(in.ocNames) > 0 {
 		in.ocNames = in.ocNames[:len(in.ocNames)-1]
 	}
 	if hide {

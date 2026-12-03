@@ -3,7 +3,6 @@ package onepdf
 import (
 	"context"
 	"math"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -14,50 +13,6 @@ import (
 // draws the font's glyph 0, a box or nothing. ISO 14289-1 7.21.8 forbids that
 // even when the text is never drawn (an OCR layer, hidden content), and
 // ISO 19005 6.2.11.8 forbids it in PDF/A.
-
-// textSourceKind says which kind of content stream holds an operator.
-type textSourceKind uint8
-
-const (
-	textInPage textSourceKind = iota
-	textInForm
-	textInAppearance
-)
-
-type textSource struct {
-	kind   textSourceKind
-	stream *Stream // the form or appearance stream; nil for page content
-}
-
-// textOpEvent describes a text-showing operator the interpreter is about to
-// run. ops is valid for the call only.
-type textOpEvent struct {
-	op         string
-	ops        []operand
-	start, end int // the operator's first operand to just past its keyword
-	src        textSource
-	font       *fontEntry
-	mode       device.RenderMode
-	hidden     bool
-	groups     []string
-	tc, tw     float64
-	size, th   float64
-}
-
-func (in *interp) textHook(s *stream, op string) {
-	if in.cfg.textOp == nil || in.gs.font == nil {
-		return
-	}
-	g := &in.gs
-	ev := &textOpEvent{op: op, ops: s.ops, start: s.opStart, end: s.opEnd, src: in.src, font: g.font,
-		mode: g.mode, hidden: in.hidden > 0, tc: g.tc, tw: g.tw, size: g.size, th: g.th}
-	for _, n := range in.ocNames {
-		if n != "" {
-			ev.groups = append(ev.groups, n)
-		}
-	}
-	in.cfg.textOp(ev)
-}
 
 // ocGroupNames names the optional content group or membership dictionary an
 // /OC marked-content property list points at.
@@ -162,120 +117,235 @@ func notdefTarget(tf textFont, code uint32) bool {
 	return g.HasGID && g.GID == 0
 }
 
-type notdefEdit struct {
-	start, end int
-	repl       []byte
-	glyphs     int
-}
-
-// notdefScan interprets every page and returns the runs with .notdef codes.
-// With build set it also computes the replacement text of each operator.
+// notdefFound is a run with where its replacement goes if it is removed.
 type notdefFound struct {
-	run  NotdefRun
-	edit notdefEdit
+	run    NotdefRun
+	rw     *contentRewrite
+	seg    int
+	repl   []byte
+	glyphs int
 }
 
-func (d *Document) notdefScan(ctx context.Context) ([]notdefFound, error) {
-	var found []notdefFound
-	seen := map[notdefKey]bool{}
-	pageNo := 0
-	var bounds []contentBound
-	hook := func(ev *textOpEvent) {
-		if ev.font == nil || ev.font.type3 || len(ev.ops) == 0 {
+// notdefObs watches an interpretation of the pages: it registers every
+// operator of every stream with a rewriter (so the stream can be written
+// again), and notes the text operators that show .notdef.
+type notdefObs struct {
+	device.Base
+	in       *interp
+	page     int
+	bounds   []contentBound
+	ctxs     map[*stream]*notdefCtx
+	done     map[*Stream]int // stream -> the page whose pass registered it
+	found    []notdefFound
+	annot    bool
+	pendPos  [2]int
+	pendOp   string
+	pend     *notdefFound
+	streams  []*Stream
+	rws      map[*Stream]*contentRewrite
+	problems string
+}
+
+// notdefCtx is one stream being run: where its bytes belong.
+type notdefCtx struct {
+	skip   bool
+	source NotdefSource
+	stm    *Stream // the form or appearance; nil for page content
+
+	// the operator being run (a form drawn by Do runs its own while this one waits)
+	pendPos [2]int
+	pendOp  string
+	pend    *notdefFound
+}
+
+func (o *notdefObs) BeginAnnotation(*device.Annotation) { o.annot = true }
+func (o *notdefObs) EndAnnotation()                     { o.annot = false }
+
+func (o *notdefObs) beginStream(s *stream, src streamSrc, data []byte) {
+	c := &notdefCtx{}
+	o.ctxs[s] = c
+	switch src.kind {
+	case srcPage:
+		c.source = NotdefInPage
+		// A stream another page shares is registered by the first page that
+		// reaches it; later pages skip its operators.
+		for _, b := range o.bounds {
+			if _, ok := o.done[b.s]; !ok {
+				o.done[b.s] = o.page
+				d, _ := b.s.Decode()
+				o.rewriterFor(b.s, d)
+			}
+		}
+	case srcForm:
+		c.source, c.stm = NotdefInForm, src.stm
+		if o.annot {
+			c.source, o.annot = NotdefInAppearance, false
+		}
+		if _, seen := o.done[src.stm]; seen {
+			c.skip = true
 			return
 		}
-		tf := ev.font.tf
-		var strs [][]byte
-		var elems []operand // TJ: strings and numbers in order
-		switch ev.op {
-		case "TJ":
-			arr, _ := ev.ops[len(ev.ops)-1].obj.(*Array)
-			if ev.ops[len(ev.ops)-1].kind != opObj || arr == nil {
-				return
-			}
-			for i := 0; i < arr.Len() && i < 1<<20; i++ {
-				switch v := arr.Get(i).(type) {
-				case String:
-					strs = append(strs, []byte(v))
-					elems = append(elems, operand{kind: opStr, b: []byte(v)})
-				case Int, Real:
-					elems = append(elems, operand{kind: opNum, f: toReal(v, 0)})
-				}
-			}
-		default:
-			l := ev.ops[len(ev.ops)-1]
-			if l.kind != opStr {
-				return
-			}
-			strs = [][]byte{l.b}
-		}
-		var shown, notdef []int
-		var text, ntext strings.Builder
-		for _, b := range strs {
-			for i := 0; i < len(b); {
-				code, n := tf.nextCode(b[i:])
-				if n < 1 {
-					n = 1
-				}
-				i += n
-				shown = append(shown, int(code))
-				u := tf.glyph(code).Unicode
-				text.WriteString(u)
-				if notdefTarget(tf, code) {
-					notdef = append(notdef, int(code))
-					ntext.WriteString(u)
-				}
-			}
-		}
-		if len(notdef) == 0 {
-			return
-		}
-		stream, off := ev.src.stream, ev.start
-		if ev.src.kind == textInPage {
-			stream, off = pageStreamAt(bounds, ev.start)
-			if stream == nil {
-				return
-			}
-		}
-		key := notdefKey{stream, off}
-		if seen[key] {
-			return
-		}
-		seen[key] = true
-		bn, _ := ev.font.dict.Name("BaseFont")
-		run := NotdefRun{Page: pageNo, Font: ev.font.dict, FontName: stripSubsetTag(string(bn)), FontResource: ev.font.res,
-			Source: NotdefSource(ev.src.kind), Stream: stream, Offset: off, Operator: ev.op,
-			Codes: notdef, ShownCodes: shown, Text: text.String(), NotdefText: ntext.String(),
-			RenderMode: ev.mode, Visible: ev.mode != device.TextInvisible && !ev.hidden, OCVisible: !ev.hidden,
-			Groups: append([]string(nil), ev.groups...)}
-		if run.Groups == nil {
-			run.Groups = []string{}
-		}
-		f := notdefFound{run: run}
-		f.edit = notdefReplacement(ev, tf, strs, elems)
-		if ev.src.kind == textInPage {
-			f.edit.start, f.edit.end = off, off+(ev.end-ev.start)
-		}
-		found = append(found, f)
+		o.done[src.stm] = o.page
+		o.rewriterFor(src.stm, data)
+	default:
+		c.skip = true
 	}
+}
+
+func (o *notdefObs) endStream(s *stream) { delete(o.ctxs, s) }
+
+func (o *notdefObs) problem(msg string) {
+	if o.problems == "" {
+		o.problems = msg
+	}
+}
+
+func (o *notdefObs) rewriterFor(stm *Stream, data []byte) *contentRewrite {
+	if rw, ok := o.rws[stm]; ok {
+		return rw
+	}
+	rw := newContentRewrite(data)
+	o.rws[stm] = rw
+	o.streams = append(o.streams, stm)
+	return rw
+}
+
+// target finds the stream and the rewriter an operator at start belongs to.
+func (o *notdefObs) target(c *notdefCtx, start int) (*Stream, int, *contentRewrite) {
+	if c.source != NotdefInPage {
+		return c.stm, start, o.rws[c.stm]
+	}
+	stm, off := pageStreamAt(o.bounds, start)
+	if stm == nil || o.done[stm] != o.page {
+		return nil, 0, nil
+	}
+	rw, ok := o.rws[stm]
+	if !ok {
+		data, _ := stm.Decode()
+		rw = o.rewriterFor(stm, data)
+	}
+	return stm, off, rw
+}
+
+func (o *notdefObs) beginOp(s *stream, op string, start, kwEnd int) {
+	c := o.ctxs[s]
+	if c == nil || c.skip {
+		return
+	}
+	c.pend, c.pendPos, c.pendOp = nil, [2]int{start, kwEnd}, op
+	switch op {
+	case "Tj", "TJ", "'", "\"":
+	default:
+		return
+	}
+	in := o.in
+	g := &in.gs
+	if g.font == nil || g.font.type3 || len(s.ops) == 0 {
+		return
+	}
+	tf := g.font.tf
+	var strs [][]byte
+	var elems []operand
+	last := s.ops[len(s.ops)-1]
+	if op == "TJ" {
+		arr, _ := last.obj.(*Array)
+		if last.kind != opObj || arr == nil {
+			return
+		}
+		for i := 0; i < arr.Len() && i < 1<<20; i++ {
+			switch v := arr.Get(i).(type) {
+			case String:
+				strs = append(strs, []byte(v))
+				elems = append(elems, operand{kind: opStr, b: []byte(v)})
+			case Int, Real:
+				elems = append(elems, operand{kind: opNum, f: toReal(v, 0)})
+			}
+		}
+	} else {
+		if last.kind != opStr {
+			return
+		}
+		strs = [][]byte{last.b}
+		elems = []operand{{kind: opStr, b: last.b}}
+	}
+	var shown, notdef []int
+	var text, ntext strings.Builder
+	for _, b := range strs {
+		for i := 0; i < len(b); {
+			code, n := tf.nextCode(b[i:])
+			if n < 1 {
+				n = 1
+			}
+			i += n
+			shown = append(shown, int(code))
+			u := tf.glyph(code).Unicode
+			text.WriteString(u)
+			if notdefTarget(tf, code) {
+				notdef = append(notdef, int(code))
+				ntext.WriteString(u)
+			}
+		}
+	}
+	if len(notdef) == 0 {
+		return
+	}
+	stm, off, rw := o.target(c, start)
+	if rw == nil {
+		return
+	}
+	bn, _ := g.font.dict.Name("BaseFont")
+	visible := g.mode != device.TextInvisible && in.hidden == 0
+	run := NotdefRun{Page: o.page, Font: g.font.dict, FontName: stripSubsetTag(string(bn)), FontResource: g.font.res,
+		Source: c.source, Stream: stm, Offset: off, Operator: op,
+		Codes: notdef, ShownCodes: shown, Text: text.String(), NotdefText: ntext.String(),
+		RenderMode: g.mode, Visible: visible, OCVisible: in.hidden == 0, Groups: []string{}}
+	for _, n := range in.ocNames {
+		if n != "" {
+			run.Groups = append(run.Groups, n)
+		}
+	}
+	repl, glyphs := notdefReplacement(op, s.ops, tf, g.tc, g.tw, g.size, elems)
+	c.pend = &notdefFound{run: run, rw: rw, repl: repl, glyphs: glyphs}
+}
+
+func (o *notdefObs) endOp(s *stream, end int) {
+	c := o.ctxs[s]
+	if c == nil || c.skip {
+		return
+	}
+	start := c.pendPos[0]
+	stm, off, rw := o.target(c, start)
+	if rw == nil || stm == nil {
+		return
+	}
+	seg := rw.add(off, end-(start-off), c.pendOp == "BI")
+	if c.pend != nil && c.pend.rw == rw {
+		c.pend.seg = seg
+		o.found = append(o.found, *c.pend)
+	}
+	c.pend = nil
+}
+
+func (d *Document) notdefScan(ctx context.Context) ([]notdefFound, []*Stream, map[*Stream]*contentRewrite, error) {
+	o := &notdefObs{ctxs: map[*stream]*notdefCtx{}, done: map[*Stream]int{}, rws: map[*Stream]*contentRewrite{}}
+	cfg := newInterpConfig([]InterpretOption{WithGlyphOutlines(false), WithGeneratedAppearances(false)})
 	for p := range d.Pages() {
 		if err := ctx.Err(); err != nil {
-			return found, err
+			return nil, nil, nil, err
 		}
-		bounds = pageContentBounds(p)
-		err := p.InterpretContext(ctx, device.Base{}, WithGlyphOutlines(false), WithGeneratedAppearances(false),
-			func(c *interpConfig) { c.textOp = hook })
-		if err != nil && ctx.Err() != nil {
-			return found, ctx.Err()
+		o.bounds = pageContentBounds(p)
+		in := newInterp(d, ctx, o, cfg)
+		in.obs, o.in = o, in
+		func() {
+			defer func() { _ = recover() }()
+			_ = in.runPage(p)
+		}()
+		if err := ctx.Err(); err != nil {
+			return nil, nil, nil, err
 		}
-		pageNo++
+		o.page++
 	}
-	return found, nil
-}
-
-type notdefKey struct {
-	s   *Stream
-	off int
+	return o.found, o.streams, o.rws, nil
 }
 
 // contentBound is where one of a page's content streams starts in the
@@ -313,23 +383,19 @@ func pageStreamAt(b []contentBound, off int) (*Stream, int) {
 // notdefReplacement builds the operator text without the .notdef codes: a
 // TJ array in which each removed code leaves its advance behind as a number,
 // so the text after it does not move.
-func notdefReplacement(ev *textOpEvent, tf textFont, strs [][]byte, elems []operand) notdefEdit {
-	tc, tw := ev.tc, ev.tw
+func notdefReplacement(op string, ops []operand, tf textFont, tc, tw, size float64, elems []operand) ([]byte, int) {
 	var pre []byte
-	switch ev.op {
+	switch op {
 	case "'":
 		pre = append(pre, "T* "...)
 	case "\"":
-		if len(ev.ops) >= 3 && ev.ops[len(ev.ops)-3].kind == opNum && ev.ops[len(ev.ops)-2].kind == opNum {
-			tw, tc = ev.ops[len(ev.ops)-3].f, ev.ops[len(ev.ops)-2].f
+		if len(ops) >= 3 && ops[len(ops)-3].kind == opNum && ops[len(ops)-2].kind == opNum {
+			tw, tc = ops[len(ops)-3].f, ops[len(ops)-2].f
 		}
 		pre = notdefNum(pre, tw)
 		pre = append(pre, " Tw "...)
 		pre = notdefNum(pre, tc)
 		pre = append(pre, " Tc T* "...)
-	}
-	if ev.op != "TJ" {
-		elems = []operand{{kind: opStr, b: strs[0]}}
 	}
 	vert := tf.vertical()
 	out := append(pre, '[')
@@ -369,8 +435,8 @@ func notdefReplacement(ev *textOpEvent, tf textFont, strs [][]byte, elems []oper
 			if tf.isWordSpace(code, n) {
 				spacing += tw
 			}
-			if ev.size != 0 {
-				adj := -(w*1000 + spacing*1000/ev.size)
+			if size != 0 {
+				adj := -(w*1000 + spacing*1000/size)
 				if !math.IsNaN(adj) && !math.IsInf(adj, 0) && adj != 0 {
 					out = notdefNum(out, adj)
 					out = append(out, ' ')
@@ -381,7 +447,7 @@ func notdefReplacement(ev *textOpEvent, tf textFont, strs [][]byte, elems []oper
 		flush()
 	}
 	out = append(out, "] TJ"...)
-	return notdefEdit{start: ev.start, end: ev.end, repl: out, glyphs: glyphs}
+	return out, glyphs
 }
 
 // notdefNum writes a number with up to six decimals and no exponent.
@@ -425,7 +491,7 @@ func (d *Document) FindNotdefText() ([]NotdefRun, error) {
 
 // FindNotdefTextContext is [Document.FindNotdefText] with cancellation, checked between pages.
 func (d *Document) FindNotdefTextContext(ctx context.Context) ([]NotdefRun, error) {
-	found, err := d.notdefScan(ctx)
+	found, _, _, err := d.notdefScan(ctx)
 	runs := make([]NotdefRun, len(found))
 	for i, f := range found {
 		runs[i] = f.run
@@ -503,9 +569,10 @@ func WithNotdefInclude(fn func(NotdefRun) bool) NotdefOption {
 
 // RemoveNotdefText takes the .notdef codes out of the text operators
 // [Document.FindNotdefText] lists. A removed code is replaced by a TJ
-// adjustment of its advance, so the text after it does not move; nothing else
-// in a stream changes, and a stream with no change is left alone. A changed
-// stream is stored Flate-compressed. Extracted text loses exactly the
+// adjustment of its advance, so the text after it does not move. A stream with
+// a change is written again by the content rewriter: every operator keeps its
+// bytes, one per line, and comments are dropped; a stream with no change is
+// left alone. A changed stream is stored Flate-compressed. Extracted text loses exactly the
 // NotdefText of the removed runs. The document must be editable unless the
 // run is a dry run.
 func (d *Document) RemoveNotdefText(opts ...NotdefOption) (*NotdefRemoval, error) {
@@ -523,13 +590,12 @@ func (d *Document) RemoveNotdefTextContext(ctx context.Context, opts ...NotdefOp
 	if !cfg.dryRun && !d.Editable() {
 		return nil, ErrNotEditable
 	}
-	found, err := d.notdefScan(ctx)
+	found, streams, rws, err := d.notdefScan(ctx)
 	if err != nil {
 		return nil, err
 	}
 	rep := &NotdefRemoval{}
-	byStream := map[*Stream][]notdefEdit{}
-	var order []*Stream
+	changed := map[*Stream]bool{}
 	for _, f := range found {
 		switch {
 		case cfg.include != nil && !cfg.include(f.run):
@@ -540,12 +606,18 @@ func (d *Document) RemoveNotdefTextContext(ctx context.Context, opts ...NotdefOp
 			continue
 		}
 		rep.Removed = append(rep.Removed, f.run)
-		rep.GlyphsRemoved += f.edit.glyphs
+		rep.GlyphsRemoved += f.glyphs
 		rep.OperatorsChanged++
-		if _, ok := byStream[f.run.Stream]; !ok {
-			order = append(order, f.run.Stream)
+		changed[f.run.Stream] = true
+		if !cfg.dryRun {
+			f.rw.replace(f.seg, f.repl)
 		}
-		byStream[f.run.Stream] = append(byStream[f.run.Stream], f.edit)
+	}
+	var order []*Stream
+	for _, s := range streams {
+		if changed[s] {
+			order = append(order, s)
+		}
 	}
 	rep.StreamsChanged = len(order)
 	if cfg.dryRun {
@@ -555,22 +627,7 @@ func (d *Document) RemoveNotdefTextContext(ctx context.Context, opts ...NotdefOp
 	// the document as it was.
 	newData := make([][]byte, len(order))
 	for i, s := range order {
-		data, err := s.Decode()
-		if err != nil && len(data) == 0 {
-			return nil, err
-		}
-		edits := byStream[s]
-		sort.SliceStable(edits, func(a, b int) bool { return edits[a].start > edits[b].start })
-		out := append([]byte(nil), data...)
-		last := len(out) + 1
-		for _, e := range edits {
-			if e.start < 0 || e.end > len(out) || e.start > e.end || e.end > last {
-				continue
-			}
-			out = append(out[:e.start], append(append([]byte(nil), e.repl...), out[e.end:]...)...)
-			last = e.start
-		}
-		newData[i] = out
+		newData[i] = rws[s].bytes()
 	}
 	for i, s := range order {
 		if err := s.SetData(newData[i], true); err != nil {

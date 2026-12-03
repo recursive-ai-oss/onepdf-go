@@ -95,9 +95,7 @@ func (in *interp) annotation(p *Page, d *Dict) {
 	in.base = in.pageInfo.Base
 	in.dev.BeginAnnotation(&device.Annotation{Subtype: string(sub), Rect: rect, Flags: flags, Generated: generated})
 	empty := &stream{res: NewDict()}
-	in.annotAP = true
 	in.drawForm(empty, app)
-	in.annotAP = false
 	in.dev.EndAnnotation()
 	in.gs, in.stack, in.clipDepth = saved, savedStack, savedClip
 }

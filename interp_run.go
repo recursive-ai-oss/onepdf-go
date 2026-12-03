@@ -44,15 +44,8 @@ type interp struct {
 	cfg *interpConfig
 
 	maxOps, maxRec int
-
-	// For the text-operator hook: where the content being run came from, and
-	// the optional content groups around the operator.
-	src     textSource
-	annotAP bool
-	ocNames []string
-
-	calls, glyphs int // device calls and glyphs so far on this page
-	opFree        [][]operand
+	calls, glyphs  int // device calls and glyphs so far on this page
+	opFree         [][]operand
 
 	csCache  map[csKey]*colorSpace
 	fonts    map[fontKey]*fontEntry
@@ -63,6 +56,9 @@ type interp struct {
 	gs        gstate
 	stack     []frame
 	clipDepth int
+	ocNames   []string       // names of the optional content groups around the operator, kept while an observer watches
+	obs       interpObserver // watches the operators and what they draw; nil outside redaction
+	src       streamSrc      // what the next runStream call executes, set by its caller for obs
 	ops       int
 	depth     int
 	hidden    int
@@ -129,7 +125,6 @@ func (in *interp) runPage(p *Page) error {
 		res = NewDict()
 	}
 	data := in.pageContent(p)
-	in.src = textSource{kind: textInPage}
 	in.runStream(data, res, false)
 	in.popClips(0)
 	if in.err == nil && in.cfg.annots != AnnotationsNone {
@@ -211,10 +206,9 @@ type stream struct {
 	qBase     int
 	clipBase  int
 	uncolored bool // colour operators are ignored (uncoloured tiling cell, Type 3 d1 glyph)
+	lastEnd   int  // where the last executed operator ended in the stream data
 	ops       []operand
 	compat    int
-	opStart   int // offset of the first operand of the operator being read
-	opEnd     int // offset just past its keyword
 }
 
 // runStream executes one content stream. res are its resources. uncolored
@@ -237,10 +231,16 @@ func (in *interp) runStream(data []byte, res *Dict, uncolored bool) {
 	p := newParser(data, in.doc, in.doc.newest)
 	defer p.release()
 	lx := &p.lx
+	if in.obs != nil {
+		src := in.src
+		in.src = streamSrc{}
+		in.obs.beginStream(s, src, data)
+	}
+	opStart := 0
 	for in.err == nil {
 		tok := lx.Next()
 		if len(s.ops) == 0 {
-			s.opStart = tok.Start
+			opStart = tok.Start
 		}
 		switch tok.Kind {
 		case lex.EOF:
@@ -290,11 +290,17 @@ func (in *interp) runStream(data []byte, res *Dict, uncolored bool) {
 					return
 				}
 			}
+			if in.obs != nil {
+				in.obs.beginOp(s, string(kw), opStart, tok.End)
+			}
 			if string(kw) == "BI" {
 				in.inlineImage(s, p)
 			} else {
-				s.opEnd = tok.End
 				in.operator(s, kw)
+			}
+			s.lastEnd = lx.Pos()
+			if in.obs != nil {
+				in.obs.endOp(s, s.lastEnd)
 			}
 			s.ops = s.ops[:0]
 		default:
@@ -316,6 +322,9 @@ func (in *interp) push(s *stream, o operand) {
 
 // finishStream closes what the stream left open so every bracket balances.
 func (in *interp) finishStream(s *stream) {
+	if in.obs != nil {
+		in.obs.endStream(s)
+	}
 	if s.inText {
 		in.endText(s)
 	}

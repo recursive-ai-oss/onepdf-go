@@ -67,18 +67,15 @@ func (in *interp) textOperator(s *stream, op string) {
 	case "T*":
 		in.moveText(s, 0, -g.tl)
 	case "Tj":
-		in.textHook(s, "Tj")
 		if len(s.ops) > 0 && s.ops[len(s.ops)-1].kind == opStr {
 			in.showString(s, s.ops[len(s.ops)-1].b)
 		}
 	case "'":
-		in.textHook(s, "'")
 		if len(s.ops) > 0 && s.ops[len(s.ops)-1].kind == opStr {
 			in.moveText(s, 0, -g.tl)
 			in.showString(s, s.ops[len(s.ops)-1].b)
 		}
 	case "\"":
-		in.textHook(s, "\"")
 		if len(s.ops) >= 3 && s.ops[len(s.ops)-1].kind == opStr {
 			aw, ac := s.ops[len(s.ops)-3], s.ops[len(s.ops)-2]
 			if aw.kind == opNum && ac.kind == opNum {
@@ -88,7 +85,6 @@ func (in *interp) textOperator(s *stream, op string) {
 			in.showString(s, s.ops[len(s.ops)-1].b)
 		}
 	case "TJ":
-		in.textHook(s, "TJ")
 		if len(s.ops) == 0 || s.ops[len(s.ops)-1].kind != opObj {
 			return
 		}
@@ -246,6 +242,7 @@ func (in *interp) type3Glyphs(s *stream, fe *fontEntry, run *device.GlyphRun) {
 			Font: fe.dev, Code: int(gl.Code), Name: type3GlyphName(fe.dict, gl.Code),
 			Advance: gl.Width, Unicode: gl.Unicode,
 		}, &in.gs.st)
+		in.src = streamSrc{kind: srcType3, stm: proc}
 		in.runStream(data, res, false)
 		in.dev.EndType3Glyph()
 		in.depth--

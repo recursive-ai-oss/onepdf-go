@@ -49,9 +49,7 @@ type interpConfig struct {
 	// fontShown, when set, hears every code shown (internal: font embedding
 	// finds the codes a document uses).
 	fontShown func(font *Dict, code uint32, run *device.GlyphRun)
-	// textOp, when set, hears every text-showing operator before it runs
-	// (internal: the .notdef text finder).
-	textOp func(*textOpEvent)
+	rawBase   bool // the output space is default user space itself: no flip, rotation or scale (redaction)
 }
 
 // InterpretOption configures Interpret.
@@ -170,6 +168,9 @@ func (p *Page) pageGeometry(cfg *interpConfig) device.Page {
 	unit := 1.0
 	if cfg.userUnit {
 		unit = p.UserUnit()
+	}
+	if cfg.rawBase {
+		return device.Page{Box: box, BoxName: cfg.box, UserUnit: unit, Scale: 1, Width: box.Width(), Height: box.Height(), Base: device.Identity}
 	}
 	scale := cfg.scale
 	if cfg.dpi > 0 {

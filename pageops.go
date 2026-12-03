@@ -282,7 +282,8 @@ func (d *Document) RemovePage(index int) error { return d.RemovePages(index) }
 // ---- duplicating ---------------------------------------------------------------------------------
 
 // DuplicatePage inserts a copy of the page right after it. The copy has its own annotation objects and
-// shares content and resources with the original. An index out of range is ErrArgument.
+// shares content and resources with the original; a widget joins its field as one more widget. An
+// index out of range is ErrArgument. Views taken earlier are out of date afterwards.
 func (d *Document) DuplicatePage(index int) error {
 	if err := d.editCheck(d.newest); err != nil {
 		return err
@@ -331,7 +332,8 @@ func (d *Document) DuplicatePage(index int) error {
 // higher. Article threads, thumbnails, document JavaScript and the source's metadata are not carried.
 //
 // An index out of range, or an insertion index out of range, is ErrArgument; a limit is ErrLimit. A
-// failure while the pages are copied leaves the document unchanged.
+// failure while the pages are copied leaves the document unchanged. Pages, outlines and other views
+// taken before the call are out of date afterwards: take them again.
 func (d *Document) ImportPages(src *Document, indexes []int, opts ...ImportOption) error {
 	return d.ImportPagesContext(context.Background(), src, indexes, opts...)
 }

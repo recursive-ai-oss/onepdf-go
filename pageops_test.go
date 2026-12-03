@@ -15,34 +15,36 @@ import (
 func pageopsRichPDF(n int) []byte {
 	b := newPDF("1.7")
 	offs := map[int]int{0: 0}
+	// Object numbers: pages, their content streams, links, widgets, then the outline.
+	page, content, link, widget, outline := 10, 10+n, 10+2*n, 10+3*n, 10+4*n
 	var kids, names, fields strings.Builder
 	for i := 0; i < n; i++ {
-		fmt.Fprintf(&kids, "%d 0 R ", 10+i)
-		fmt.Fprintf(&fields, "%d 0 R ", 60+i)
-		fmt.Fprintf(&names, "(d%d) [%d 0 R /Fit] ", i, 10+i)
+		fmt.Fprintf(&kids, "%d 0 R ", page+i)
+		fmt.Fprintf(&fields, "%d 0 R ", widget+i)
+		fmt.Fprintf(&names, "(d%d) [%d 0 R /Fit] ", i, page+i)
 	}
-	offs[1] = b.obj(1, 0, fmt.Sprintf("<</Type/Catalog/Pages 2 0 R/Outlines 20 0 R/PageLabels<</Nums[0<</S/r>> %d<</S/D>>]>>"+
-		"/Names<</Dests<</Names[%s]>>>>/AcroForm<</Fields[%s]/DA(/Helv 0 Tf 0 g)/DR<</Font<</Helv 5 0 R>>>>>>>>", min(2, n), names.String(), fields.String()))
+	offs[1] = b.obj(1, 0, fmt.Sprintf("<</Type/Catalog/Pages 2 0 R/Outlines %d 0 R/PageLabels<</Nums[0<</S/r>> %d<</S/D>>]>>"+
+		"/Names<</Dests<</Names[%s]>>>>/AcroForm<</Fields[%s]/DA(/Helv 0 Tf 0 g)/DR<</Font<</Helv 5 0 R>>>>>>>>", outline, min(2, n), names.String(), fields.String()))
 	offs[2] = b.obj(2, 0, fmt.Sprintf("<</Type/Pages/Kids[%s]/Count %d/MediaBox[0 0 200 200]/Resources<</Font<</F1 5 0 R>>>>/Rotate 90>>", kids.String(), n))
 	offs[5] = b.obj(5, 0, "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>")
 	for i := 0; i < n; i++ {
-		offs[10+i] = b.obj(10+i, 0, fmt.Sprintf("<</Type/Page/Parent 2 0 R/Contents %d 0 R/Annots[%d 0 R %d 0 R]>>", 40+i, 50+i, 60+i))
-		offs[40+i] = b.stream(40+i, "", []byte(fmt.Sprintf("BT /F1 12 Tf 10 100 Td (Page %d) Tj ET", i+1)))
-		offs[50+i] = b.obj(50+i, 0, fmt.Sprintf("<</Type/Annot/Subtype/Link/Rect[10 10 60 30]/P %d 0 R/Dest[%d 0 R /Fit]>>", 10+i, 10+(i+1)%n))
-		offs[60+i] = b.obj(60+i, 0, fmt.Sprintf("<</Type/Annot/Subtype/Widget/FT/Tx/T(f%d)/V(v%d)/Rect[10 40 90 60]/P %d 0 R/DA(/Helv 12 Tf 0 g)>>", i, i, 10+i))
+		offs[page+i] = b.obj(page+i, 0, fmt.Sprintf("<</Type/Page/Parent 2 0 R/Contents %d 0 R/Annots[%d 0 R %d 0 R]>>", content+i, link+i, widget+i))
+		offs[content+i] = b.stream(content+i, "", []byte(fmt.Sprintf("BT /F1 12 Tf 10 100 Td (Page %d) Tj ET", i+1)))
+		offs[link+i] = b.obj(link+i, 0, fmt.Sprintf("<</Type/Annot/Subtype/Link/Rect[10 10 60 30]/P %d 0 R/Dest[%d 0 R /Fit]>>", page+i, page+(i+1)%n))
+		offs[widget+i] = b.obj(widget+i, 0, fmt.Sprintf("<</Type/Annot/Subtype/Widget/FT/Tx/T(f%d)/V(v%d)/Rect[10 40 90 60]/P %d 0 R/DA(/Helv 12 Tf 0 g)>>", i, i, page+i))
 	}
-	offs[20] = b.obj(20, 0, fmt.Sprintf("<</Type/Outlines/First 21 0 R/Last %d 0 R/Count %d>>", 20+n, n))
+	offs[outline] = b.obj(outline, 0, fmt.Sprintf("<</Type/Outlines/First %d 0 R/Last %d 0 R/Count %d>>", outline+1, outline+n, n))
 	for i := 0; i < n; i++ {
-		var link string
+		var l string
 		if i > 0 {
-			link += fmt.Sprintf("/Prev %d 0 R", 20+i)
+			l += fmt.Sprintf("/Prev %d 0 R", outline+i)
 		}
 		if i+1 < n {
-			link += fmt.Sprintf("/Next %d 0 R", 22+i)
+			l += fmt.Sprintf("/Next %d 0 R", outline+2+i)
 		}
-		offs[21+i] = b.obj(21+i, 0, fmt.Sprintf("<</Title(Chapter %d)/Parent 20 0 R%s/Dest[%d 0 R /Fit]>>", i+1, link, 10+i))
+		offs[outline+1+i] = b.obj(outline+1+i, 0, fmt.Sprintf("<</Title(Chapter %d)/Parent %d 0 R%s/Dest[%d 0 R /Fit]>>", i+1, outline, l, page+i))
 	}
-	b.table(offs, "/Size 200/Root 1 0 R")
+	b.table(offs, fmt.Sprintf("/Size %d/Root 1 0 R", outline+n+2))
 	return b.buf.Bytes()
 }
 
@@ -349,6 +351,13 @@ func TestPageopsDuplicateKeepsFieldsTogether(t *testing.T) {
 	}
 	re := pageopsOpen(t, pageopsSave(t, d))
 	pageopsEqual(t, pageopsTexts(t, re), []string{"Page 1", "Page 2", "Page 2", "Page 3"})
+	var fields []string
+	for f := range re.Form().All() {
+		fields = append(fields, f.FullName)
+	}
+	if strings.Join(fields, ",") != "f0,f1,f2,f1_2" {
+		t.Errorf("fields %v: the copy's widget must be a field of its own name, reachable from the form", fields)
+	}
 	p1, _ := re.Page(1)
 	p2, _ := re.Page(2)
 	if p1.Dict().Get("Contents") == nil || p1.Dict().Raw("Contents") != p2.Dict().Raw("Contents") {
@@ -519,5 +528,31 @@ func TestPageopsSelfImportTerminates(t *testing.T) {
 	re := pageopsOpen(t, pageopsSave(t, d))
 	if re.PageCount() != 12 {
 		t.Errorf("%d pages after saving", re.PageCount())
+	}
+}
+
+// A widget that is one of several kids of a field joins that field when its page is duplicated.
+func TestPageopsDuplicateWidgetKid(t *testing.T) {
+	b := newPDF("1.7")
+	offs := map[int]int{0: 0}
+	offs[1] = b.obj(1, 0, "<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[7 0 R]>>>>")
+	offs[2] = b.obj(2, 0, "<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2/MediaBox[0 0 10 10]>>")
+	offs[3] = b.obj(3, 0, "<</Type/Page/Parent 2 0 R/Annots[8 0 R]>>")
+	offs[4] = b.obj(4, 0, "<</Type/Page/Parent 2 0 R/Annots[9 0 R]>>")
+	offs[7] = b.obj(7, 0, "<</FT/Tx/T(f)/Kids[8 0 R 9 0 R]>>")
+	offs[8] = b.obj(8, 0, "<</Type/Annot/Subtype/Widget/Parent 7 0 R/P 3 0 R/Rect[0 0 5 5]>>")
+	offs[9] = b.obj(9, 0, "<</Type/Annot/Subtype/Widget/Parent 7 0 R/P 4 0 R/Rect[0 0 5 5]>>")
+	b.table(offs, "/Size 10/Root 1 0 R")
+	d := pageopsOpen(t, b.buf.Bytes())
+	if err := d.DuplicatePage(0); err != nil {
+		t.Fatal(err)
+	}
+	re := pageopsOpen(t, pageopsSave(t, d))
+	f := re.Form().Find("f")
+	if f == nil || len(f.Widgets) != 3 {
+		t.Fatalf("the field has %v widgets, want 3", f)
+	}
+	if n := len(re.Form().Fields()); n != 1 {
+		t.Errorf("%d top-level fields, want 1", n)
 	}
 }

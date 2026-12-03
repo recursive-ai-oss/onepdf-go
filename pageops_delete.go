@@ -67,6 +67,7 @@ func (d *Document) pageopsFindSlots(set map[int]bool) []pageSlot {
 //
 // A full save writes only what the remaining pages reach; an incremental save keeps the old objects. An
 // index out of range is ErrArgument and nothing changes. The document must be opened with WithEditing.
+// Views taken earlier are out of date afterwards.
 func (d *Document) RemovePages(indexes ...int) error {
 	if err := d.editCheck(d.newest); err != nil {
 		return err

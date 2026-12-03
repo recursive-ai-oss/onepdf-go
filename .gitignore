@@ -13,6 +13,7 @@
 !/device/
 !/layout/
 !/go.sum
+!/redact/
 !/sign/
 !/tools/
 !/THIRD-PARTY-NOTICES.md

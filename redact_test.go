@@ -661,7 +661,7 @@ func TestApplyRedactAnnotations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.RedactAnnotationsApplied != 1 || res.GlyphsRemoved != 11 {
+	if res.AnnotationsApplied != 1 || res.GlyphsRemoved != 11 {
 		t.Fatalf("%+v", res)
 	}
 	raw, out := redSave(t, d)
@@ -674,7 +674,7 @@ func TestApplyRedactAnnotations(t *testing.T) {
 	// Nothing to apply: nothing changes and the document is not marked.
 	d = redOpen(t, redTestFile(redTextContent).bytes())
 	res, err = d.ApplyRedactAnnotations()
-	if err != nil || res.RedactAnnotationsApplied != 0 || d.IsRedacted() {
+	if err != nil || res.AnnotationsApplied != 0 || d.IsRedacted() {
 		t.Errorf("%+v %v %v", res, err, d.IsRedacted())
 	}
 }

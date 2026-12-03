@@ -287,6 +287,7 @@ func bidiParagraph(text []rune, levels []uint8, dir int) uint8 {
 		runs = append(runs, run{[]int{i}})
 		runOf[i] = len(runs) - 1
 	}
+	emb := append([]uint8(nil), levels...)
 	used := make([]bool, len(runs))
 	for ri := range runs {
 		if used[ri] {
@@ -312,12 +313,12 @@ func bidiParagraph(text []rune, levels []uint8, dir int) uint8 {
 			}
 			break
 		}
-		bidiSequence(text, orig, types, levels, seq, para, removed)
+		bidiSequence(text, orig, types, emb, levels, seq, para, removed)
 	}
 	// Runs that were skipped as continuations of an unmatched structure.
 	for ri := range runs {
 		if !used[ri] {
-			bidiSequence(text, orig, types, levels, runs[ri].idx, para, removed)
+			bidiSequence(text, orig, types, emb, levels, runs[ri].idx, para, removed)
 		}
 	}
 	// L1.
@@ -374,17 +375,17 @@ func bidiFirstStrong(orig []bidiClass, from, to int, matchPDI []int) uint8 {
 }
 
 // bidiSequence resolves one isolating run sequence (W, N, I rules).
-func bidiSequence(text []rune, orig, types []bidiClass, levels []uint8, seq []int, para uint8, removed func(int) bool) {
+func bidiSequence(text []rune, orig, types []bidiClass, emb, levels []uint8, seq []int, para uint8, removed func(int) bool) {
 	if len(seq) == 0 {
 		return
 	}
-	level := levels[seq[0]]
+	level := emb[seq[0]]
 	// sos and eos (X10).
 	n := len(types)
 	prevLevel := para
 	for j := seq[0] - 1; j >= 0; j-- {
 		if !removed(j) {
-			prevLevel = levels[j]
+			prevLevel = emb[j]
 			break
 		}
 	}
@@ -393,7 +394,7 @@ func bidiSequence(text []rune, orig, types []bidiClass, levels []uint8, seq []in
 	if !(isIsolateInit(orig[last])) {
 		for j := last + 1; j < n; j++ {
 			if !removed(j) {
-				nextLevel = levels[j]
+				nextLevel = emb[j]
 				break
 			}
 		}

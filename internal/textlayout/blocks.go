@@ -180,20 +180,12 @@ func (c *layoutClass) xyCut() []outBlock {
 		unit := c.regionSize(r)
 		// Vertical cut: columns.
 		cols, st := c.cutAxis(r, columnGutter*unit, fragAlong)
-		if len(st) == 0 {
-			cols, st = c.extraColumns(r, unit)
-		}
 		if len(st) > 0 {
 			if c.looksLikeTable(r, cols, unit) {
 				out = append(out, outBlock{frags: r, table: true})
 				continue
 			}
-			if c.rtlDominates(r) {
-				for i, j := 0, len(cols)-1; i < j; i, j = i+1, j-1 {
-					cols[i], cols[j] = cols[j], cols[i]
-				}
-			}
-			push(cols)
+			push(c.orderColumns(r, cols))
 			continue
 		}
 		// Horizontal cut: bands.
@@ -204,6 +196,15 @@ func (c *layoutClass) xyCut() []outBlock {
 				push(pieces)
 				continue
 			}
+		}
+		// Narrow gutters and gutters crossed by a few glyphs, found at glyph level.
+		if cols := c.narrowColumns(r, unit); cols != nil {
+			push(c.orderColumns(r, cols))
+			continue
+		}
+		if cols := c.crossedColumns(r, unit); cols != nil {
+			push(c.orderColumns(r, cols))
+			continue
 		}
 		// Mixed cut: lines with a gutter alternate with single-fragment lines.
 		if parts := c.mixedCut(r); len(parts) > 1 {
@@ -231,6 +232,9 @@ func (c *layoutClass) joinBands(bands [][]int, unit float64) [][]int {
 			for j+1 < len(bands) && info[j+1].ok && stripesOverlap(info[j].stripes, info[j+1].stripes, columnGutter*unit) {
 				j++
 			}
+		}
+		if j > i {
+			j = c.continueGroup(bands, info, i, j, unit)
 		}
 		var piece []int
 		for k := i; k <= j; k++ {
@@ -272,4 +276,96 @@ func (c *layoutClass) mixedCut(r []int) [][]int {
 		parts[k] = append(parts[k], f)
 	}
 	return parts
+}
+
+// orderColumns puts columns left to right, or right to left when more
+// right-to-left than left-to-right letters occupy the region.
+func (c *layoutClass) orderColumns(r []int, cols [][]int) [][]int {
+	if c.rtlDominates(r) {
+		for i, j := 0, len(cols)-1; i < j; i, j = i+1, j-1 {
+			cols[i], cols[j] = cols[j], cols[i]
+		}
+	}
+	return cols
+}
+
+// continueGroup extends a group of joined bands i..j downward over bands that
+// continue one of its columns. The group's first column often goes on after
+// the second ended: that band has no gutter of its own and would otherwise be
+// read after both columns. It stays with the group when the group has exactly
+// one shared gutter, at least 1.25 times its largest text wide, with at least
+// two wide fragments on each side, and the band keeps clear of the gutter,
+// has at least three lines of running text and starts within three text
+// heights of the band above. It returns the last band of the group.
+func (c *layoutClass) continueGroup(bands [][]int, info []bandInfo, i, j int, unit float64) int {
+	gut := info[i].stripes
+	for k := i + 1; k <= j; k++ {
+		var next []stripe
+		for _, a := range gut {
+			for _, b := range info[k].stripes {
+				lo, hi := math.Max(a.lo, b.lo), math.Min(a.hi, b.hi)
+				if hi > lo {
+					next = append(next, stripe{lo, hi})
+				}
+			}
+		}
+		gut = next
+	}
+	if len(gut) != 1 {
+		return j
+	}
+	g := gut[0]
+	var largest float64
+	var group []int
+	for k := i; k <= j; k++ {
+		group = append(group, bands[k]...)
+	}
+	for _, f := range group {
+		if c.frags[f].size > largest {
+			largest = c.frags[f].size
+		}
+	}
+	if g.hi-g.lo < columnGutter*largest-1e-9 {
+		return j
+	}
+	wideL, wideR := 0, 0
+	for _, f := range group {
+		fr := &c.frags[f]
+		if fr.x1-fr.x0 < narrowColumnWideEm*unit {
+			continue
+		}
+		if fr.x1 <= g.lo+1e-9 {
+			wideL++
+		} else if fr.x0 >= g.hi-1e-9 {
+			wideR++
+		}
+	}
+	if wideL < continueWideFrags || wideR < continueWideFrags {
+		return j
+	}
+	bottom := math.Inf(-1)
+	for _, f := range bands[j] {
+		bottom = math.Max(bottom, c.frags[f].y1)
+	}
+	for j+1 < len(bands) && len(info[j+1].stripes) == 0 {
+		b := bands[j+1]
+		top := math.Inf(1)
+		clear := true
+		for _, f := range b {
+			fr := &c.frags[f]
+			top = math.Min(top, fr.y0)
+			if fr.x1 > g.lo+1e-9 && fr.x0 < g.hi-1e-9 {
+				clear = false
+			}
+		}
+		if !clear || c.lineCount(b) < continueMinLines || top-bottom > continueGapEm*unit {
+			break
+		}
+		j++
+		bottom = math.Inf(-1)
+		for _, f := range b {
+			bottom = math.Max(bottom, c.frags[f].y1)
+		}
+	}
+	return j
 }

@@ -350,6 +350,3 @@ func FlagHeadersAndFooters(pages []*Page) {
 		}
 	}
 }
-
-// extraColumns finds columns that the plain gutter rule misses.
-func (c *layoutClass) extraColumns(r []int, unit float64) ([][]int, []stripe) { return nil, nil }

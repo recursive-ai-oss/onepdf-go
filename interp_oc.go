@@ -201,6 +201,7 @@ func (in *interp) veEval(a *Array, depth int) bool {
 func (in *interp) beginMC(s *stream, tag string, props *operand) {
 	hide := false
 	var propText, ocName string
+	mc := &device.MarkedContent{Tag: tag}
 	if props != nil {
 		var pd Object
 		switch props.kind {
@@ -213,8 +214,12 @@ func (in *interp) beginMC(s *stream, tag string, props *operand) {
 		}
 		if pd != nil {
 			propText = canonObject(pd)
+			if pdict, ok := pd.(*Dict); ok {
+				fillMarkedProps(mc, pdict)
+			}
 			if tag == "OC" {
 				ocName = ocGroupNames(pd)
+				mc.Group = ocName
 				if d, ok := pd.(*Dict); ok && !in.ocVisible(d) {
 					hide = true
 				}
@@ -232,7 +237,23 @@ func (in *interp) beginMC(s *stream, tag string, props *operand) {
 		in.hidden++
 		return
 	}
-	in.dev.BeginMarkedContent(&device.MarkedContent{Tag: tag, Props: propText})
+	mc.Props = propText
+	in.dev.BeginMarkedContent(mc)
+}
+
+// fillMarkedProps copies the entries of a marked-content property list a
+// device is likely to want into mc (ISO 32000-2 14.6.1, 14.9.4).
+func fillMarkedProps(mc *device.MarkedContent, pd *Dict) {
+	if v, ok := pd.Get("MCID").(Int); ok && v >= 0 {
+		mc.MCID, mc.HasMCID = int(clampInt32(int64(v))), true
+	}
+	text := func(key string) string {
+		if s, ok := pd.String(key); ok {
+			return s.Text()
+		}
+		return ""
+	}
+	mc.Lang, mc.ActualText, mc.Alt, mc.Expansion = text("Lang"), text("ActualText"), text("Alt"), text("E")
 }
 
 func (in *interp) endMC(s *stream) {

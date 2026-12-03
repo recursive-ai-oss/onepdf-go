@@ -39,7 +39,7 @@ func TestSystemFontProvider(t *testing.T) {
 	ps := ff.PostScriptName()
 	p := SystemFontProvider(dir)
 	sub, ok := p.FindFont(FontRequest{Name: ps})
-	if !ok || !slices.Equal(sub.Data, data) {
+	if !ok || !slices.Equal(sub.Bytes(), data) {
 		t.Fatalf("the font is not found by its name %q", ps)
 	}
 	if _, ok := p.FindFont(FontRequest{Name: "NoSuchFamilyAnywhere"}); ok {

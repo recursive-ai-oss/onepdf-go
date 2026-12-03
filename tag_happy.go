@@ -232,7 +232,7 @@ func (d *Document) Tag(pages []*PageText, role func(TagBlockInfo) BlockRole, opt
 
 // TagContext is Tag with cancellation.
 func (d *Document) TagContext(ctx context.Context, pages []*PageText, role func(TagBlockInfo) BlockRole, opts ...TagOption) (*TagResult, error) {
-	plan, err := d.PlanTags(pages, role, opts...)
+	plan, err := d.PlanTagsContext(ctx, pages, role, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -268,6 +268,12 @@ type tagPager struct {
 // footer (unless they are kept), in page order. Add to the plan or change it with the
 // plan API before applying it. The pages must come from d with their glyphs kept.
 func (d *Document) PlanTags(pages []*PageText, role func(TagBlockInfo) BlockRole, opts ...TagOption) (*TagPlan, error) {
+	return d.PlanTagsContext(context.Background(), pages, role, opts...)
+}
+
+// PlanTagsContext is PlanTags that stops when ctx is done, between pages, and
+// returns ctx's error and no plan.
+func (d *Document) PlanTagsContext(ctx context.Context, pages []*PageText, role func(TagBlockInfo) BlockRole, opts ...TagOption) (*TagPlan, error) {
 	cfg := newTagCfg(opts)
 	if role == nil {
 		return nil, argErr("a role function is required")
@@ -276,6 +282,9 @@ func (d *Document) PlanTags(pages []*PageText, role func(TagBlockInfo) BlockRole
 	plan.Title, plan.Language = cfg.title, cfg.language
 	pg := &tagPager{d: d, plan: plan, cfg: cfg, role: role, links: map[int][]*tagLink{}}
 	for _, pt := range pages {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if err := pg.page(pt); err != nil {
 			return nil, err
 		}

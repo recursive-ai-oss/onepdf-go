@@ -97,8 +97,9 @@ func (d *Document) rebuild(cause error) error {
 	if lim := d.limits.MaxObjects; lim > 0 && d.objects > lim {
 		return limitErr("MaxObjects", int64(lim))
 	}
+	d.cache.reset()
 	d.mu.Lock()
-	d.cache, d.cacheLen, d.objstms, d.stmLen, d.pages = nil, 0, nil, 0, nil
+	d.pages = nil
 	d.mu.Unlock()
 	d.rep.rebuilt = true
 	d.rep.defPos = defPos

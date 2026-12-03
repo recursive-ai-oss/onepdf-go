@@ -202,8 +202,9 @@ type PageText struct {
 	// the reading order of this page.
 	UsedStructureTree bool
 	// Diagnostics are notes about this page, for example a structure tree
-	// that covered too little of it.
-	Diagnostics []string
+	// that covered too little of it. Each is a DiagInfo with Object and
+	// Offset -1: the note is about the page, not one object.
+	Diagnostics []Diagnostic
 	// Blocks are in reading order.
 	Blocks []TextBlock
 
@@ -347,7 +348,10 @@ func analyzeGlyphPage(page GlyphPage, cfg textConfig, tree *textlayout.TreeInfo)
 func newPageText(r *textlayout.Page, cfg textConfig, keep bool) *PageText {
 	p := &PageText{
 		Index: r.Index, Width: r.Width, Height: r.Height, UsedStructureTree: r.UsedTree,
-		Diagnostics: r.Diagnostics, opts: cfg.opts, content: r.Content, layout: r.Layout, retained: keep,
+		opts: cfg.opts, content: r.Content, layout: r.Layout, retained: keep,
+	}
+	for _, m := range r.Diagnostics {
+		p.Diagnostics = append(p.Diagnostics, Diagnostic{Severity: DiagInfo, Object: -1, Offset: -1, Message: m})
 	}
 	p.Blocks = make([]TextBlock, len(r.Blocks))
 	for i := range r.Blocks {

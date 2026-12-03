@@ -1091,9 +1091,11 @@ func (t *PDFTarget) printPage(p PageInfo, pr *Print) (sp *onepdf.StreamPage, ox,
 		if w == 0 {
 			w = 1
 		}
-		if err = sp.SetBoxColorInfo(bc.box, bc.c.R, bc.c.G, bc.c.B, w); err == nil && len(bc.c.Dash) > 0 {
-			err = sp.SetBoxColorDash(bc.box, bc.c.Dash)
+		c := onepdf.BoxColor{R: min(max(bc.c.R, 0), 1), G: min(max(bc.c.G, 0), 1), B: min(max(bc.c.B, 0), 1), LineWidth: w}
+		if len(bc.c.Dash) > 0 {
+			c.Style, c.Dash = onepdf.BoxDashed, bc.c.Dash
 		}
+		err = sp.SetBoxColor(bc.box, c)
 	}
 	return sp, ox, oy, err
 }

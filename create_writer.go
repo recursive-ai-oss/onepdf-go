@@ -1,6 +1,7 @@
 package onepdf
 
 import (
+	"context"
 	"crypto/sha256"
 	"hash"
 	"io"
@@ -441,7 +442,14 @@ func (w *DocumentWriter) SetInfo(key, value string) error {
 // cross-reference data, and closes the output if WithWriterCloseOutput was
 // given. A page, structure element or reserved form still open is
 // ErrNotEditable and the writer stays usable; so is a second Finish.
-func (w *DocumentWriter) Finish() error {
+func (w *DocumentWriter) Finish() error { return w.FinishContext(context.Background()) }
+
+// FinishContext is Finish that stops when ctx is done. The context is checked
+// before the fonts are finished and before the document structure is written,
+// which is where the work is. A writer that stopped for ctx is failed: its
+// output is incomplete, later calls return ctx's error, and the caller should
+// discard what was written.
+func (w *DocumentWriter) FinishContext(ctx context.Context) error {
 	if w.done {
 		return editErr("the writer has already finished")
 	}
@@ -458,9 +466,17 @@ func (w *DocumentWriter) Finish() error {
 		return editErr("a reserved form was never filled")
 	}
 	for _, f := range w.fontFinishers {
+		if err := ctx.Err(); err != nil {
+			w.err = err
+			return err
+		}
 		if err := f(); err != nil {
 			return err
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		w.err = err
+		return err
 	}
 	if err := w.finishBody(); err != nil {
 		return err

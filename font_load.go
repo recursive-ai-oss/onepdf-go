@@ -43,8 +43,14 @@ type Substitute struct {
 	// programs. It defaults to Name.
 	CacheKey string
 	// Data is a TrueType, OpenType or bare CFF program; FaceIndex picks the
-	// font of a collection.
-	Data      []byte
+	// font of a collection. Read the program with Bytes, which also covers Load.
+	Data []byte
+	// Load, when Data is empty, returns the program on first use, so that a
+	// provider offering many faces reads a file only for the face that is
+	// used. The library calls it at most once per Substitute value, and
+	// the result is kept; it may be called from any goroutine. An error means
+	// the face is unusable. Data wins when both are set.
+	Load      func() ([]byte, error)
 	FaceIndex int
 	// Fallbacks are faces to try, in order, for characters Data has no glyph for.
 	Fallbacks []*Substitute
@@ -52,7 +58,33 @@ type Substitute struct {
 	// character map is asked for (a face that holds Symbol's characters at
 	// other code points).
 	MapCodePoint func(cp int) int
+
+	once   sync.Once
+	loaded []byte
 }
+
+// Bytes returns the face's program: Data, or what Load returns the first
+// time it is asked. It is nil when the face has neither or Load failed.
+func (s *Substitute) Bytes() []byte {
+	if s == nil {
+		return nil
+	}
+	if len(s.Data) > 0 {
+		return s.Data
+	}
+	if s.Load == nil {
+		return nil
+	}
+	s.once.Do(func() {
+		if b, err := s.Load(); err == nil {
+			s.loaded = b
+		}
+	})
+	return s.loaded
+}
+
+// usable reports whether Bytes could return a program, without loading it.
+func (s *Substitute) usable() bool { return s != nil && (len(s.Data) > 0 || s.Load != nil) }
 
 // A FontProvider supplies a stand-in program for fonts a PDF does not
 // embed. The library finds glyphs by name, then by Unicode, and scales them
@@ -118,7 +150,7 @@ func (c defaultProvider) FindFont(req FontRequest) (*Substitute, bool) {
 		}
 	}
 	for _, p := range c.registered {
-		if s, ok := p.FindFont(req); ok && s != nil && len(s.Data) > 0 {
+		if s, ok := p.FindFont(req); ok && s.usable() {
 			return s, true
 		}
 	}
@@ -181,8 +213,8 @@ func findSubstitute(d *Document, req FontRequest) *fontProgram {
 	}
 	req.AnyFace = true
 	for _, p := range ps {
-		if sub, ok := p.FindFont(req); ok && sub != nil && len(sub.Data) > 0 {
-			if prog, err := parseFontProgramFace(sub.Data, sub.FaceIndex); err == nil {
+		if sub, ok := p.FindFont(req); ok && sub.usable() {
+			if prog, err := parseFontProgramFace(sub.Bytes(), sub.FaceIndex); err == nil {
 				prog.mapCP, prog.fbSubs = sub.MapCodePoint, sub.Fallbacks
 				return prog
 			}

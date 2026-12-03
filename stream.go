@@ -1,6 +1,7 @@
 package onepdf
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -61,7 +62,7 @@ func (s *Stream) Raw() ([]byte, error) {
 	}
 	// The stored size is checked before the bytes are read (the same bound as the decoded size).
 	if lim := bound(s.doc.limits.MaxDecodedStream); lim > 0 && s.n > lim {
-		return nil, limitErr("MaxDecodedStream", lim)
+		return nil, &LimitError{Limit: "MaxDecodedStream", Max: lim, Object: s.ref.Number, Offset: s.off}
 	}
 	b, err := s.doc.src.window(s.off, int(s.n))
 	if err != nil {
@@ -154,13 +155,49 @@ func (s *Stream) Decode() ([]byte, error) {
 // DecodePartial undoes filters up to the first image codec and returns the
 // data so far with the filters left to apply (empty when all were undone).
 func (s *Stream) DecodePartial() (data []byte, rest []Filter, err error) {
-	return s.decodePartial(0)
+	return s.decodePartial(context.Background(), 0)
+}
+
+// DecodeContext is Decode that stops when ctx is done. The context is checked
+// before each filter of the chain, so a long chain (or a caller that gives up
+// on a page) returns promptly with ctx.Err(); a single filter that has started
+// runs to its end, bounded by the document's limits. Data decoded so far is
+// not returned on cancellation.
+func (s *Stream) DecodeContext(ctx context.Context) ([]byte, error) {
+	data, rest, err := s.decodePartial(ctx, 0)
+	if err != nil {
+		return data, err
+	}
+	if len(rest) > 0 {
+		return data, fmt.Errorf("%w: image filter %s", ErrUnsupported, rest[0].Name)
+	}
+	return data, nil
+}
+
+// DecodePartialContext is DecodePartial that stops when ctx is done, with the
+// same checking as DecodeContext.
+func (s *Stream) DecodePartialContext(ctx context.Context) (data []byte, rest []Filter, err error) {
+	return s.decodePartial(ctx, 0)
 }
 
 // decodePartial is DecodePartial with an extra output bound: when maxOut is
 // positive and below the document's limit, a stream that decodes to more
 // stops there with a limit error, before the rest is allocated.
-func (s *Stream) decodePartial(maxOut int64) (data []byte, rest []Filter, err error) {
+func (s *Stream) decodePartial(ctx context.Context, maxOut int64) (data []byte, rest []Filter, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	// A stream read from the file of a document that is not being edited
+	// decodes the same way every time, so its result is kept within the cache budget.
+	cacheable := maxOut == 0 && s.doc != nil && s.doc.ed == nil && !s.mem && s.data == nil && s.dict.Has("Filter")
+	if cacheable {
+		if v, ok := s.doc.cache.getDecoded(s); ok {
+			return v, nil, nil
+		}
+	}
 	raw, err := s.Raw()
 	if err != nil {
 		return nil, nil, err
@@ -185,6 +222,9 @@ func (s *Stream) decodePartial(maxOut int64) (data []byte, rest []Filter, err er
 		if filter.IsImageCodec(string(f.Name)) {
 			return data, filters[i:], nil
 		}
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		out, err := filter.Decode(string(f.Name), data, filterParams(f.Params), lim)
 		if err != nil {
 			err = mapFilterError(err, s)
@@ -194,6 +234,9 @@ func (s *Stream) decodePartial(maxOut int64) (data []byte, rest []Filter, err er
 			return nil, nil, err
 		}
 		data = out
+	}
+	if cacheable && s.doc.cache.fits(int64(len(data))) {
+		s.doc.cache.putDecoded(s, data, int64(len(data))+64)
 	}
 	return data, nil, nil
 }
@@ -227,7 +270,7 @@ func mapFilterError(err error, s *Stream) error {
 		if s.doc != nil {
 			max = s.doc.limits.MaxDecodedStream
 		}
-		return &LimitError{Limit: "MaxDecodedStream", Max: max}
+		return &LimitError{Limit: "MaxDecodedStream", Max: max, Object: s.ref.Number, Offset: s.off}
 	case errors.Is(err, filter.ErrUnsupported):
 		return fmt.Errorf("%w: %v", ErrUnsupported, err)
 	case errors.Is(err, filter.ErrFormat):

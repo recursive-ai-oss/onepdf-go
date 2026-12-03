@@ -9,6 +9,7 @@ package deflate
 import (
 	"hash/adler32"
 	"sort"
+	"sync"
 )
 
 const (
@@ -119,22 +120,53 @@ func (w *bitWriter) flush() {
 	}
 }
 
+// state is the encoder's reusable working memory. The hash table is never
+// cleared between streams: positions are stored offset by base, which grows
+// past every earlier stream, so an old entry reads as empty.
+type state struct {
+	head [1 << hashBits]int32
+	// prev is a ring over the window: slot i&(windowSize-1) chains position i
+	// to the previous position with the same hash.
+	prev [windowSize]int32
+	base int32
+	toks []token
+	out  []byte
+}
+
+var statePool = sync.Pool{New: func() any { return new(state) }}
+
 // Zlib returns src compressed as a zlib stream. The result for empty input is a valid empty stream.
+// It is safe for concurrent use; encoder memory is pooled between calls.
 func Zlib(src []byte) []byte {
-	w := &bitWriter{out: make([]byte, 0, len(src)/2+64)}
+	st := statePool.Get().(*state)
+	w := &bitWriter{out: st.out[:0]}
 	w.out = append(w.out, 0x78, 0x9c)
-	e := &encoder{w: w, src: src}
+	e := &encoder{w: w, src: src, st: st, toks: st.toks[:0]}
 	e.run()
 	w.flush()
 	sum := adler32.Checksum(src)
 	w.out = append(w.out, byte(sum>>24), byte(sum>>16), byte(sum>>8), byte(sum))
-	return w.out
+	res := append([]byte(nil), w.out...)
+	// Keep the working buffers unless a huge input made them too big to hold on to.
+	if cap(w.out) <= 1<<20 {
+		st.out = w.out[:0]
+	} else {
+		st.out = nil
+	}
+	if cap(e.toks) <= 1<<17 {
+		st.toks = e.toks[:0]
+	} else {
+		st.toks = nil
+	}
+	statePool.Put(st)
+	return res
 }
 
 type encoder struct {
 	w    *bitWriter
 	src  []byte
 	toks []token
+	st   *state
 	// start is where the current block's input begins.
 	start int
 }
@@ -150,16 +182,21 @@ func (e *encoder) run() {
 		e.flushBlock(0, true)
 		return
 	}
-	head := make([]int32, 1<<hashBits)
-	for i := range head {
-		head[i] = -1
+	st := e.st
+	head, prev := &st.head, &st.prev
+	// Entries are base+position+1; anything at or below base is from an
+	// earlier stream (or empty).
+	if int64(st.base)+int64(n)+1 > 1<<31-1 {
+		*head = [1 << hashBits]int32{}
+		st.base = 0
 	}
-	prev := make([]int32, n)
+	base := st.base
+	st.base += int32(n) + 1
 	insert := func(i int) {
 		if i+minMatch <= n {
 			h := hash3(src[i:])
-			prev[i] = head[h]
-			head[h] = int32(i)
+			prev[i&(windowSize-1)] = head[h]
+			head[h] = base + int32(i) + 1
 		}
 	}
 	find := func(i int) (length, dist int) {
@@ -172,8 +209,8 @@ func (e *encoder) run() {
 		}
 		cand := head[hash3(src[i:])]
 		best := minMatch - 1
-		for chain := 0; cand >= 0 && chain < maxChain; chain++ {
-			c := int(cand)
+		for chain := 0; cand > base && chain < maxChain; chain++ {
+			c := int(cand - base - 1)
 			d := i - c
 			if d > windowSize {
 				break
@@ -190,7 +227,7 @@ func (e *encoder) run() {
 					}
 				}
 			}
-			cand = prev[c]
+			cand = prev[c&(windowSize-1)]
 		}
 		if best < minMatch {
 			return 0, 0
@@ -449,15 +486,22 @@ func huffLengths(freq []int, limit int) []uint8 {
 func buildLengths(freq []int) ([]uint8, int) {
 	lens := make([]uint8, len(freq))
 	type node struct {
-		w           int
-		left, right int // child indexes, or -1 for a leaf
-		sym         int
+		w           int32 // block frequencies are far below 1<<31
+		left, right int32 // child indexes, or -1 for a leaf
+		sym         int32
 	}
-	var nodes []node
-	var live []int
+	used := 0
+	for _, f := range freq {
+		if f > 0 {
+			used++
+		}
+	}
+	// A tree over used leaves has 2*used-1 nodes: size everything up front.
+	nodes := make([]node, 0, 2*used)
+	live := make([]int, 0, used)
 	for s, f := range freq {
 		if f > 0 {
-			nodes = append(nodes, node{f, -1, -1, s})
+			nodes = append(nodes, node{int32(f), -1, -1, int32(s)})
 			live = append(live, len(nodes)-1)
 		}
 	}
@@ -476,7 +520,7 @@ func buildLengths(freq []int) ([]uint8, int) {
 	}
 	sort.Slice(live, func(i, j int) bool { return less(live[i], live[j]) })
 	// Two-queue Huffman: leaves sorted, merged nodes arrive in order.
-	var merged []int
+	merged := make([]int, 0, used)
 	pop := func() int {
 		if len(live) > 0 && (len(merged) == 0 || less(live[0], merged[0])) {
 			x := live[0]
@@ -489,13 +533,18 @@ func buildLengths(freq []int) ([]uint8, int) {
 	}
 	for len(live)+len(merged) > 1 {
 		a, b := pop(), pop()
-		nodes = append(nodes, node{nodes[a].w + nodes[b].w, a, b, -1})
+		nodes = append(nodes, node{nodes[a].w + nodes[b].w, int32(a), int32(b), -1})
 		merged = append(merged, len(nodes)-1)
 	}
 	root := merged[0]
 	// Depths by explicit stack.
-	type item struct{ n, d int }
-	stack := []item{{root, 0}}
+	type item struct {
+		n int32
+		d int
+	}
+	// The stack never holds more than one pending sibling per level.
+	stack := make([]item, 1, used+1)
+	stack[0] = item{int32(root), 0}
 	maxDepth := 0
 	for len(stack) > 0 {
 		it := stack[len(stack)-1]

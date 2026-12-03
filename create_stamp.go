@@ -1,6 +1,9 @@
 package onepdf
 
-import "math"
+import (
+	"context"
+	"math"
+)
 
 // StampOptions places and paints a stamp. The zero value is an opaque black
 // stamp, upright, centred on the page's crop box, over the page's content.
@@ -43,6 +46,12 @@ func (o *StampOptions) check() error {
 // mode, over or under the content. The text is not shaped. Page indexes out of
 // range are ErrArgument.
 func (d *Document) AddTextStamp(text string, font CreatedFont, size float64, o StampOptions, pages ...int) error {
+	return d.AddTextStampContext(context.Background(), text, font, size, o, pages...)
+}
+
+// AddTextStampContext is AddTextStamp that stops with ctx.Err() when ctx is
+// done, between pages. Pages stamped before then keep the stamp.
+func (d *Document) AddTextStampContext(ctx context.Context, text string, font CreatedFont, size float64, o StampOptions, pages ...int) error {
 	if err := d.editCheck(d.newest); err != nil {
 		return err
 	}
@@ -76,11 +85,17 @@ func (d *Document) AddTextStamp(text string, font CreatedFont, size float64, o S
 	if err != nil {
 		return err
 	}
-	return d.placeStamp(form, w, asc-desc, 0, desc, idx, o)
+	return d.placeStamp(ctx, form, w, asc-desc, 0, desc, idx, o)
 }
 
 // AddImageStamp is AddTextStamp for an image drawn width by height points.
 func (d *Document) AddImageStamp(img *CreatedImage, width, height float64, o StampOptions, pages ...int) error {
+	return d.AddImageStampContext(context.Background(), img, width, height, o, pages...)
+}
+
+// AddImageStampContext is AddImageStamp that stops with ctx.Err() when ctx is
+// done, between pages. Pages stamped before then keep the stamp.
+func (d *Document) AddImageStampContext(ctx context.Context, img *CreatedImage, width, height float64, o StampOptions, pages ...int) error {
 	if err := d.editCheck(d.newest); err != nil {
 		return err
 	}
@@ -107,7 +122,7 @@ func (d *Document) AddImageStamp(img *CreatedImage, width, height float64, o Sta
 	if err != nil {
 		return err
 	}
-	return d.placeStamp(form, width, height, 0, 0, idx, o)
+	return d.placeStamp(ctx, form, width, height, 0, 0, idx, o)
 }
 
 func (d *Document) stampPages(pages []int) ([]int, error) {
@@ -129,12 +144,15 @@ func (d *Document) stampPages(pages []int) ([]int, error) {
 
 // placeStamp draws the shared form on each page. The form's box is w by h
 // with its lower left corner at (0, y0); its centre goes to the page's centre.
-func (d *Document) placeStamp(form *FormXObject, w, h, x0, y0 float64, pages []int, o StampOptions) error {
+func (d *Document) placeStamp(ctx context.Context, form *FormXObject, w, h, x0, y0 float64, pages []int, o StampOptions) error {
 	opacity := o.Opacity
 	if opacity == 0 {
 		opacity = 1
 	}
 	for _, pi := range pages {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		pg, err := d.Page(pi)
 		if err != nil {
 			return err

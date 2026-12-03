@@ -171,7 +171,7 @@ func (b *jsonBuilder) page(p *PageText, glyphs bool) {
 		if i > 0 {
 			b.str(",")
 		}
-		b.quote(d)
+		b.quote(d.Message)
 	}
 	b.str(`],"text":`)
 	b.quote(p.readingTextAll())

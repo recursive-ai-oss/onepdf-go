@@ -41,6 +41,8 @@ type Document struct {
 	version  string
 	verOnce  sync.Once
 	pages    map[int]int // page count per revision
+	pageTab  pageTable   // the page tree, flattened on first use
+	model    modelCache  // lazily read catalog data (labels, names, outlines)
 	closed   bool
 }
 

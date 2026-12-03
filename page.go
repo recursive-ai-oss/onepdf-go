@@ -6,43 +6,66 @@ import (
 	"iter"
 	"math"
 	"sync"
+
+	"recursiveai.org/go/onepdf/device"
 )
 
 // ErrPageRange is returned by Document.Page for an index outside 0..PageCount-1.
 var ErrPageRange = errors.New("onepdf: page index out of range")
 
-// PageBox names one of a page's five boxes (ISO 32000-2 14.11.2).
-type PageBox int
+// PageBox names one of a page's five boxes (ISO 32000-2 14.11.2). It is the
+// device package's type, so the same value selects a box for Page.Box and for
+// the WithBox interpreter option. Its value is the box's key in the page
+// dictionary, such as "CropBox". The zero value, and any unknown name, reads
+// as the crop box, the one viewers show.
+type PageBox = device.PageBox
 
-// The page boxes. The zero value is the crop box, the one viewers show.
+// The page boxes.
 const (
-	CropBox PageBox = iota
-	MediaBox
-	BleedBox
-	TrimBox
-	ArtBox
+	CropBox  = device.CropBox
+	MediaBox = device.MediaBox
+	BleedBox = device.BleedBox
+	TrimBox  = device.TrimBox
+	ArtBox   = device.ArtBox
 )
 
-// String returns the box's key in the page dictionary, such as "CropBox".
-func (b PageBox) String() string {
+// Indexes into pageGeometry's arrays.
+const (
+	boxCrop = iota
+	boxMedia
+	boxBleed
+	boxTrim
+	boxArt
+	boxCount
+)
+
+// knownBox reports whether b is one of the five boxes or the zero value (the crop box).
+func knownBox(b PageBox) bool {
 	switch b {
-	case CropBox:
-		return "CropBox"
-	case MediaBox:
-		return "MediaBox"
-	case BleedBox:
-		return "BleedBox"
-	case TrimBox:
-		return "TrimBox"
-	case ArtBox:
-		return "ArtBox"
+	case "", CropBox, MediaBox, BleedBox, TrimBox, ArtBox:
+		return true
 	}
-	return fmt.Sprintf("PageBox(%d)", int(b))
+	return false
+}
+
+// boxIndex maps a box name to its slot; the zero value and unknown names are the crop box.
+func boxIndex(b PageBox) int {
+	switch b {
+	case MediaBox:
+		return boxMedia
+	case BleedBox:
+		return boxBleed
+	case TrimBox:
+		return boxTrim
+	case ArtBox:
+		return boxArt
+	}
+	return boxCrop
 }
 
 // defaultMedia is the US Letter size readers assume when a page has no usable
 // media box (ISO 32000-2 7.7.3.3 leaves the entry required; viewers fall back to Letter).
-var defaultMedia = Rect{0, 0, 612, 792}
+var defaultMedia = Rect{X0: 0, Y0: 0, X1: 612, Y1: 792}
 
 // Page is one page of a document, read through the page tree with the
 // inherited attributes (media box, crop box, rotation and resources) already
@@ -71,8 +94,8 @@ type Page struct {
 }
 
 type pageGeometry struct {
-	boxes    [5]Rect
-	explicit [5]bool
+	boxes    [boxCount]Rect
+	explicit [boxCount]bool
 	rotate   int
 	unit     float64
 }
@@ -246,16 +269,22 @@ func (d *Document) Page(i int) (*Page, error) {
 	return t.pages[i], nil
 }
 
-// NumPages returns the number of pages the page tree yields. It agrees with
+// numPages is the number of pages the flattened page tree yields. It agrees with
 // PageCount for the newest revision except for pages a damaged tree makes
 // unreachable in one of the two walks.
-func (d *Document) NumPages() int { return len(d.pagesFlat().pages) }
+func (d *Document) numPages() int { return len(d.pagesFlat().pages) }
 
-// Pages iterates over every page in order.
-func (d *Document) Pages() iter.Seq[*Page] {
-	return func(yield func(*Page) bool) {
+// Pages iterates over every page in order, as Page(0), Page(1) and so on yield
+// them. The error is the one Page would return for that index. The page tree is
+// flattened up front and a page that does not read is left out of it (see
+// LostPages), so today it is always nil; it is part of the signature so that a
+// loop written as "for p, err := range doc.Pages()" keeps working if a page can
+// fail to read later. Ranging with one variable, "for p := range doc.Pages()",
+// ignores it.
+func (d *Document) Pages() iter.Seq2[*Page, error] {
+	return func(yield func(*Page, error) bool) {
 		for _, p := range d.pagesFlat().pages {
-			if !yield(p) {
+			if !yield(p, nil) {
 				return
 			}
 		}
@@ -338,30 +367,31 @@ func (p *Page) readGeometry() pageGeometry {
 		return r, ok
 	}
 	media, ok := box(p.inhMedia, "MediaBox")
-	if !ok || media.IsEmpty() {
+	if !ok || rectNoArea(media) {
 		// ISO 32000-2 Table 31: /MediaBox is required; without a usable one the page is US Letter.
 		d.softWarn(p.dict.Ref().Number, "page %d has no usable /MediaBox; US Letter is used", pn)
 		media = defaultMedia
 		ok = false
 	}
-	g.boxes[MediaBox], g.explicit[MediaBox] = media, ok
+	g.boxes[boxMedia], g.explicit[boxMedia] = media, ok
 	// Every other box is clipped to the media box; one that misses it, or has no
 	// area once clipped, reads as its default (ISO 32000-2 14.11.2.1).
 	clip := func(r Rect) (Rect, bool) {
-		o, ok := r.Intersect(media)
+		o, ok := rectOverlap(r, media)
 		return o, ok
 	}
-	g.boxes[CropBox] = media
+	g.boxes[boxCrop] = media
 	if r, ok := box(p.inhCrop, "CropBox"); ok {
 		if c, ok := clip(r); ok {
-			g.boxes[CropBox], g.explicit[CropBox] = c, true
+			g.boxes[boxCrop], g.explicit[boxCrop] = c, true
 		}
 	}
 	for _, b := range [...]PageBox{BleedBox, TrimBox, ArtBox} {
-		g.boxes[b] = g.boxes[CropBox]
-		if r, ok := box(p.dict.Raw(b.String()), b.String()); ok {
+		bi := boxIndex(b)
+		g.boxes[bi] = g.boxes[boxCrop]
+		if r, ok := box(p.dict.Raw(string(b)), string(b)); ok {
 			if c, ok := clip(r); ok {
-				g.boxes[b], g.explicit[b] = c, true
+				g.boxes[bi], g.explicit[bi] = c, true
 			}
 		}
 	}
@@ -408,37 +438,31 @@ func normalizeRotate(o Object) int {
 
 // MediaBox returns the page's media box: the physical page size. It is
 // inherited, normalised, and defaults to US Letter when missing or malformed.
-func (p *Page) MediaBox() Rect { return p.geometry().boxes[MediaBox] }
+func (p *Page) MediaBox() Rect { return p.geometry().boxes[boxMedia] }
 
 // CropBox returns the region a viewer shows: the crop box clipped to the media
 // box, or the media box when the page has none (ISO 32000-2 7.7.3.3).
-func (p *Page) CropBox() Rect { return p.geometry().boxes[CropBox] }
+func (p *Page) CropBox() Rect { return p.geometry().boxes[boxCrop] }
 
 // BleedBox returns the bleed box, clipped to the media box; it defaults to the crop box.
-func (p *Page) BleedBox() Rect { return p.geometry().boxes[BleedBox] }
+func (p *Page) BleedBox() Rect { return p.geometry().boxes[boxBleed] }
 
 // TrimBox returns the trim box, clipped to the media box; it defaults to the crop box.
-func (p *Page) TrimBox() Rect { return p.geometry().boxes[TrimBox] }
+func (p *Page) TrimBox() Rect { return p.geometry().boxes[boxTrim] }
 
 // ArtBox returns the art box, clipped to the media box; it defaults to the crop box.
-func (p *Page) ArtBox() Rect { return p.geometry().boxes[ArtBox] }
+func (p *Page) ArtBox() Rect { return p.geometry().boxes[boxArt] }
 
 // Box returns the effective rectangle of the named box. An unknown box gives the crop box.
 func (p *Page) Box(b PageBox) Rect {
-	if b < 0 || int(b) >= len(p.geometry().boxes) {
-		b = CropBox
-	}
-	return p.geometry().boxes[b]
+	return p.geometry().boxes[boxIndex(b)]
 }
 
 // HasBox reports whether the page stores a usable entry for the box, directly
 // or through the page tree, as opposed to reading the default. The media box
 // counts as stored when it is valid.
 func (p *Page) HasBox(b PageBox) bool {
-	if b < 0 || int(b) >= len(p.geometry().explicit) {
-		return false
-	}
-	return p.geometry().explicit[b]
+	return p.geometry().explicit[boxIndex(b)]
 }
 
 // Rotate returns the clockwise rotation viewers apply when showing the page:
@@ -511,7 +535,7 @@ func (p *Page) BoxColor(b PageBox) (c BoxColor, ok bool) {
 		return BoxColor{}, false
 	}
 	info := p.dict.Dict("BoxColorInfo")
-	e := info.Dict(b.String())
+	e := info.Dict(string(b))
 	if e == nil {
 		return BoxColor{}, false
 	}

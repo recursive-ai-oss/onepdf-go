@@ -127,7 +127,7 @@ type Fonts struct {
 // before it falls back to Default. The answer is parsed and registered under
 // the requested family, weight and style, so the provider is asked once for
 // each. A provider is the way to reach installed fonts (see
-// [onepdf.UseSystemFonts]); the engine never reads them by itself, so output
+// [onepdf.SystemFontProvider]); the engine never reads them by itself, so output
 // does not depend on the machine unless a provider is set.
 func (f *Fonts) UseProvider(p onepdf.FontProvider) { f.provider = p }
 

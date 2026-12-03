@@ -70,7 +70,7 @@ func ExampleWithRemoveBidiControls() {
 	gs := glyphsOf("pay ", 72, 700, 10)
 	gs = append(gs, onepdf.TextGlyph{Text: "\u200e", Matrix: device.Matrix{A: 10, D: 10, E: 92, F: 700}, MCID: -1})
 	gs = append(gs, glyphsOf("100", 92, 700, 10)...)
-	page := onepdf.AnalyzeGlyphs(onepdf.GlyphPage{Width: 612, Height: 792, Glyphs: gs}, onepdf.WithRemoveBidiControls(true))
+	page := onepdf.AnalyzeGlyphs(onepdf.GlyphPage{Width: 612, Height: 792, Glyphs: gs}, onepdf.WithRemoveBidiControls())
 	fmt.Printf("%q\n", page.Text())
 	// Output:
 	// "pay 100"

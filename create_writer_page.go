@@ -117,7 +117,7 @@ func (w *DocumentWriter) openPage(width, height float64, rotate int) (*StreamPag
 		return nil, err
 	}
 	if w.open != nil {
-		return nil, editErr("a page is still open: commit or close it first")
+		return nil, builderErr("a page is still open: commit or close it first")
 	}
 	if !(width > 0) || !(height > 0) || !contentFinite(width, height) {
 		return nil, argErr("a page needs a positive finite width and height")
@@ -148,7 +148,7 @@ func (w *DocumentWriter) openPage(width, height float64, rotate int) (*StreamPag
 	p.ContentBuilder = newContentBuilder(writerHost{w})
 	w.pageRefs = append(w.pageRefs, ref)
 	w.pageObjs = append(w.pageObjs, height)
-	w.leafKids.Append(ref)
+	w.leafKids.push(ref)
 	w.open, w.last = p, p
 	return p, nil
 }
@@ -163,10 +163,10 @@ func (w *DocumentWriter) flushLeaf() error {
 		return nil
 	}
 	d := NewDict()
-	d.Set("Type", Name("Pages"))
-	d.Set("Parent", w.root)
-	d.Set("Kids", w.leafKids)
-	d.Set("Count", Int(w.leafKids.Len()))
+	d.set("Type", Name("Pages"))
+	d.set("Parent", w.root)
+	d.set("Kids", w.leafKids)
+	d.set("Count", Int(w.leafKids.Len()))
 	if err := w.writeObject(w.leaf, d); err != nil {
 		return err
 	}
@@ -216,8 +216,8 @@ func (w *DocumentWriter) BeginPrintPage(trimWidth, trimHeight float64, s PrintSe
 	if err != nil {
 		return nil, err
 	}
-	p.boxes["BleedBox"] = Rect{Left: s.Slug.Left, Bottom: s.Slug.Bottom, Right: mw - s.Slug.Right, Top: mh - s.Slug.Top}
-	p.boxes["TrimBox"] = Rect{Left: s.Slug.Left + s.Bleed.Left, Bottom: s.Slug.Bottom + s.Bleed.Bottom, Right: mw - s.Slug.Right - s.Bleed.Right, Top: mh - s.Slug.Top - s.Bleed.Top}
+	p.boxes["BleedBox"] = Rect{X0: s.Slug.Left, Y0: s.Slug.Bottom, X1: mw - s.Slug.Right, Y1: mh - s.Slug.Top}
+	p.boxes["TrimBox"] = Rect{X0: s.Slug.Left + s.Bleed.Left, Y0: s.Slug.Bottom + s.Bleed.Bottom, X1: mw - s.Slug.Right - s.Bleed.Right, Y1: mh - s.Slug.Top - s.Bleed.Top}
 	if s.Marks != nil && (marks.Crop || marks.Registration) {
 		p.drawMarks(marks)
 	}
@@ -238,20 +238,20 @@ func (p *StreamPage) drawMarks(m PrinterMarks) {
 	}
 	off, ln := m.Offset, m.Length
 	if m.Crop {
-		for _, cy := range []float64{trim.Bottom, trim.Top} {
-			line(bleed.Left-off-ln, cy, bleed.Left-off, cy)
-			line(bleed.Right+off, cy, bleed.Right+off+ln, cy)
+		for _, cy := range []float64{trim.Y0, trim.Y1} {
+			line(bleed.X0-off-ln, cy, bleed.X0-off, cy)
+			line(bleed.X1+off, cy, bleed.X1+off+ln, cy)
 		}
-		for _, cx := range []float64{trim.Left, trim.Right} {
-			line(cx, bleed.Bottom-off-ln, cx, bleed.Bottom-off)
-			line(cx, bleed.Top+off, cx, bleed.Top+off+ln)
+		for _, cx := range []float64{trim.X0, trim.X1} {
+			line(cx, bleed.Y0-off-ln, cx, bleed.Y0-off)
+			line(cx, bleed.Y1+off, cx, bleed.Y1+off+ln)
 		}
 	}
 	if m.Registration {
 		c := m.Circle
 		cr := float64(c * 1.5)
-		mx, my := contentHalf(trim.Left+trim.Right), contentHalf(trim.Bottom+trim.Top)
-		for _, ctr := range [][2]float64{{bleed.Left - off - contentHalf(cr), my}, {bleed.Right + off + contentHalf(cr), my}, {mx, bleed.Bottom - off - contentHalf(cr)}, {mx, bleed.Top + off + contentHalf(cr)}} {
+		mx, my := contentHalf(trim.X0+trim.X1), contentHalf(trim.Y0+trim.Y1)
+		for _, ctr := range [][2]float64{{bleed.X0 - off - contentHalf(cr), my}, {bleed.X1 + off + contentHalf(cr), my}, {mx, bleed.Y0 - off - contentHalf(cr)}, {mx, bleed.Y1 + off + contentHalf(cr)}} {
 			p.Ellipse(ctr[0]-contentHalf(c), ctr[1]-contentHalf(c), c, c)
 			p.Stroke()
 			line(ctr[0]-contentHalf(cr), ctr[1], ctr[0]+contentHalf(cr), ctr[1])
@@ -265,9 +265,9 @@ func (p *StreamPage) drawMarks(m PrinterMarks) {
 // setBox sets a page box before Commit.
 func (p *StreamPage) setBox(name string, r Rect) error {
 	if p.committed || p.done {
-		return editErr("the page is closed")
+		return builderErr("the page is closed")
 	}
-	if !r.IsFinite() || r.IsEmpty() {
+	if !r.IsFinite() || rectNoArea(r) {
 		return argErr("a page box needs a finite rectangle with an area")
 	}
 	p.boxes[name] = r
@@ -289,7 +289,7 @@ func (p *StreamPage) SetArtBox(r Rect) error { return p.setBox("ArtBox", r) }
 // SetUserUnit sets /UserUnit, the size of a unit in 1/72 inch (PDF 1.6).
 func (p *StreamPage) SetUserUnit(u float64) error {
 	if p.committed || p.done {
-		return editErr("the page is closed")
+		return builderErr("the page is closed")
 	}
 	if !(u > 0) || math.IsInf(u, 0) {
 		return argErr("a user unit is positive")
@@ -305,7 +305,7 @@ func (p *StreamPage) SetUserUnit(u float64) error {
 // is ErrArgument. A second call for the same box replaces the first.
 func (p *StreamPage) SetBoxColor(box PageBox, c BoxColor) error {
 	if p.committed || p.done {
-		return editErr("the page is closed")
+		return builderErr("the page is closed")
 	}
 	if box != CropBox && box != BleedBox && box != TrimBox && box != ArtBox {
 		return argErr("the %s has no colour information", box)
@@ -341,7 +341,7 @@ func (p *StreamPage) Close() error {
 		return nil
 	}
 	if p.hasPg {
-		return editErr("a page with tagged content must be committed")
+		return builderErr("a page with tagged content must be committed")
 	}
 	p.done = true
 	w := p.w
@@ -360,13 +360,13 @@ func (p *StreamPage) Close() error {
 // returns the first error a call recorded, in which case the page is dropped.
 func (p *StreamPage) Commit() error {
 	if p.committed {
-		return editErr("the page is already committed")
+		return builderErr("the page is already committed")
 	}
 	if p.done {
 		if p.err != nil {
 			return p.err
 		}
-		return editErr("the page is closed")
+		return builderErr("the page is closed")
 	}
 	if p.err != nil {
 		err := p.err
@@ -390,39 +390,39 @@ func (w *DocumentWriter) commitPage(p *StreamPage) error {
 		return err
 	}
 	pd := NewDict()
-	pd.Set("Type", Name("Page"))
-	pd.Set("Parent", w.leaf)
-	pd.Set("MediaBox", NewArray(Int(0), Int(0), numObject(p.width), numObject(p.height)))
+	pd.set("Type", Name("Page"))
+	pd.set("Parent", w.leaf)
+	pd.set("MediaBox", NewArray(Int(0), Int(0), numObject(p.width), numObject(p.height)))
 	for _, name := range []string{"CropBox", "BleedBox", "TrimBox", "ArtBox"} {
 		if r, ok := p.boxes[name]; ok {
-			pd.Set(name, NewArray(numObject(r.Left), numObject(r.Bottom), numObject(r.Right), numObject(r.Top)))
+			pd.set(name, NewArray(numObject(r.X0), numObject(r.Y0), numObject(r.X1), numObject(r.Y1)))
 		}
 	}
 	if p.userUnit > 0 && p.userUnit != 1 {
-		pd.Set("UserUnit", numObject(p.userUnit))
+		pd.set("UserUnit", numObject(p.userUnit))
 	}
 	if p.rotate != 0 {
-		pd.Set("Rotate", Int(p.rotate))
+		pd.set("Rotate", Int(p.rotate))
 	}
 	if len(p.boxColors) > 0 {
 		bc := NewDict()
 		for _, c := range p.boxColors {
-			bc.Set(c.box.String(), c.entry)
+			bc.set(c.box.String(), c.entry)
 		}
-		pd.Set("BoxColorInfo", bc)
+		pd.set("BoxColorInfo", bc)
 	}
-	pd.Set("Resources", res)
-	pd.Set("Contents", cref)
+	pd.set("Resources", res)
+	pd.set("Contents", cref)
 	if len(p.annots) > 0 {
 		a := NewArray()
 		for _, r := range p.annots {
-			a.Append(r)
+			a.push(r)
 		}
-		pd.Set("Annots", a)
+		pd.set("Annots", a)
 	}
 	if p.spKey >= 0 {
-		pd.Set("StructParents", Int(p.spKey))
-		pd.Set("Tabs", Name("S"))
+		pd.set("StructParents", Int(p.spKey))
+		pd.set("Tabs", Name("S"))
 	}
 	if err := w.writeObject(p.ref, pd); err != nil {
 		return err
@@ -443,9 +443,9 @@ func (w *DocumentWriter) commitPage(p *StreamPage) error {
 func (p *StreamPage) AddLink(area Rect, uri string, element *StructNode, description string) error {
 	a := NewDict()
 	act := NewDict()
-	act.Set("S", Name("URI"))
-	act.Set("URI", String(uri))
-	a.Set("A", act)
+	act.set("S", Name("URI"))
+	act.set("URI", String(uri))
+	a.set("A", act)
 	return p.addLink(area, a, element, description)
 }
 
@@ -453,13 +453,13 @@ func (p *StreamPage) AddLink(area Rect, uri string, element *StructNode, descrip
 // destination, which may be defined before or after the link.
 func (p *StreamPage) AddLinkToDestination(area Rect, destination string, element *StructNode, description string) error {
 	a := NewDict()
-	a.Set("Dest", TextString(destination))
+	a.set("Dest", TextString(destination))
 	return p.addLink(area, a, element, description)
 }
 
 func (p *StreamPage) addLink(area Rect, a *Dict, element *StructNode, description string) error {
 	if p.committed || p.done {
-		return editErr("the page is closed")
+		return builderErr("the page is closed")
 	}
 	if !area.IsFinite() {
 		return argErr("a link area is not finite")
@@ -467,35 +467,35 @@ func (p *StreamPage) addLink(area Rect, a *Dict, element *StructNode, descriptio
 	if element != nil && element.w != p.w {
 		return argErr("the structure element belongs to another writer")
 	}
-	a.Set("Type", Name("Annot"))
-	a.Set("Subtype", Name("Link"))
-	a.Set("Rect", NewArray(numObject(area.Left), numObject(area.Bottom), numObject(area.Right), numObject(area.Top)))
-	a.Set("Border", NewArray(Int(0), Int(0), Int(0)))
+	a.set("Type", Name("Annot"))
+	a.set("Subtype", Name("Link"))
+	a.set("Rect", NewArray(numObject(area.X0), numObject(area.Y0), numObject(area.X1), numObject(area.Y1)))
+	a.set("Border", NewArray(Int(0), Int(0), Int(0)))
 	if description != "" {
-		a.Set("Contents", TextString(description))
+		a.set("Contents", TextString(description))
 	}
-	a.Set("F", Int(4))
+	a.set("F", Int(4))
 	if element != nil {
 		if element.ended {
-			return editErr("the structure element has ended")
+			return builderErr("the structure element has ended")
 		}
 		key := p.w.nextStructParent()
-		a.Set("StructParent", Int(key))
+		a.set("StructParent", Int(key))
 		p.w.parent[key] = element.ref
-		a.Set("P", p.ref)
+		a.set("P", p.ref)
 		ref, err := p.w.emit(a)
 		if err != nil {
 			return err
 		}
 		o := NewDict()
-		o.Set("Type", Name("OBJR"))
-		o.Set("Obj", ref)
-		o.Set("Pg", p.ref)
+		o.set("Type", Name("OBJR"))
+		o.set("Obj", ref)
+		o.set("Pg", p.ref)
 		element.kids = append(element.kids, o)
 		p.annots = append(p.annots, ref)
 		return nil
 	}
-	a.Set("P", p.ref)
+	a.set("P", p.ref)
 	ref, err := p.w.emit(a)
 	if err != nil {
 		return err

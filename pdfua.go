@@ -47,9 +47,60 @@ func (v UAViolation) String() string {
 	return fmt.Sprintf("PDF/UA-%d %s: %s", v.Part, v.Clause, v.Message)
 }
 
-// PDFUAOptions chooses what PreparePDFUA repairs and what a conformance save does.
-// The zero value means PDF/UA-1, no language fallback and nothing removed.
-type PDFUAOptions struct {
+// PDFUAOption chooses what PreparePDFUA repairs and what a conformance save does. Without options
+// the part is PDF/UA-1, there is no language fallback and nothing is removed.
+type PDFUAOption interface {
+	applyPDFUA(*uaConfig)
+}
+
+type uaOpt func(*uaConfig)
+
+func (f uaOpt) applyPDFUA(c *uaConfig) { f(c) }
+
+// WithPDFUAPart selects PDF/UA-1 (the default) or PDF/UA-2.
+func WithPDFUAPart(p PDFUAPart) PDFUAOption { return uaOpt(func(c *uaConfig) { c.Part = p }) }
+
+// WithPDFUALanguage sets a language tag to write as the catalog's /Lang when it has none. Without it a
+// missing language is a violation: the library never guesses a language. A document that has a language
+// keeps it.
+func WithPDFUALanguage(lang string) PDFUAOption {
+	return uaOpt(func(c *uaConfig) { c.Language = lang })
+}
+
+// WithPDFUALibraryFonts says whether the standard fonts added with AddStandardFont are embedded as
+// faces from the font provider (the default, true; see RegisterFontProvider and the fonts module), so the
+// file meets ISO 14289-1 7.21.4.1. With false they stay as they are and the check reports them.
+func WithPDFUALibraryFonts(on bool) PDFUAOption {
+	return uaOpt(func(c *uaConfig) { c.LeaveStandardFontsUnembedded = !on })
+}
+
+// WithPDFUASubstituteFonts also gives a face from the font provider to every font the document names but
+// does not embed (Arial, Times New Roman, Courier New, the standard 14), with the document's widths (see
+// Document.EmbedSubstituteFonts). It is off by default because the letter shapes change.
+func WithPDFUASubstituteFonts() PDFUAOption {
+	return uaOpt(func(c *uaConfig) { c.EmbedSubstituteFonts = true })
+}
+
+// WithPDFUARemoveInvisibleNotdef also removes text that is never drawn and shows the font's .notdef glyph
+// (ISO 14289-1 7.21.8), part 1 only. Removing it changes the extracted text, so it is the caller's decision.
+func WithPDFUARemoveInvisibleNotdef() PDFUAOption {
+	return uaOpt(func(c *uaConfig) { c.RemoveInvisibleNotdef = true })
+}
+
+func newUAConfig(opts []PDFUAOption) uaConfig {
+	var c uaConfig
+	for _, o := range opts {
+		if o != nil {
+			o.applyPDFUA(&c)
+		}
+	}
+	c.Part = c.Part.norm()
+	return c
+}
+
+// uaConfig is what the PDF/UA options set. The zero value means PDF/UA-1, no language fallback and
+// nothing removed.
+type uaConfig struct {
 	// Part selects PDF/UA-1 (the default) or PDF/UA-2.
 	Part PDFUAPart
 	// Language is a language tag to write as the catalog's /Lang when it has none. Without it a missing language
@@ -153,16 +204,16 @@ func (d *Document) CheckPDFUAContext(ctx context.Context, part PDFUAPart) ([]UAV
 //
 // The document must have been opened with WithEditing; otherwise the error matches ErrNotEditable.
 // A conformance save (WithPDFUA) calls PreparePDFUA itself.
-func (d *Document) PreparePDFUA(opts PDFUAOptions) ([]UAViolation, error) {
-	return d.PreparePDFUAContext(context.Background(), opts)
+func (d *Document) PreparePDFUA(opts ...PDFUAOption) ([]UAViolation, error) {
+	return d.PreparePDFUAContext(context.Background(), opts...)
 }
 
 // PreparePDFUAContext is PreparePDFUA with cancellation.
-func (d *Document) PreparePDFUAContext(ctx context.Context, opts PDFUAOptions) ([]UAViolation, error) {
+func (d *Document) PreparePDFUAContext(ctx context.Context, options ...PDFUAOption) ([]UAViolation, error) {
 	if err := d.editCheck(d.newest); err != nil {
 		return nil, err
 	}
-	opts.Part = opts.Part.norm()
+	opts := newUAConfig(options)
 	if err := d.uaPrepare(ctx, opts); err != nil {
 		return nil, err
 	}
@@ -181,8 +232,8 @@ func (d *Document) PreparePDFUAContext(ctx context.Context, opts PDFUAOptions) (
 // option applies to Save only: SaveIncremental refuses it with ErrArgument. A document that is encrypted, or a
 // WithEncryption setting, must keep the accessibility permission (PermAccessibility, 7.16). The preparation
 // stays in the open document whether or not the save succeeds.
-func WithPDFUA(opts PDFUAOptions) SaveOption {
-	opts.Part = opts.Part.norm()
+func WithPDFUA(options ...PDFUAOption) SaveOption {
+	opts := newUAConfig(options)
 	return saveOptionFunc(func(c *saveConfig) { c.ua = &opts })
 }
 
@@ -215,7 +266,7 @@ func (d *Document) uaBeforeSave(ctx context.Context, cfg *saveConfig) error {
 	cfg.capVersion = "1.7"
 	if cat := d.Catalog(); cat != nil {
 		if n, ok := cat.Name("Version"); ok && versionLess("1.7", string(n)) {
-			if err := cat.Put("Version", Name("1.7")); err != nil {
+			if err := cat.Set("Version", Name("1.7")); err != nil {
 				return err
 			}
 		}

@@ -77,19 +77,19 @@ func (d *Document) AttachFile(a Attachment) (Ref, error) {
 	}
 
 	params := NewDict()
-	params.Set("Size", Int(len(a.Data)))
+	params.set("Size", Int(len(a.Data)))
 	if !a.Created.IsZero() {
-		params.Set("CreationDate", String(pdfDate(a.Created)))
+		params.set("CreationDate", String(pdfDate(a.Created)))
 	}
 	if !a.Modified.IsZero() {
-		params.Set("ModDate", String(pdfDate(a.Modified)))
+		params.set("ModDate", String(pdfDate(a.Modified)))
 	}
 	sum := md5.Sum(a.Data)
-	params.Set("CheckSum", String(sum[:]))
+	params.set("CheckSum", String(sum[:]))
 	file := NewStream(NewDict(), nil)
-	file.dict.Set("Type", Name("EmbeddedFile"))
-	file.dict.Set("Subtype", Name(mime))
-	file.dict.Set("Params", params)
+	file.dict.set("Type", Name("EmbeddedFile"))
+	file.dict.set("Subtype", Name(mime))
+	file.dict.set("Params", params)
 	if err := file.SetData(a.Data, true); err != nil {
 		return Ref{}, err
 	}
@@ -100,17 +100,17 @@ func (d *Document) AttachFile(a Attachment) (Ref, error) {
 
 	name := TextString(a.Name)
 	spec := NewDict()
-	spec.Set("Type", Name("Filespec"))
-	spec.Set("F", name)
-	spec.Set("UF", name)
+	spec.set("Type", Name("Filespec"))
+	spec.set("F", name)
+	spec.set("UF", name)
 	ef := NewDict()
-	ef.Set("F", fileRef)
-	ef.Set("UF", fileRef)
-	spec.Set("EF", ef)
+	ef.set("F", fileRef)
+	ef.set("UF", fileRef)
+	spec.set("EF", ef)
 	if a.Description != "" {
-		spec.Set("Desc", TextString(a.Description))
+		spec.set("Desc", TextString(a.Description))
 	}
-	spec.Set("AFRelationship", Name(string(rel)))
+	spec.set("AFRelationship", Name(string(rel)))
 	specRef, err := d.AddObject(spec)
 	if err != nil {
 		return Ref{}, err
@@ -121,12 +121,12 @@ func (d *Document) AttachFile(a Attachment) (Ref, error) {
 	}
 	af := cat.Array("AF")
 	if af == nil {
-		if err := cat.Put("AF", NewArray()); err != nil {
+		if err := cat.Set("AF", NewArray()); err != nil {
 			return Ref{}, err
 		}
 		af = cat.Array("AF")
 	}
-	return specRef, af.Add(specRef)
+	return specRef, af.Append(specRef)
 }
 
 // pdfDate formats t as a PDF date (ISO 32000-2 7.9.4): D:YYYYMMDDHHmmSS then Z or the offset.
@@ -149,14 +149,14 @@ func pdfDate(t time.Time) string {
 func (d *Document) nameTreeInsert(cat *Dict, tree string, key String, value Object) error {
 	names := cat.Dict("Names")
 	if names == nil {
-		if err := cat.Put("Names", NewDict()); err != nil {
+		if err := cat.Set("Names", NewDict()); err != nil {
 			return err
 		}
 		names = cat.Dict("Names")
 	}
 	node := names.Dict(tree)
 	if node == nil {
-		if err := names.Put(tree, NewDict()); err != nil {
+		if err := names.Set(tree, NewDict()); err != nil {
 			return err
 		}
 		node = names.Dict(tree)
@@ -194,7 +194,7 @@ func (d *Document) nameTreeInsert(cat *Dict, tree string, key String, value Obje
 		}
 		arr := node.Array("Names")
 		if arr == nil {
-			if err := node.Put("Names", NewArray()); err != nil {
+			if err := node.Set("Names", NewArray()); err != nil {
 				return err
 			}
 			arr = node.Array("Names")
@@ -228,7 +228,7 @@ func (d *Document) nameTreeInsert(cat *Dict, tree string, key String, value Obje
 func widenLimits(n *Dict, key String) error {
 	lim := n.Array("Limits")
 	if lim.Len() != 2 {
-		return n.Put("Limits", NewArray(key, key))
+		return n.Set("Limits", NewArray(key, key))
 	}
 	lo, _ := lim.Get(0).(String)
 	hi, _ := lim.Get(1).(String)

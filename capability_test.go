@@ -46,7 +46,7 @@ func TestGenerateAppearanceAsData(t *testing.T) {
 	if st, _ := sq.Dict.Name("Subtype"); st != "Form" || sq.Dict.Array("BBox") == nil {
 		t.Errorf("not a form dictionary: %v", sq.Dict)
 	}
-	if sq.Rect.Right <= sq.Rect.Left || sq.Rect.Top <= sq.Rect.Bottom {
+	if sq.Rect.X1 <= sq.Rect.X0 || sq.Rect.Y1 <= sq.Rect.Y0 {
 		t.Errorf("rect %+v", sq.Rect)
 	}
 	w, err := by["Widget"].GenerateAppearance()
@@ -219,10 +219,10 @@ func TestContextTwinsStopWhenDone(t *testing.T) {
 	_, err = d.AddMissingToUnicodeContext(ctx)
 	is("AddMissingToUnicodeContext", err)
 
-	font, _ := d.AddStandardFont("Helvetica")
-	is("AddTextStampContext", d.AddTextStampContext(ctx, "DRAFT", font, 20, StampOptions{}))
+	font, _ := d.AddStandardFont(FontHelvetica)
+	is("AddTextStampContext", d.AddTextStampContext(ctx, "DRAFT", font, 20))
 	img, _ := d.AddRawImage(1, 1, ImageGray, []byte{0}, nil)
-	is("AddImageStampContext", d.AddImageStampContext(ctx, img, 10, 10, StampOptions{}))
+	is("AddImageStampContext", d.AddImageStampContext(ctx, img, 10, 10))
 	_, err = d.ArtifactUntaggedGraphicsContext(ctx)
 	is("ArtifactUntaggedGraphicsContext", err)
 

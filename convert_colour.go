@@ -2,7 +2,7 @@ package onepdf
 
 // appearances generates the annotation appearances the conversion needs, before the colour step so the
 // resource dictionaries it creates are covered too.
-func (cv *converter) appearances(o PDFAOptions) error {
+func (cv *converter) appearances(o pdfaConfig) error {
 	d := cv.d
 	generated, err := d.pdfaAnnotations(cv.ctx)
 	if err != nil {
@@ -13,7 +13,7 @@ func (cv *converter) appearances(o PDFAOptions) error {
 			return err
 		}
 		if cv.cfg.substitute {
-			if _, err := d.EmbedSubstituteFontsContext(cv.ctx, append(cv.substituteOptions(), func(c *substituteConfig) { c.only = generated })...); err != nil {
+			if _, err := d.EmbedSubstituteFontsContext(cv.ctx, append(cv.substituteOptions(), substituteOpt(func(c *substituteConfig) { c.only = generated }))...); err != nil {
 				return pdfaFontErr(err)
 			}
 		}
@@ -27,7 +27,7 @@ func (cv *converter) appearances(o PDFAOptions) error {
 // colour chooses the output intent by the device colours the file uses, adds it when the file has none, and
 // writes DefaultRGB or DefaultCMYK into every resource dictionary where the intent does not cover a space the
 // file uses (6.2.4.3).
-func (cv *converter) colour(o PDFAOptions) error {
+func (cv *converter) colour(o pdfaConfig) error {
 	d := cv.d
 	ck := &pdfaCheck{d: d, ctx: cv.ctx, o: o, kinds: map[string]int{}, page: -1, uses: map[string]pdfaUse{}, defaults: map[string]*pdfaDefaults{},
 		seenRes: map[*Dict]bool{}, seenObj: map[int]bool{}, seenFonts: map[*Dict]bool{}, seenForm: map[int]bool{}, seenCS: map[int]bool{},
@@ -68,7 +68,7 @@ func (cv *converter) colour(o PDFAOptions) error {
 	for p := range d.Pages() {
 		if p.Resources() == nil {
 			nr := NewDict()
-			if err := p.Dict().Put("Resources", nr); err != nil {
+			if err := p.Dict().Set("Resources", nr); err != nil {
 				return err
 			}
 			if r := p.Dict().Dict("Resources"); r != nil {
@@ -108,18 +108,18 @@ func (cv *converter) colour(o PDFAOptions) error {
 	for _, r := range dicts {
 		cs := r.Dict("ColorSpace")
 		if cs == nil {
-			if err := r.Put("ColorSpace", NewDict()); err != nil {
+			if err := r.Set("ColorSpace", NewDict()); err != nil {
 				return err
 			}
 			cs = r.Dict("ColorSpace")
 		}
 		changed := false
 		if needRGB && !cs.Has("DefaultRGB") {
-			cs.Put("DefaultRGB", NewArray(Name("ICCBased"), rgbRef))
+			cs.Set("DefaultRGB", NewArray(Name("ICCBased"), rgbRef))
 			changed = true
 		}
 		if needCMYK && !cs.Has("DefaultCMYK") {
-			cs.Put("DefaultCMYK", NewArray(Name("ICCBased"), cmykRef))
+			cs.Set("DefaultCMYK", NewArray(Name("ICCBased"), cmykRef))
 			changed = true
 		}
 		if changed {
@@ -132,7 +132,7 @@ func (cv *converter) colour(o PDFAOptions) error {
 
 func (cv *converter) profileRef(profile []byte, n int) (Ref, error) {
 	ps := NewStream(NewDict(), nil)
-	ps.dict.Set("N", Int(n))
+	ps.dict.set("N", Int(n))
 	if err := ps.SetData(profile, true); err != nil {
 		return Ref{}, err
 	}
@@ -141,7 +141,7 @@ func (cv *converter) profileRef(profile []byte, n int) (Ref, error) {
 
 // metadata copies what only the old XMP packet said into the Info dictionary, then writes a new packet from
 // it: an existing claim is never trusted (6.6.2.3, 6.6.4).
-func (cv *converter) metadata(o PDFAOptions) error {
+func (cv *converter) metadata(o pdfaConfig) error {
 	d := cv.d
 	if x := d.XMP(); x != nil && x.WellFormed {
 		set := func(key, v string) error {
@@ -162,7 +162,7 @@ func (cv *converter) metadata(o PDFAOptions) error {
 		}
 	}
 	if cat := d.Catalog(); o.Language != "" && cat != nil && !cat.Has("Lang") {
-		if err := cat.Put("Lang", TextString(o.Language)); err != nil {
+		if err := cat.Set("Lang", TextString(o.Language)); err != nil {
 			return err
 		}
 	}

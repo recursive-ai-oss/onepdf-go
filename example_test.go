@@ -40,7 +40,7 @@ func ExampleOpenBytes() {
 	fmt.Println("version", doc.Version())
 	fmt.Println("pages", doc.PageCount())
 	fmt.Println("objects", doc.ObjectCount())
-	fmt.Println("revisions", doc.RevisionCount())
+	fmt.Println("revisions", len(doc.Revisions()))
 	// Output:
 	// version 1.7
 	// pages 2

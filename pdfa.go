@@ -38,9 +38,62 @@ func (c PDFAConformance) String() string {
 	return "B"
 }
 
-// PDFAOptions says which PDF/A flavour to check or write. The zero value is PDF/A-2b with the library's
+// PDFAOption chooses the PDF/A flavour and the repairs of CheckPDFA, PreparePDFA and WithPDFA.
+// Without options the flavour is PDF/A-2b, the library's own fonts are embedded and the file's
+// fonts are left alone.
+type PDFAOption interface {
+	applyPDFA(*pdfaConfig)
+}
+
+type pdfaOpt func(*pdfaConfig)
+
+func (f pdfaOpt) applyPDFA(c *pdfaConfig) { f(c) }
+
+// WithPDFAPart selects PDF/A part 2 (PDFAPart2, the default) or part 3 (PDFAPart3).
+func WithPDFAPart(p PDFAPart) PDFAOption { return pdfaOpt(func(c *pdfaConfig) { c.Part = p }) }
+
+// WithPDFAConformance selects the level, B by default. Level A needs a tagged document
+// (Document.IsTagged) and a language.
+func WithPDFAConformance(l PDFAConformance) PDFAOption {
+	return pdfaOpt(func(c *pdfaConfig) { c.Conformance = l })
+}
+
+// WithPDFALanguage sets the fallback /Lang for level A, used only when the catalog has none.
+// The default is "en-US".
+func WithPDFALanguage(lang string) PDFAOption {
+	return pdfaOpt(func(c *pdfaConfig) { c.Language = lang })
+}
+
+// WithPDFALibraryFonts says whether the standard fonts that AddStandardFont added get an embedded
+// subset from the document's font provider (the default, true). With false they stay without a
+// program, which then fails the check (6.2.11.4.1).
+func WithPDFALibraryFonts(on bool) PDFAOption {
+	return pdfaOpt(func(c *pdfaConfig) { c.NoLibraryFonts = !on })
+}
+
+// WithPDFASubstituteFonts also embeds provider subsets into fonts that came with the file and
+// have no program (Arial, say). It changes letter shapes, so it is off by default.
+func WithPDFASubstituteFonts() PDFAOption {
+	return pdfaOpt(func(c *pdfaConfig) { c.EmbedSubstituteFonts = true })
+}
+
+// PDFAName returns the flavour the options select as the standard names it: "PDF/A-2b" without
+// options, "PDF/A-3u" with WithPDFAPart(PDFAPart3) and WithPDFAConformance(PDFAConformanceU).
+func PDFAName(opts ...PDFAOption) string { return newPDFAConfig(opts).name() }
+
+func newPDFAConfig(opts []PDFAOption) pdfaConfig {
+	var c pdfaConfig
+	for _, o := range opts {
+		if o != nil {
+			o.applyPDFA(&c)
+		}
+	}
+	return c
+}
+
+// pdfaConfig says which PDF/A flavour to check or write. The zero value is PDF/A-2b with the library's
 // own fonts embedded and no substitution of the file's fonts.
-type PDFAOptions struct {
+type pdfaConfig struct {
 	// Part is PDFAPart2 (the default) or PDFAPart3.
 	Part PDFAPart
 	// Conformance is the level; level A needs a tagged document (Document.IsTagged) and a language.
@@ -55,15 +108,15 @@ type PDFAOptions struct {
 	EmbedSubstituteFonts bool
 }
 
-func (o PDFAOptions) part() int {
+func (o pdfaConfig) part() int {
 	if o.Part == PDFAPart3 {
 		return 3
 	}
 	return 2
 }
 
-// Name returns the flavour as the standard names it: "PDF/A-2b", "PDF/A-3u" and so on.
-func (o PDFAOptions) Name() string {
+// name returns the flavour as the standard names it: "PDF/A-2b", "PDF/A-3u" and so on.
+func (o pdfaConfig) name() string {
 	return fmt.Sprintf("PDF/A-%d%s", o.part(), lowerASCIIByte(o.Conformance.String()))
 }
 
@@ -136,14 +189,15 @@ func (e *PDFAError) Is(target error) bool { return target == ErrPDFA }
 // present in an embedded font program it did not write (ISO 19005-2 6.2.11.4.1), the accuracy of /CharSet and
 // /CIDSet (6.2.11.4.2), and the PKCS#7 contents of existing signatures (6.4.3). Violations come in document
 // order.
-func (d *Document) CheckPDFA(o PDFAOptions) []PDFAViolation {
-	vs, _ := d.CheckPDFAContext(context.Background(), o)
+func (d *Document) CheckPDFA(opts ...PDFAOption) []PDFAViolation {
+	vs, _ := d.CheckPDFAContext(context.Background(), opts...)
 	return vs
 }
 
 // CheckPDFAContext is CheckPDFA with cancellation, checked between objects and pages. A cancelled check
 // returns what it had found and the context's error.
-func (d *Document) CheckPDFAContext(ctx context.Context, o PDFAOptions) ([]PDFAViolation, error) {
+func (d *Document) CheckPDFAContext(ctx context.Context, opts ...PDFAOption) ([]PDFAViolation, error) {
+	o := newPDFAConfig(opts)
 	d.createBeforeSave() // embedded fonts and the like are finished at save; check what the save would write
 	vs, err := d.pdfaRun(ctx, o, false, false, false)
 	if err == nil {
@@ -156,13 +210,14 @@ func (d *Document) CheckPDFAContext(ctx context.Context, o PDFAOptions) ([]PDFAV
 // XMP packet written from the Info dictionary, the Print flag and missing appearances on annotations, embedded
 // subsets for standard fonts, the language of a level A file) and returns what is still wrong. Calling it again
 // changes nothing more. It needs an editable document (ErrNotEditable otherwise).
-func (d *Document) PreparePDFA(o PDFAOptions) ([]PDFAViolation, error) {
-	return d.PreparePDFAContext(context.Background(), o)
+func (d *Document) PreparePDFA(opts ...PDFAOption) ([]PDFAViolation, error) {
+	return d.PreparePDFAContext(context.Background(), opts...)
 }
 
 // PreparePDFAContext is PreparePDFA with cancellation. A cancelled preparation returns the context's error and
 // leaves the repairs made so far in the document.
-func (d *Document) PreparePDFAContext(ctx context.Context, o PDFAOptions) ([]PDFAViolation, error) {
+func (d *Document) PreparePDFAContext(ctx context.Context, opts ...PDFAOption) ([]PDFAViolation, error) {
+	o := newPDFAConfig(opts)
 	if !d.Editable() {
 		return nil, ErrNotEditable
 	}
@@ -178,7 +233,11 @@ func (d *Document) PreparePDFAContext(ctx context.Context, o PDFAOptions) ([]PDF
 // always PDF 1.7. A document that is encrypted is refused unless WithoutEncryption is also given; new
 // encryption with WithEncryption is ErrArgument. The document must be editable (ErrNotEditable) and
 // SaveIncremental refuses it (ErrArgument). The save changes the document in memory as SetInfo would.
-func WithPDFA(o PDFAOptions) SaveOption {
+func WithPDFA(opts ...PDFAOption) SaveOption {
+	return withPDFAConfig(newPDFAConfig(opts))
+}
+
+func withPDFAConfig(o pdfaConfig) SaveOption {
 	return saveOptionFunc(func(c *saveConfig) { c.pdfa = &o })
 }
 

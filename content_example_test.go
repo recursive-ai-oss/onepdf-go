@@ -7,17 +7,18 @@ import (
 	"image/png"
 
 	"recursiveai.org/go/onepdf"
+	"recursiveai.org/go/onepdf/device"
 )
 
 func ExampleDocument_BeginContent() {
 	doc, _ := onepdf.New()
 	doc.InsertBlankPage(0, 200, 100)
-	font, _ := doc.AddStandardFont("Courier")
+	font, _ := doc.AddStandardFont(onepdf.FontCourier)
 
 	pc, _ := doc.BeginContent(0, onepdf.PlaceOver)
 	pc.SetFillRGB(0.1, 0.1, 0.5)
 	pc.Rectangle(10, 10, 180, 2)
-	pc.Fill()
+	pc.Fill(device.NonZero)
 	pc.SetFillGray(0)
 	pc.SetFont(font, 12)
 	pc.DrawText("Hello", 10, 50)
@@ -44,7 +45,7 @@ func ExampleDocument_BeginContent() {
 func ExampleContentBuilder_DrawTextBox() {
 	doc, _ := onepdf.New()
 	doc.InsertBlankPage(0, 200, 200)
-	font, _ := doc.AddStandardFont("Courier")
+	font, _ := doc.AddStandardFont(onepdf.FontCourier)
 	pc, _ := doc.BeginContent(0, onepdf.PlaceOver)
 	pc.SetFont(font, 10)
 	// The box is 60 points wide and 40 high: three lines of 1.2 times the font size fit.
@@ -58,7 +59,7 @@ func ExampleContentBuilder_DrawTextBox() {
 func ExampleContentBuilder_WrapText() {
 	doc, _ := onepdf.New()
 	doc.InsertBlankPage(0, 200, 200)
-	font, _ := doc.AddStandardFont("Courier")
+	font, _ := doc.AddStandardFont(onepdf.FontCourier)
 	pc, _ := doc.BeginContent(0, onepdf.PlaceOver)
 	pc.SetFont(font, 10) // Courier is 6 points a character at size 10
 	fmt.Printf("%q\n", pc.WrapText("aaaa bbbb cccc dd", 60))
@@ -73,9 +74,9 @@ func ExampleDocument_AddTextStamp() {
 	doc, _ := onepdf.New()
 	doc.InsertBlankPage(0, 200, 100)
 	doc.InsertBlankPage(1, 200, 100)
-	font, _ := doc.AddStandardFont("Helvetica-Bold")
+	font, _ := doc.AddStandardFont(onepdf.FontHelveticaBold)
 	// One shared form, placed on every page, centred, tilted and see-through.
-	err := doc.AddTextStamp("DRAFT", font, 48, onepdf.StampOptions{Opacity: 0.25, Rotation: 45, Color: [3]float64{1, 0, 0}})
+	err := doc.AddTextStamp("DRAFT", font, 48, onepdf.WithStampOpacity(0.25), onepdf.WithStampRotation(45), onepdf.WithStampColor(1, 0, 0))
 	fmt.Println("stamped:", err == nil)
 	// Output:
 	// stamped: true
@@ -122,8 +123,8 @@ func ExampleDocument_AddPNGImage() {
 
 func ExampleNewDocumentWriter() {
 	var out bytes.Buffer
-	w := onepdf.NewDocumentWriter(&out, onepdf.WithWriterDocumentID(bytes.Repeat([]byte{1}, 16)))
-	font, _ := w.AddStandardFont("Times-Roman")
+	w := onepdf.NewDocumentWriter(&out, onepdf.WithDocumentID(bytes.Repeat([]byte{1}, 16)))
+	font, _ := w.AddStandardFont(onepdf.FontTimesRoman)
 	for i := 0; i < 3; i++ {
 		page, _ := w.BeginPage(612, 792, 0)
 		page.SetFont(font, 12)
@@ -138,7 +139,7 @@ func ExampleNewDocumentWriter() {
 		return
 	}
 	doc, _ := onepdf.OpenBytes(out.Bytes())
-	fmt.Println(doc.NumPages(), "pages,", len(doc.Outline()), "bookmark")
+	fmt.Println(doc.PageCount(), "pages,", len(doc.Outline()), "bookmark")
 	// Output:
 	// 3 pages, 1 bookmark
 }

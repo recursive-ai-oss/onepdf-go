@@ -169,7 +169,7 @@ func TestSignExistingFieldAndLock(t *testing.T) {
 	p := newTestPKI(t, false)
 	out, _ := signedBy(t, p, signBaseForm(), WithFieldName("Approval"),
 		WithFieldLock(FieldLock{Action: LockInclude, Fields: []string{"Name"}, Permission: 2}),
-		WithRect(onepdf.Rect{Left: 10, Bottom: 50, Right: 110, Top: 90}))
+		WithRect(onepdf.Rect{X0: 10, Y0: 50, X1: 110, Y1: 90}))
 	v := mustValid(t, p, out, 0)
 	l := v.Signature.FieldLock()
 	if l == nil || l.Action != LockInclude || len(l.Fields) != 1 || l.Fields[0] != "Name" || l.Permission != 2 {
@@ -177,10 +177,10 @@ func TestSignExistingFieldAndLock(t *testing.T) {
 	}
 	doc := openPDF(t, out)
 	f := doc.Form().Find("Approval")
-	if r := f.Dict.Array("Rect"); r == nil || r.Real(2, 0) != 110 {
-		t.Fatalf("rect %v", f.Dict.Get("Rect"))
+	if r := f.Dict().Array("Rect"); r == nil || r.Real(2, 0) != 110 {
+		t.Fatalf("rect %v", f.Dict().Get("Rect"))
 	}
-	if f.Dict.Dict("AP") == nil {
+	if f.Dict().Dict("AP") == nil {
 		t.Error("a visible signature has no appearance")
 	}
 	if got := len(doc.Form().Fields()); got != 2 {
@@ -190,7 +190,7 @@ func TestSignExistingFieldAndLock(t *testing.T) {
 
 func TestSignNewFieldOnPage(t *testing.T) {
 	p := newTestPKI(t, false)
-	out, _ := signedBy(t, p, signBase(), WithPage(1), WithRect(onepdf.Rect{Left: 10, Bottom: 10, Right: 90, Top: 40}), WithReason("Because"), WithLocation("Paris"))
+	out, _ := signedBy(t, p, signBase(), WithPage(1), WithRect(onepdf.Rect{X0: 10, Y0: 10, X1: 90, Y1: 40}), WithReason("Because"), WithLocation("Paris"))
 	doc := openPDF(t, out)
 	pg, _ := doc.Page(1)
 	if pg.Dict().Array("Annots").Len() != 1 {

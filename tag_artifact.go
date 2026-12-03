@@ -57,7 +57,7 @@ func (d *Document) ArtifactUntaggedGraphicsContext(ctx context.Context) (*Untagg
 		return nil, err
 	}
 	res := &UntaggedGraphicsResult{}
-	for i := 0; i < d.NumPages(); i++ {
+	for i := 0; i < d.numPages(); i++ {
 		if err := ctx.Err(); err != nil {
 			return res, err
 		}

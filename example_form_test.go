@@ -68,8 +68,8 @@ func ExampleField_SetValue_tooLong() {
 	field := doc.Form().Find("name")
 	err := field.SetValue("abcdefghijklmnop")
 	fmt.Println(errors.Is(err, onepdf.ErrForm))
-	// /MaxLen counts code points; FillTruncate cuts the value instead of refusing it.
-	fmt.Println(field.SetValue("abcdefghijklmnop", onepdf.FillTruncate()))
+	// /MaxLen counts code points; WithFillTruncate cuts the value instead of refusing it.
+	fmt.Println(field.SetValue("abcdefghijklmnop", onepdf.WithFillTruncate()))
 	v, _ := field.Value()
 	fmt.Println(v)
 	// Output:
@@ -109,7 +109,7 @@ func ExampleField_SetAppearance() {
 	yellow := onepdf.FieldRGB(1, 1, 0.8)
 	n, err := doc.Form().SetFieldAppearance("name", onepdf.FieldStyle{Background: &yellow, FontSize: &size})
 	fmt.Println(n, err)
-	da, _ := doc.Form().Find("name").Dict.String("DA")
+	da, _ := doc.Form().Find("name").Dict().Text("DA")
 	fmt.Println(string(da))
 	// Output:
 	// 1 <nil>

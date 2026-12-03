@@ -50,14 +50,14 @@ func (k MarkupKind) String() string {
 	return "MarkupKind(" + itoa(int(k)) + ")"
 }
 
-// Quad is one quadrilateral of /QuadPoints: eight numbers, the corners in the order viewers write
+// Quad is one quadrilateral of /QuadPoints: four points, the corners in the order viewers write
 // them, upper left, upper right, lower left and lower right (ISO 32000-2 Table 181 describes a
 // counterclockwise order, but files do not follow it).
-type Quad [8]float64
+type Quad [4]device.Point
 
 // QuadFromRect returns the quadrilateral of r in the order viewers write.
 func QuadFromRect(r Rect) Quad {
-	return Quad{r.Left, r.Top, r.Right, r.Top, r.Left, r.Bottom, r.Right, r.Bottom}
+	return Quad{{X: r.X0, Y: r.Y1}, {X: r.X1, Y: r.Y1}, {X: r.X0, Y: r.Y0}, {X: r.X1, Y: r.Y0}}
 }
 
 // markupConfig is what the options of AddMarkup set.
@@ -78,54 +78,64 @@ type markupConfig struct {
 }
 
 // MarkupOption sets a property of the annotation AddMarkup writes.
-type MarkupOption func(*markupConfig)
+type MarkupOption interface {
+	applyMarkup(*markupConfig)
+}
+
+type markupOpt func(*markupConfig)
+
+func (f markupOpt) applyMarkup(c *markupConfig) { f(c) }
 
 // WithMarkupColor sets /C and the colour of the appearance: 1, 3 or 4 components in 0..1 (gray, RGB, CMYK).
 // The default leaves /C out and the appearance draws yellow for a highlight and black for the others.
 func WithMarkupColor(c ...float64) MarkupOption {
-	return func(m *markupConfig) { m.color = append([]float64{}, c...) }
+	return markupOpt(func(m *markupConfig) { m.color = append([]float64{}, c...) })
 }
 
 // WithMarkupOpacity sets /CA, in (0, 1]. The default leaves it out (opaque).
 func WithMarkupOpacity(o float64) MarkupOption {
-	return func(m *markupConfig) { m.opacity, m.hasOpacity = o, true }
+	return markupOpt(func(m *markupConfig) { m.opacity, m.hasOpacity = o, true })
 }
 
 // WithMarkupContents sets /Contents, the note shown with the annotation. The default leaves it out.
-func WithMarkupContents(s string) MarkupOption { return func(m *markupConfig) { m.contents = &s } }
+func WithMarkupContents(s string) MarkupOption {
+	return markupOpt(func(m *markupConfig) { m.contents = &s })
+}
 
 // WithMarkupTitle sets /T, the author. The default leaves it out.
-func WithMarkupTitle(s string) MarkupOption { return func(m *markupConfig) { m.title = &s } }
+func WithMarkupTitle(s string) MarkupOption { return markupOpt(func(m *markupConfig) { m.title = &s }) }
 
 // WithMarkupName sets /NM, the name that identifies the annotation on its page. The default leaves it out.
-func WithMarkupName(s string) MarkupOption { return func(m *markupConfig) { m.name = &s } }
+func WithMarkupName(s string) MarkupOption { return markupOpt(func(m *markupConfig) { m.name = &s }) }
 
 // WithMarkupModified sets /M, written in UTC. The default leaves it out: nothing comes from the clock.
-func WithMarkupModified(t time.Time) MarkupOption { return func(m *markupConfig) { m.modified = t } }
+func WithMarkupModified(t time.Time) MarkupOption {
+	return markupOpt(func(m *markupConfig) { m.modified = t })
+}
 
 // WithMarkupFlags sets /F from the Annot flag constants. The default is AnnotPrint.
-func WithMarkupFlags(f int) MarkupOption { return func(m *markupConfig) { m.flags = f } }
+func WithMarkupFlags(f int) MarkupOption { return markupOpt(func(m *markupConfig) { m.flags = f }) }
 
 // WithMarkupRect sets /Rect. For a caret it is required; for the other kinds the default is the
 // bounds of the quadrilaterals. Either way the rectangle grows to hold what the appearance draws.
-func WithMarkupRect(r Rect) MarkupOption { return func(m *markupConfig) { m.rect = &r } }
+func WithMarkupRect(r Rect) MarkupOption { return markupOpt(func(m *markupConfig) { m.rect = &r }) }
 
 // WithMarkupRectDiff sets a caret's /RD, the distances between /Rect and the caret itself (left, bottom, right,
 // top). It has no effect on the other kinds.
 func WithMarkupRectDiff(left, bottom, right, top float64) MarkupOption {
-	return func(m *markupConfig) { m.rd = &[4]float64{left, bottom, right, top} }
+	return markupOpt(func(m *markupConfig) { m.rd = &[4]float64{left, bottom, right, top} })
 }
 
 // WithMarkupPopup adds a Popup annotation with the given rectangle, linked both ways to the markup
 // and appended to the page after it (ISO 32000-2 12.5.6.14).
 func WithMarkupPopup(r Rect, open bool) MarkupOption {
-	return func(m *markupConfig) { m.popup, m.popupOpen = &r, open }
+	return markupOpt(func(m *markupConfig) { m.popup, m.popupOpen = &r, open })
 }
 
-// WithMarkupCaretSymbol sets a caret's /Sy to P (a new paragraph) when paragraph is true; the default is
+// WithMarkupCaretParagraph sets a caret's /Sy to P (a new paragraph); the default is
 // none. It has no effect on the other kinds.
-func WithMarkupCaretSymbol(paragraph bool) MarkupOption {
-	return func(m *markupConfig) { m.paragraph = paragraph }
+func WithMarkupCaretParagraph() MarkupOption {
+	return markupOpt(func(m *markupConfig) { m.paragraph = true })
 }
 
 const markupMaxCoord = 1e7
@@ -161,7 +171,7 @@ func (p *Page) AddMarkup(kind MarkupKind, quads []Quad, opts ...MarkupOption) (*
 	cfg := markupConfig{flags: AnnotPrint}
 	for _, o := range opts {
 		if o != nil {
-			o(&cfg)
+			o.applyMarkup(&cfg)
 		}
 	}
 	// Validate everything before the document changes.
@@ -180,13 +190,13 @@ func (p *Page) AddMarkup(kind MarkupKind, quads []Quad, opts ...MarkupOption) (*
 	bounds := device.EmptyRect
 	first := true
 	for _, q := range quads {
-		for _, v := range q {
-			if !markupFinite(v) {
+		for _, pt := range q {
+			if !markupFinite(pt.X) || !markupFinite(pt.Y) {
 				return nil, argErr("a quadrilateral has a coordinate that is not finite or too large")
 			}
 		}
-		for i := 0; i < 8; i += 2 {
-			x, y := q[i], q[i+1]
+		for _, pt := range q {
+			x, y := pt.X, pt.Y
 			if first {
 				bounds = device.Rect{X0: x, Y0: y, X1: x, Y1: y}
 				first = false
@@ -204,10 +214,10 @@ func (p *Page) AddMarkup(kind MarkupKind, quads []Quad, opts ...MarkupOption) (*
 	}
 	rect := bounds
 	if cfg.rect != nil {
-		if !cfg.rect.IsFinite() || cfg.rect.IsEmpty() || !markupFinite(cfg.rect.Left) || !markupFinite(cfg.rect.Right) || !markupFinite(cfg.rect.Top) || !markupFinite(cfg.rect.Bottom) {
+		if !cfg.rect.IsFinite() || rectNoArea(*cfg.rect) || !markupFinite(cfg.rect.X0) || !markupFinite(cfg.rect.X1) || !markupFinite(cfg.rect.Y1) || !markupFinite(cfg.rect.Y0) {
 			return nil, argErr("the rectangle is empty or not finite")
 		}
-		rect = device.Rect{X0: cfg.rect.Left, Y0: cfg.rect.Bottom, X1: cfg.rect.Right, Y1: cfg.rect.Top}
+		rect = device.Rect{X0: cfg.rect.X0, Y0: cfg.rect.Y0, X1: cfg.rect.X1, Y1: cfg.rect.Y1}
 	}
 	if cfg.rd != nil {
 		for _, v := range cfg.rd {
@@ -216,7 +226,7 @@ func (p *Page) AddMarkup(kind MarkupKind, quads []Quad, opts ...MarkupOption) (*
 			}
 		}
 	}
-	if cfg.popup != nil && (!cfg.popup.IsFinite() || cfg.popup.IsEmpty() || !markupFinite(cfg.popup.Left) || !markupFinite(cfg.popup.Right) || !markupFinite(cfg.popup.Top) || !markupFinite(cfg.popup.Bottom)) {
+	if cfg.popup != nil && (!cfg.popup.IsFinite() || rectNoArea(*cfg.popup) || !markupFinite(cfg.popup.X0) || !markupFinite(cfg.popup.X1) || !markupFinite(cfg.popup.Y1) || !markupFinite(cfg.popup.Y0)) {
 		return nil, argErr("the pop-up rectangle is empty or not finite")
 	}
 	if !caret && (rect.X1 <= rect.X0 && rect.Y1 <= rect.Y0) {
@@ -228,70 +238,72 @@ func (p *Page) AddMarkup(kind MarkupKind, quads []Quad, opts ...MarkupOption) (*
 	nums := func(v ...float64) *Array {
 		a := NewArray()
 		for _, x := range v {
-			a.Append(numObject(x))
+			a.push(numObject(x))
 		}
 		return a
 	}
 	pageRef := p.dict.Ref()
 	ann := NewDict()
-	ann.Set("Type", Name("Annot"))
-	ann.Set("Subtype", Name(sub))
+	ann.set("Type", Name("Annot"))
+	ann.set("Subtype", Name(sub))
 	var qp []float64
 	for _, q := range quads {
-		qp = append(qp, q[:]...)
+		for _, pt := range q {
+			qp = append(qp, pt.X, pt.Y)
+		}
 	}
 	if !caret {
-		ann.Set("QuadPoints", nums(qp...))
+		ann.set("QuadPoints", nums(qp...))
 	} else {
 		if cfg.rd != nil {
-			ann.Set("RD", nums(cfg.rd[0], cfg.rd[1], cfg.rd[2], cfg.rd[3]))
+			ann.set("RD", nums(cfg.rd[0], cfg.rd[1], cfg.rd[2], cfg.rd[3]))
 		}
 		if cfg.paragraph {
-			ann.Set("Sy", Name("P"))
+			ann.set("Sy", Name("P"))
 		}
 	}
 	if cfg.color != nil {
-		ann.Set("C", nums(cfg.color...))
+		ann.set("C", nums(cfg.color...))
 	}
 	if cfg.hasOpacity {
-		ann.Set("CA", numObject(cfg.opacity))
+		ann.set("CA", numObject(cfg.opacity))
 	}
 	if cfg.contents != nil {
-		ann.Set("Contents", TextString(*cfg.contents))
+		ann.set("Contents", TextString(*cfg.contents))
 	}
 	if cfg.title != nil {
-		ann.Set("T", TextString(*cfg.title))
+		ann.set("T", TextString(*cfg.title))
 	}
 	if cfg.name != nil {
-		ann.Set("NM", TextString(*cfg.name))
+		ann.set("NM", TextString(*cfg.name))
 	}
 	if !cfg.modified.IsZero() {
-		ann.Set("M", String(pdfDate(cfg.modified.UTC())))
+		ann.set("M", String(pdfDate(cfg.modified.UTC())))
 	}
-	ann.Set("F", Int(cfg.flags))
+	ann.set("F", Int(cfg.flags))
 	if !pageRef.IsZero() {
-		ann.Set("P", pageRef)
+		ann.set("P", pageRef)
 	}
 
 	// The appearance comes from the generator the interpreter uses for annotations without one.
 	in := newInterp(d, context.Background(), device.Base{}, newInterpConfig(nil))
 	probe := NewDict()
 	for _, k := range ann.Keys() {
-		probe.Set(k, ann.Raw(k))
+		probe.set(k, ann.Raw(k))
 	}
 	app, grown := in.markupAppearance(probe, sub, rect)
 	if app == nil {
 		return nil, argErr("the geometry cannot be drawn")
 	}
-	ann.Set("Rect", nums(grown.X0, grown.Y0, grown.X1, grown.Y1))
+	ann.set("Rect", nums(grown.X0, grown.Y0, grown.X1, grown.Y1))
 	// A rectangle written first reads best in a dump; keep it near the front.
 	ordered := NewDict()
 	for _, k := range []string{"Type", "Subtype", "Rect"} {
-		ordered.Set(k, ann.Raw(k))
+		ordered.set(k, ann.Raw(k))
 	}
 	for _, k := range ann.Keys() {
 		if k != "Type" && k != "Subtype" && k != "Rect" {
-			ordered.Set(k, ann.Raw(k))
+			ordered.set(k, ann.Raw(k))
 		}
 	}
 
@@ -304,41 +316,41 @@ func (p *Page) AddMarkup(kind MarkupKind, quads []Quad, opts ...MarkupOption) (*
 		return nil, err
 	}
 	apd := NewDict()
-	apd.Set("N", appRef)
-	if err := ordered.Put("AP", apd); err != nil {
+	apd.set("N", appRef)
+	if err := ordered.Set("AP", apd); err != nil {
 		return nil, err
 	}
 	var popRef Ref
 	if cfg.popup != nil {
 		pop := NewDict()
-		pop.Set("Type", Name("Annot"))
-		pop.Set("Subtype", Name("Popup"))
-		pop.Set("Rect", nums(cfg.popup.Left, cfg.popup.Bottom, cfg.popup.Right, cfg.popup.Top))
-		pop.Set("Parent", annRef)
-		pop.Set("Open", Bool(cfg.popupOpen))
+		pop.set("Type", Name("Annot"))
+		pop.set("Subtype", Name("Popup"))
+		pop.set("Rect", nums(cfg.popup.X0, cfg.popup.Y0, cfg.popup.X1, cfg.popup.Y1))
+		pop.set("Parent", annRef)
+		pop.set("Open", Bool(cfg.popupOpen))
 		if !pageRef.IsZero() {
-			pop.Set("P", pageRef)
+			pop.set("P", pageRef)
 		}
 		if popRef, err = d.AddObject(pop); err != nil {
 			return nil, err
 		}
-		if err := ordered.Put("Popup", popRef); err != nil {
+		if err := ordered.Set("Popup", popRef); err != nil {
 			return nil, err
 		}
 	}
 	arr := p.dict.Array("Annots")
 	if arr == nil {
 		arr = NewArray()
-		if err := p.dict.Put("Annots", arr); err != nil {
+		if err := p.dict.Set("Annots", arr); err != nil {
 			return nil, err
 		}
 		arr = p.dict.Array("Annots")
 	}
-	if err := arr.Add(annRef); err != nil {
+	if err := arr.Append(annRef); err != nil {
 		return nil, err
 	}
 	if !popRef.IsZero() {
-		if err := arr.Add(popRef); err != nil {
+		if err := arr.Append(popRef); err != nil {
 			return nil, err
 		}
 	}

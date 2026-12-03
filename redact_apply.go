@@ -46,7 +46,7 @@ func (ap *redApplier) resources(u *redUnit, base *Dict, prune bool) (*Dict, erro
 			if redIsCategory(k) || k == "Properties" {
 				continue
 			}
-			nd.Set(k, redCopyRaw(base.Raw(k)))
+			nd.set(k, redCopyRaw(base.Raw(k)))
 		}
 	}
 	for ci, cname := range redCategories {
@@ -64,7 +64,7 @@ func (ap *redApplier) resources(u *redUnit, base *Dict, prune bool) (*Dict, erro
 				if ci == redP && prune && !u.painted[k] {
 					// A tiling pattern that nothing kept is painted with: its cell may still hold removed
 					// content, so the entry becomes an empty cell of the same name.
-					if st := sub.Stream(k); st != nil && st.Dict().Int("PatternType", 0) == 1 {
+					if st := sub.Stream(k); st != nil && st.Dict().IntOr("PatternType", 0) == 1 {
 						ref, err := ap.emptyPattern(st)
 						if err != nil {
 							return nil, err
@@ -77,23 +77,23 @@ func (ap *redApplier) resources(u *redUnit, base *Dict, prune bool) (*Dict, erro
 						if st, _ := f.Name("Subtype"); st != "Type3" {
 							// Still selected, never shown: the program is unreachable but the operator stays valid.
 							sf := NewDict()
-							sf.Set("Type", Name("Font"))
-							sf.Set("Subtype", Name("Type1"))
-							sf.Set("BaseFont", Name("Helvetica"))
+							sf.set("Type", Name("Font"))
+							sf.set("Subtype", Name("Type1"))
+							sf.set("BaseFont", Name("Helvetica"))
 							v = sf
 						}
 					}
 				}
-				out.Set(k, v)
+				out.set(k, v)
 			}
 		}
 		if ci == redF {
 			for n, f := range u.fonts {
-				out.Set(n, f)
+				out.set(n, f)
 			}
 		}
 		if out.Len() > 0 || sub != nil {
-			nd.Set(cname, out)
+			nd.set(cname, out)
 		}
 	}
 	if base != nil || len(u.props) > 0 {
@@ -101,15 +101,15 @@ func (ap *redApplier) resources(u *redUnit, base *Dict, prune bool) (*Dict, erro
 		if base != nil {
 			if old := base.Dict("Properties"); old != nil {
 				for _, k := range old.Keys() {
-					pd.Set(k, redCopyRaw(old.Raw(k)))
+					pd.set(k, redCopyRaw(old.Raw(k)))
 				}
 			}
 		}
 		for n, d := range u.props {
-			pd.Set(n, d)
+			pd.set(n, d)
 		}
 		if pd.Len() > 0 || (base != nil && base.Has("Properties")) {
-			nd.Set("Properties", pd)
+			nd.set("Properties", pd)
 		}
 	}
 	// The new objects come last: a form that runs on these resources gets a copy of them as they are.
@@ -117,7 +117,7 @@ func (ap *redApplier) resources(u *redUnit, base *Dict, prune bool) (*Dict, erro
 		xd := nd.Dict("XObject")
 		if xd == nil {
 			xd = NewDict()
-			nd.Set("XObject", xd)
+			nd.set("XObject", xd)
 		}
 		for _, x := range u.newX {
 			var ref Ref
@@ -131,7 +131,7 @@ func (ap *redApplier) resources(u *redUnit, base *Dict, prune bool) (*Dict, erro
 			if err != nil {
 				return nil, err
 			}
-			xd.Set(x.name, ref)
+			xd.set(x.name, ref)
 		}
 	}
 	return nd, nil
@@ -147,7 +147,7 @@ func (ap *redApplier) formCopy(u *redUnit, host *Dict) (Ref, error) {
 		case "Length", "Filter", "DecodeParms", "Resources":
 			continue
 		}
-		nd.Set(k, redCopyRaw(src.Raw(k)))
+		nd.set(k, redCopyRaw(src.Raw(k)))
 	}
 	redMergeInherited(u)
 	var res *Dict
@@ -163,7 +163,7 @@ func (ap *redApplier) formCopy(u *redUnit, host *Dict) (Ref, error) {
 	if err != nil {
 		return Ref{}, err
 	}
-	nd.Set("Resources", res)
+	nd.set("Resources", res)
 	st := NewStream(nd, nil)
 	if err := st.SetData(u.data, true); err != nil {
 		return Ref{}, err
@@ -189,10 +189,10 @@ func (ap *redApplier) page(p *Page, u *redUnit, noPrune bool) error {
 	if err != nil {
 		return err
 	}
-	if err := p.dict.Put("Contents", ref); err != nil {
+	if err := p.dict.Set("Contents", ref); err != nil {
 		return err
 	}
-	return p.dict.Put("Resources", res)
+	return p.dict.Set("Resources", res)
 }
 
 // emptyPattern writes a copy of the tiling pattern src with an empty cell.
@@ -203,9 +203,9 @@ func (ap *redApplier) emptyPattern(src *Stream) (Ref, error) {
 		case "Length", "Filter", "DecodeParms", "Resources":
 			continue
 		}
-		nd.Set(k, redCopyRaw(src.Dict().Raw(k)))
+		nd.set(k, redCopyRaw(src.Dict().Raw(k)))
 	}
-	nd.Set("Resources", NewDict())
+	nd.set("Resources", NewDict())
 	st := NewStream(nd, nil)
 	if err := st.SetData(nil, false); err != nil {
 		return Ref{}, err

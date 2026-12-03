@@ -86,7 +86,7 @@ func FuzzSign(f *testing.F) {
 			return
 		}
 		var out bytes.Buffer
-		res, err := Sign(doc, &out, cred, WithSigningTime(testEpoch), WithRect(onepdf.Rect{Right: 50, Top: 20}))
+		res, err := Sign(doc, &out, cred, WithSigningTime(testEpoch), WithRect(onepdf.Rect{X1: 50, Y1: 20}))
 		if err != nil {
 			if out.Len() != 0 {
 				t.Fatal("a refused signature wrote bytes")

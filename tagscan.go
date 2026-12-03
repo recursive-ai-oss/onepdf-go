@@ -107,17 +107,17 @@ func tagScanInline(p *parser, op *tagOp) bool {
 		vt := lx.Next()
 		switch vt.Kind {
 		case lex.Int:
-			dict.Set(key, Int(vt.Int))
+			dict.set(key, Int(vt.Int))
 		case lex.Real:
-			dict.Set(key, Real(vt.Real))
+			dict.set(key, Real(vt.Real))
 		case lex.Name:
-			dict.Set(key, Name(string(vt.Bytes)))
+			dict.set(key, Name(string(vt.Bytes)))
 		case lex.Keyword:
 			switch string(vt.Bytes) {
 			case "true":
-				dict.Set(key, Bool(true))
+				dict.set(key, Bool(true))
 			case "false":
-				dict.Set(key, Bool(false))
+				dict.set(key, Bool(false))
 			case "ID":
 				goto data
 			}
@@ -127,7 +127,7 @@ func tagScanInline(p *parser, op *tagOp) bool {
 			if err != nil {
 				return false
 			}
-			dict.Set(key, obj)
+			dict.set(key, obj)
 		case lex.EOF:
 			return false
 		}
@@ -165,13 +165,13 @@ data:
 // its colour space is one of the device spaces; any other space (a named
 // resource, an ICC profile) needs the interpreter, so the caller searches for EI.
 func tagInlineLength(dict *Dict) (int, bool) {
-	w, h := dict.Int("Width", 0), dict.Int("Height", 0)
+	w, h := dict.IntOr("Width", 0), dict.IntOr("Height", 0)
 	if w <= 0 || h <= 0 || w > 1<<24 || h > 1<<24 {
 		return 0, false
 	}
 	bpc, n := int64(1), int64(1)
-	if !dict.Bool("ImageMask", false) {
-		bpc = dict.Int("BitsPerComponent", 8)
+	if !dict.BoolOr("ImageMask", false) {
+		bpc = dict.IntOr("BitsPerComponent", 8)
 		cs, ok := dict.Get("ColorSpace").(Name)
 		if !ok {
 			return 0, false

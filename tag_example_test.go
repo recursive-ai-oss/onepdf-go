@@ -74,7 +74,7 @@ func ExampleDocument_RemoveTags() {
 	doc, _ := onepdf.OpenBytes(tagSample(), onepdf.WithEditing())
 	pages, _ := doc.Text(onepdf.WithRetainGlyphs(true))
 	_, _ = doc.Tag(pages, func(onepdf.TagBlockInfo) onepdf.BlockRole { return onepdf.BlockParagraph() })
-	res, err := doc.RemoveTags(onepdf.RemoveTagsOptions{})
+	res, err := doc.RemoveTags()
 	if err != nil {
 		fmt.Println(err)
 		return

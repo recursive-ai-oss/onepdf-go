@@ -89,12 +89,59 @@ var stdMetrics = map[string][2]float64{
 	"Symbol": {1010, -293}, "ZapfDingbats": {820, -143},
 }
 
-// newStdFont builds the standard font that name stands for: the 14 names and
-// the usual aliases (Arial, TimesNewRoman, CourierNew, "Arial,Bold", ...).
-func newStdFont(owner any, name string) (*stdFont, error) {
+// StandardFont is one of the 14 standard fonts of PDF (ISO 32000-2 9.6.2.2), which a
+// viewer supplies and a file need not embed. The zero value is not a font.
+type StandardFont uint8
+
+// The 14 standard fonts.
+const (
+	FontCourier StandardFont = iota + 1
+	FontCourierBold
+	FontCourierOblique
+	FontCourierBoldOblique
+	FontHelvetica
+	FontHelveticaBold
+	FontHelveticaOblique
+	FontHelveticaBoldOblique
+	FontTimesRoman
+	FontTimesBold
+	FontTimesItalic
+	FontTimesBoldItalic
+	FontSymbol
+	FontZapfDingbats
+)
+
+var standardFontNames = [...]string{"", "Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique",
+	"Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique",
+	"Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic", "Symbol", "ZapfDingbats"}
+
+// String returns the font's PostScript name, such as "Helvetica-Bold", or "" for a value that is
+// not one of the 14.
+func (f StandardFont) String() string {
+	if int(f) < len(standardFontNames) {
+		return standardFontNames[f]
+	}
+	return ""
+}
+
+// ParseStandardFont finds the standard font that name stands for: the 14 PostScript names and the
+// usual aliases (Arial, ArialMT, "Arial,Bold", TimesNewRoman, CourierNew, ...). Any other name is
+// ErrArgument.
+func ParseStandardFont(name string) (StandardFont, error) {
 	std := standard14Name(name)
+	for i := 1; i < len(standardFontNames); i++ {
+		if std != "" && standardFontNames[i] == std {
+			return StandardFont(i), nil
+		}
+	}
+	return 0, argErr("%q is not a standard font name", name)
+}
+
+// newStdFont builds the standard font f.
+func newStdFont(owner any, which StandardFont) (*stdFont, error) {
+	std := which.String()
 	if std == "" {
-		return nil, argErr("%q is not a standard font name", name)
+		return nil, argErr("%d is not a standard font", int(which))
 	}
 	f := &stdFont{owner: owner, base: std, widths: fontdata.Core14Face(std)}
 	if f.widths == nil {
@@ -193,11 +240,11 @@ func (f *stdFont) isSpace(code []byte) bool { return len(code) == 1 && code[0] =
 // fontDict is the font dictionary of a standard font.
 func (f *stdFont) fontDict() *Dict {
 	d := NewDict()
-	d.Set("Type", Name("Font"))
-	d.Set("Subtype", Name("Type1"))
-	d.Set("BaseFont", Name(f.base))
+	d.set("Type", Name("Font"))
+	d.set("Subtype", Name("Type1"))
+	d.set("BaseFont", Name(f.base))
 	if f.base != "Symbol" && f.base != "ZapfDingbats" {
-		d.Set("Encoding", Name("WinAnsiEncoding"))
+		d.set("Encoding", Name("WinAnsiEncoding"))
 	}
 	return d
 }

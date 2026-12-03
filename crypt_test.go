@@ -259,7 +259,7 @@ func TestDecryptRoundTrip(t *testing.T) {
 					t.Errorf("content stream %q, %v", raw, err)
 				}
 				info5, _ := doc.Object(5)
-				if title, _ := info5.(*Dict).String("Title"); title != "Hidden title" {
+				if title, _ := info5.(*Dict).Text("Title"); title != "Hidden title" {
 					t.Errorf("title %q", title)
 				}
 				meta, _ := doc.Object(6)

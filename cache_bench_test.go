@@ -41,7 +41,7 @@ func BenchmarkObjectsRandom(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	if o, _ := d.Object(10 + 777); o == nil || o.(*Dict).Int("N", 0) != 10+777 {
+	if o, _ := d.Object(10 + 777); o == nil || o.(*Dict).IntOr("N", 0) != 10+777 {
 		b.Fatal("wrong object")
 	}
 	b.ReportAllocs()

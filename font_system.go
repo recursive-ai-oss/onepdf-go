@@ -8,37 +8,38 @@ import (
 	"runtime"
 	"strconv"
 	"sync"
-	"sync/atomic"
 )
 
 // Installed fonts are never read unless the caller asks: output must not
-// depend on the machine it was made on. UseSystemFonts turns the lookup on
-// for the process; SystemFontProvider gives it as a provider for one document.
-
-var systemFontsOn atomic.Bool
+// depend on the machine it was made on. WithSystemFonts turns the lookup on
+// for one document; SystemFontProvider gives it as a provider.
 
 var (
 	systemOnce     sync.Once
 	systemProvider *systemFonts
 )
 
-// UseSystemFonts turns the use of installed fonts on or off for every font
-// the library draws or embeds a stand-in for. It is off by default.
+// WithSystemFonts lets the document use installed fonts for every font it
+// draws or embeds a stand-in for. It is off by default: without it the output
+// does not depend on the machine it was made on.
 //
-// When on, [DefaultFontProvider] asks installed fonts in three steps: a close
-// match by name, then the registered providers, then a generic installed
-// family chosen by the descriptor flags (serif, fixed pitch, symbolic, CJK
-// collection). The fonts are found in the platform's font directories and in
-// those listed in the ONEPDF_FONT_DIRS environment variable (a path list);
-// the library reads them and nothing else, never fetches, and lists them once
-// per process.
-func UseSystemFonts(on bool) { systemFontsOn.Store(on) }
+// When on, the document asks installed fonts in three steps: a close match by
+// name, then its own provider (Document.SetFontProvider) and the registered
+// providers, then a generic installed family chosen by the descriptor flags
+// (serif, fixed pitch, symbolic, CJK collection). The fonts are found in the
+// platform's font directories and in those listed in the ONEPDF_FONT_DIRS
+// environment variable (a path list); the library reads them and nothing
+// else, never fetches, and lists them once per process. It affects Open and
+// its variants; Save and NewDocumentWriter ignore it.
+func WithSystemFonts() Option {
+	return optionFunc(func(c *config) { c.systemFonts = true })
+}
 
-// SystemFontsEnabled reports the setting of [UseSystemFonts].
-func SystemFontsEnabled() bool { return systemFontsOn.Load() }
+// SystemFonts reports whether the document was opened with WithSystemFonts.
+func (d *Document) SystemFonts() bool { return d != nil && d.cfg.systemFonts }
 
 // SystemFontProvider returns a provider over installed fonts, whatever
-// [UseSystemFonts] says. With no directories it reads the platform's font
+// the document says. With no directories it reads the platform's font
 // directories and ONEPDF_FONT_DIRS; with directories, only those. The
 // directories are listed on the first request, up to 8 levels deep and
 // 50,000 files; only the name tables are read for the listing, and a program

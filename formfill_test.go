@@ -84,14 +84,14 @@ func TestFormFillText(t *testing.T) {
 	if v, _ := form.Find("code").Value(); v != "old" {
 		t.Fatalf("a refused call changed the value to %q", v)
 	}
-	if err := form.SetValue("code", "a\U0001F600b\U0001F600c", FillTruncate()); err != nil {
+	if err := form.SetValue("code", "a\U0001F600b\U0001F600c", WithFillTruncate()); err != nil {
 		t.Fatal(err)
 	}
 	d2, f2 := reopenSaved(t, doc)
 	if v, _ := f2.Find("code").Value(); v != "a\U0001F600b\U0001F600" {
 		t.Fatalf("value %q", v)
 	}
-	w := f2.Find("code").Widgets[0]
+	w := f2.Find("code").widgets[0]
 	st, ok := w.Dict("AP").Get("N").(*Stream)
 	if !ok {
 		t.Fatal("no appearance stream")
@@ -152,10 +152,10 @@ func TestFormFillButtonsAndChoices(t *testing.T) {
 		t.Fatalf("agree = %q", v)
 	}
 	size := f2.Find("size")
-	if as, _ := size.Widgets[0].Name("AS"); as != "Off" {
+	if as, _ := size.widgets[0].Name("AS"); as != "Off" {
 		t.Fatalf("first radio widget is %q, want Off", as)
 	}
-	if as, _ := size.Widgets[1].Name("AS"); as != "M" {
+	if as, _ := size.widgets[1].Name("AS"); as != "M" {
 		t.Fatalf("second radio widget is %q, want M", as)
 	}
 	if v, _ := f2.Find("country").Value(); v != "DK" {
@@ -194,7 +194,7 @@ func TestFormNeedAppearances(t *testing.T) {
 
 func TestFormResetAndRename(t *testing.T) {
 	doc, form := openFormDoc(t, formPDF(false))
-	if err := form.Find("code").Dict.Put("DV", TextString("dflt")); err != nil {
+	if err := form.Find("code").dict.Set("DV", TextString("dflt")); err != nil {
 		t.Fatal(err)
 	}
 	form = doc.Form()
@@ -252,8 +252,8 @@ func TestFormStyle(t *testing.T) {
 		wantFormReason(t, err, FormWrongType)
 	}
 	_, f2 := reopenSaved(t, doc)
-	w := f2.Find("code").Widgets[0]
-	da, _ := f2.Find("code").Dict.String("DA")
+	w := f2.Find("code").widgets[0]
+	da, _ := f2.Find("code").dict.Text("DA")
 	if string(da) != "/Helv 14 Tf 0 g" {
 		t.Fatalf("DA %q", da)
 	}
@@ -287,10 +287,10 @@ func TestFormFlatten(t *testing.T) {
 	if err := form.SetValue("code", "ab"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := doc.Flatten(FlattenVisibility(AnnotationsNone)); !errors.Is(err, ErrArgument) {
+	if _, err := doc.Flatten(WithFlattenVisibility(AnnotationsNone)); !errors.Is(err, ErrArgument) {
 		t.Fatalf("visibility none: %v", err)
 	}
-	if _, err := doc.Flatten(FlattenFieldNames("nobody")); err == nil {
+	if _, err := doc.Flatten(WithFlattenFieldNames("nobody")); err == nil {
 		t.Fatal("unknown name accepted")
 	} else {
 		wantFormReason(t, err, FormUnknownField)

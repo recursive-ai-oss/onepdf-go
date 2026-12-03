@@ -157,28 +157,28 @@ func (w *DocumentWriter) finishLabels(cat *Dict) {
 	}
 	nums := NewArray()
 	if w.labels[0].first > 0 {
-		nums.Append(Int(0))
+		nums.push(Int(0))
 		d := NewDict()
-		d.Set("S", Name("D"))
-		nums.Append(d)
+		d.set("S", Name("D"))
+		nums.push(d)
 	}
 	for _, r := range w.labels {
-		nums.Append(Int(r.first))
+		nums.push(Int(r.first))
 		d := NewDict()
 		if r.style != LabelNone {
-			d.Set("S", Name(string(rune(r.style))))
+			d.set("S", Name(string(rune(r.style))))
 		}
 		if r.prefix != "" {
-			d.Set("P", TextString(r.prefix))
+			d.set("P", TextString(r.prefix))
 		}
 		if r.start != 1 {
-			d.Set("St", Int(r.start))
+			d.set("St", Int(r.start))
 		}
-		nums.Append(d)
+		nums.push(d)
 	}
 	pl := NewDict()
-	pl.Set("Nums", nums)
-	cat.Set("PageLabels", pl)
+	pl.set("Nums", nums)
+	cat.set("PageLabels", pl)
 }
 
 func (w *DocumentWriter) finishDests(cat *Dict) error {
@@ -189,22 +189,22 @@ func (w *DocumentWriter) finishDests(cat *Dict) error {
 	sort.Slice(ds, func(i, j int) bool { return ds[i].name < ds[j].name })
 	names := NewArray()
 	for _, d := range ds {
-		names.Append(String(d.name))
+		names.push(String(d.name))
 		arr := w.destArray(d.page, d.top)
 		if d.elem != nil {
 			v := NewDict()
-			v.Set("D", arr)
-			v.Set("SE", d.elem.ref)
-			names.Append(v)
+			v.set("D", arr)
+			v.set("SE", d.elem.ref)
+			names.push(v)
 		} else {
-			names.Append(arr)
+			names.push(arr)
 		}
 	}
 	dd := NewDict()
-	dd.Set("Names", names)
+	dd.set("Names", names)
 	nm := NewDict()
-	nm.Set("Dests", dd)
-	cat.Set("Names", nm)
+	nm.set("Dests", dd)
+	cat.set("Names", nm)
 	return nil
 }
 
@@ -269,53 +269,53 @@ func (w *DocumentWriter) finishOutline(cat *Dict) error {
 	}
 	for i, b := range w.outline {
 		d := NewDict()
-		d.Set("Title", TextString(b.title))
+		d.set("Title", TextString(b.title))
 		if parent[i] < 0 {
-			d.Set("Parent", root)
+			d.set("Parent", root)
 		} else {
-			d.Set("Parent", refs[parent[i]])
+			d.set("Parent", refs[parent[i]])
 		}
 		if prev[i] >= 0 {
-			d.Set("Prev", ref(prev[i]))
+			d.set("Prev", ref(prev[i]))
 		}
 		if next[i] >= 0 {
-			d.Set("Next", ref(next[i]))
+			d.set("Next", ref(next[i]))
 		}
 		if first[i] >= 0 {
-			d.Set("First", ref(first[i]))
-			d.Set("Last", ref(last[i]))
-			d.Set("Count", Int(desc[i]))
+			d.set("First", ref(first[i]))
+			d.set("Last", ref(last[i]))
+			d.set("Count", Int(desc[i]))
 		}
-		d.Set("Dest", w.destArray(b.page, b.top))
+		d.set("Dest", w.destArray(b.page, b.top))
 		if b.elem != nil {
-			d.Set("SE", b.elem.ref)
+			d.set("SE", b.elem.ref)
 		}
 		if err := w.writeObject(refs[i], d); err != nil {
 			return err
 		}
 	}
 	rd := NewDict()
-	rd.Set("Type", Name("Outlines"))
-	rd.Set("First", ref(rootFirst))
-	rd.Set("Last", ref(rootLast))
+	rd.set("Type", Name("Outlines"))
+	rd.set("First", ref(rootFirst))
+	rd.set("Last", ref(rootLast))
 	total := 0
 	for i := range w.outline {
 		if parent[i] < 0 {
 			total += 1 + desc[i]
 		}
 	}
-	rd.Set("Count", Int(total))
+	rd.set("Count", Int(total))
 	if err := w.writeObject(root, rd); err != nil {
 		return err
 	}
-	cat.Set("Outlines", root)
+	cat.set("Outlines", root)
 	return nil
 }
 
 // ---- tagged structure -----------------------------------------------------------------------------------
 
-// StructureOptions are the optional entries of a structure element. Empty
-// fields are left out.
+// StructureOptions are the optional entries of a structure element. The zero value is
+// valid and adds none: empty fields are left out.
 type StructureOptions struct {
 	// ID is the element's /ID, unique in the document.
 	ID string
@@ -335,9 +335,9 @@ type StructureOptions struct {
 
 func structAttrs(owner string, kv ...any) *Dict {
 	d := NewDict()
-	d.Set("O", Name(owner))
+	d.set("O", Name(owner))
 	for i := 0; i+1 < len(kv); i += 2 {
-		d.Set(kv[i].(string), kv[i+1].(Object))
+		d.set(kv[i].(string), kv[i+1].(Object))
 	}
 	return d
 }
@@ -365,10 +365,10 @@ func ListAttributes(numbering string) *Dict {
 
 func spans(d *Dict, col, row int) {
 	if col > 1 {
-		d.Set("ColSpan", Int(col))
+		d.set("ColSpan", Int(col))
 	}
 	if row > 1 {
-		d.Set("RowSpan", Int(row))
+		d.set("RowSpan", Int(row))
 	}
 }
 
@@ -452,7 +452,7 @@ func (w *DocumentWriter) beginStruct(parent *StructNode, typ string, o Structure
 		return nil, argErr("a structure element needs a type")
 	}
 	if parent != nil && parent.ended {
-		return nil, editErr("the parent element has ended")
+		return nil, builderErr("the parent element has ended")
 	}
 	if err := w.structStart(); err != nil {
 		return nil, err
@@ -487,7 +487,7 @@ func (w *DocumentWriter) EndStructureElement() error {
 	}
 	n := len(w.structW.stack)
 	if n == 0 {
-		return editErr("EndStructureElement without an open element")
+		return builderErr("EndStructureElement without an open element")
 	}
 	e := w.structW.stack[n-1]
 	w.structW.stack = w.structW.stack[:n-1]
@@ -504,7 +504,7 @@ func (w *DocumentWriter) EndStructureElementFor(e *StructNode) error {
 		return argErr("the structure element belongs to another writer")
 	}
 	if e.ended {
-		return editErr("the structure element has already ended")
+		return builderErr("the structure element has already ended")
 	}
 	for i, x := range w.structW.stack {
 		if x == e {
@@ -519,19 +519,19 @@ func (w *DocumentWriter) writeStruct(e *StructNode) error {
 	e.ended = true
 	w.structW.openCount--
 	d := NewDict()
-	d.Set("Type", Name("StructElem"))
-	d.Set("S", Name(e.typ))
+	d.set("Type", Name("StructElem"))
+	d.set("S", Name(e.typ))
 	if e.parent != nil {
-		d.Set("P", e.parent.ref)
+		d.set("P", e.parent.ref)
 	} else {
-		d.Set("P", w.structW.root)
+		d.set("P", w.structW.root)
 	}
 	if !e.pg.IsZero() {
-		d.Set("Pg", e.pg)
+		d.set("Pg", e.pg)
 	}
 	set := func(k, v string) {
 		if v != "" {
-			d.Set(k, TextString(v))
+			d.set(k, TextString(v))
 		}
 	}
 	set("ID", e.opts.ID)
@@ -541,18 +541,18 @@ func (w *DocumentWriter) writeStruct(e *StructNode) error {
 	set("Lang", e.opts.Lang)
 	set("E", e.opts.Expansion)
 	if e.opts.Attributes != nil {
-		d.Set("A", e.opts.Attributes)
+		d.set("A", e.opts.Attributes)
 	}
 	switch len(e.kids) {
 	case 0:
 	case 1:
-		d.Set("K", e.kids[0])
+		d.set("K", e.kids[0])
 	default:
 		k := NewArray()
 		for _, c := range e.kids {
-			k.Append(c)
+			k.push(c)
 		}
-		d.Set("K", k)
+		d.set("K", k)
 	}
 	return w.writeObject(e.ref, d)
 }
@@ -588,7 +588,7 @@ func (p *StreamPage) BeginTaggedContent(e *StructNode, tag string) (int, error) 
 		return 0, argErr("the structure element belongs to another writer")
 	}
 	if e.ended {
-		return 0, editErr("the structure element has ended")
+		return 0, builderErr("the structure element has ended")
 	}
 	if tag == "" {
 		tag = e.typ
@@ -599,7 +599,7 @@ func (p *StreamPage) BeginTaggedContent(e *StructNode, tag string) (int, error) 
 	}
 	arr := p.w.parent[p.spKey].(*Array)
 	mcid := arr.Len()
-	arr.Append(e.ref)
+	arr.push(e.ref)
 	p.hasPg = true
 	if e.pg.IsZero() {
 		e.pg = p.ref
@@ -608,9 +608,9 @@ func (p *StreamPage) BeginTaggedContent(e *StructNode, tag string) (int, error) 
 		e.kids = append(e.kids, Int(mcid))
 	} else {
 		m := NewDict()
-		m.Set("Type", Name("MCR"))
-		m.Set("Pg", p.ref)
-		m.Set("MCID", Int(mcid))
+		m.set("Type", Name("MCR"))
+		m.set("Pg", p.ref)
+		m.set("MCID", Int(mcid))
 		e.kids = append(e.kids, m)
 	}
 	p.BeginMarkedContentID(tag, mcid)
@@ -622,42 +622,42 @@ func (w *DocumentWriter) finishStructure(cat *Dict) error {
 		return nil
 	}
 	root := NewDict()
-	root.Set("Type", Name("StructTreeRoot"))
+	root.set("Type", Name("StructTreeRoot"))
 	switch len(w.structW.top) {
 	case 0:
 	case 1:
-		root.Set("K", w.structW.top[0])
+		root.set("K", w.structW.top[0])
 	default:
 		k := NewArray()
 		for _, c := range w.structW.top {
-			k.Append(c)
+			k.push(c)
 		}
-		root.Set("K", k)
+		root.set("K", k)
 	}
 	keys := append([]int(nil), w.spOrder...)
 	sort.Ints(keys)
 	nums := NewArray()
 	for _, k := range keys {
-		nums.Append(Int(k))
-		nums.Append(w.parent[k])
+		nums.push(Int(k))
+		nums.push(w.parent[k])
 	}
 	pt := NewDict()
-	pt.Set("Nums", nums)
-	root.Set("ParentTree", pt)
-	root.Set("ParentTreeNextKey", Int(w.nextSP))
+	pt.set("Nums", nums)
+	root.set("ParentTree", pt)
+	root.set("ParentTreeNextKey", Int(w.nextSP))
 	if len(w.roleMap) > 0 {
 		rm := NewDict()
 		for _, p := range w.roleMap {
-			rm.Set(p[0], Name(p[1]))
+			rm.set(p[0], Name(p[1]))
 		}
-		root.Set("RoleMap", rm)
+		root.set("RoleMap", rm)
 	}
 	if err := w.writeObject(w.structW.root, root); err != nil {
 		return err
 	}
-	cat.Set("StructTreeRoot", w.structW.root)
+	cat.set("StructTreeRoot", w.structW.root)
 	mi := NewDict()
-	mi.Set("Marked", Bool(true))
-	cat.Set("MarkInfo", mi)
+	mi.set("Marked", Bool(true))
+	cat.set("MarkInfo", mi)
 	return nil
 }

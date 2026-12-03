@@ -9,7 +9,7 @@ import (
 // BenchmarkBuilderText draws a text-heavy page: wrapping and showing a paragraph box.
 func BenchmarkBuilderText(b *testing.B) {
 	d := newCreateDoc(b, 1)
-	f, _ := d.AddStandardFont("Helvetica")
+	f, _ := d.AddStandardFont(FontHelvetica)
 	para := "The quick brown fox jumps over the lazy dog, and then the dog wakes up and chases it across the field. "
 	var text string
 	for i := 0; i < 20; i++ {
@@ -55,8 +55,8 @@ func BenchmarkBuilderPaths(b *testing.B) {
 // BenchmarkWriterPages streams a hundred pages of text to a discarding output.
 func BenchmarkWriterPages(b *testing.B) {
 	page := func(w io.Writer) int64 {
-		dw := NewDocumentWriter(w, WithWriterDocumentID(bytes.Repeat([]byte{1}, 16)))
-		f, _ := dw.AddStandardFont("Times-Roman")
+		dw := NewDocumentWriter(w, WithDocumentID(bytes.Repeat([]byte{1}, 16)))
+		f, _ := dw.AddStandardFont(FontTimesRoman)
 		for i := 0; i < 100; i++ {
 			p, err := dw.BeginPage(612, 792, 0)
 			if err != nil {
@@ -79,7 +79,7 @@ func BenchmarkWriterPages(b *testing.B) {
 	if n := page(&buf); n < 10000 || int64(buf.Len()) != n {
 		b.Fatalf("wrote %d bytes, buffer %d", n, buf.Len())
 	}
-	if d, err := OpenBytes(buf.Bytes()); err != nil || d.NumPages() != 100 {
+	if d, err := OpenBytes(buf.Bytes()); err != nil || d.numPages() != 100 {
 		b.Fatalf("the output does not read back: %v", err)
 	}
 	b.ReportAllocs()

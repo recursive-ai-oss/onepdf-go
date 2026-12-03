@@ -4,6 +4,8 @@ import (
 	"math"
 	"strings"
 	"unicode/utf16"
+
+	"recursiveai.org/go/onepdf/device"
 )
 
 // TextRenderMode says how glyphs are painted (ISO 32000-2 9.3.6).
@@ -113,7 +115,7 @@ func (b *ContentBuilder) SetTextRenderMode(m TextRenderMode) {
 // needFont checks that a font is set.
 func (b *ContentBuilder) needFont() bool {
 	if b.ts.font == nil {
-		return b.fail(editErr("no font is set: call SetFont first"))
+		return b.fail(builderErr("no font is set: call SetFont first"))
 	}
 	return true
 }
@@ -171,17 +173,17 @@ func (b *ContentBuilder) MeasureText(text string) float64 {
 // skipped. A character the font cannot show is replaced and noted in the
 // document's diagnostics.
 func (b *ContentBuilder) DrawText(text string, x, y float64) {
-	b.DrawTextMatrix(text, 1, 0, 0, 1, x, y)
+	b.DrawTextMatrix(text, device.Matrix{A: 1, D: 1, E: x, F: y})
 }
 
-// DrawTextMatrix is DrawText with a full text matrix [a b c d e f], which
-// scales, rotates and skews the text as well as placing it.
-func (b *ContentBuilder) DrawTextMatrix(text string, a, bb, c, d, e, f float64) {
-	if !b.okNums(a, bb, c, d, e, f) || !b.needFont() {
+// DrawTextMatrix is DrawText with a full text matrix m, which scales, rotates
+// and skews the text as well as placing it.
+func (b *ContentBuilder) DrawTextMatrix(text string, m device.Matrix) {
+	if !b.okNums(m.A, m.B, m.C, m.D, m.E, m.F) || !b.needFont() {
 		return
 	}
 	codes, _ := b.encodeText(text)
-	b.showLine(codes, a, bb, c, d, e, f)
+	b.showLine(codes, m.A, m.B, m.C, m.D, m.E, m.F)
 }
 
 // showLine writes one text object that shows codes at the matrix.

@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"recursiveai.org/go/onepdf"
+	"recursiveai.org/go/onepdf/device"
 )
 
 // PDFOption configures [Document.WritePDF] and [NewPDFTarget].
@@ -117,7 +118,7 @@ type RasterImage struct {
 // writer's.
 //
 // The output is the same bytes for the same document and options. The writer
-// derives its document ID from the content unless onepdf.WithWriterDocumentID
+// derives its document ID from the content unless onepdf.WithDocumentID
 // is passed through [WithWriterOptions].
 func (d *Document) WritePDF(out io.Writer, opts ...PDFOption) ([]Diagnostic, error) {
 	return d.WritePDFContext(context.Background(), out, opts...)
@@ -291,7 +292,7 @@ func (t *PDFTarget) BeginPage(p PageInfo) Canvas {
 	if ox != 0 || oy != 0 {
 		// Everything is drawn relative to the trim box.
 		sp.Save()
-		sp.Transform(1, 0, 0, 1, ox, oy)
+		sp.Transform(device.Matrix{A: 1, D: 1, E: ox, F: oy})
 	}
 	return t.canvas
 }
@@ -362,7 +363,7 @@ func (c *formCanvas) Restore() { c.b.Restore() }
 func (c *formCanvas) Concat(m Matrix) {
 	flip := Matrix{1, 0, 0, -1, 0, c.h}
 	n := flip.Mul(m).Mul(flip)
-	c.b.Transform(n.A, n.B, n.C, n.D, n.E, n.F)
+	c.b.Transform(device.Matrix{A: n.A, B: n.B, C: n.C, D: n.D, E: n.E, F: n.F})
 }
 
 // Deferred implements [DeferredCanvas]: the box shows a form that is filled
@@ -370,7 +371,7 @@ func (c *formCanvas) Concat(m Matrix) {
 func (c *pdfCanvas) Deferred(key string, r Rect, paint func(cv Canvas, total int, sections []int)) {
 	df := c.t.forms[key]
 	if df == nil {
-		form, err := c.t.w.ReserveForm(onepdf.Rect{Left: 0, Bottom: 0, Right: r.W, Top: r.H})
+		form, err := c.t.w.ReserveForm(onepdf.Rect{X1: r.W, Y1: r.H})
 		if err != nil {
 			c.t.fail(err)
 			return
@@ -384,7 +385,7 @@ func (c *pdfCanvas) Deferred(key string, r Rect, paint func(cv Canvas, total int
 	}
 	c.ensure()
 	c.p.Save()
-	c.p.Transform(1, 0, 0, 1, r.X, c.y(r.Y+r.H))
+	c.p.Transform(device.Matrix{A: 1, D: 1, E: r.X, F: c.y(r.Y + r.H)})
 	c.p.DrawForm(df.form)
 	c.p.Restore()
 }
@@ -427,7 +428,11 @@ func (t *PDFTarget) font(f *FontFace) (onepdf.CreatedFont, error) {
 		return cf, nil
 	}
 	if f.Standard != "" {
-		cf, err := t.w.AddStandardFont(f.Standard)
+		sf, err := onepdf.ParseStandardFont(f.Standard)
+		if err != nil {
+			return nil, err
+		}
+		cf, err := t.w.AddStandardFont(sf)
 		if err != nil {
 			return nil, err
 		}
@@ -708,7 +713,7 @@ func (c *pdfCanvas) FillRect(r Rect, col Color) {
 	c.ensure()
 	c.fillColor(col)
 	c.rect(r)
-	c.p.Fill()
+	c.p.Fill(device.NonZero)
 }
 
 // FillRoundedRect implements [Canvas].
@@ -716,7 +721,7 @@ func (c *pdfCanvas) FillRoundedRect(r Rect, rad float64, col Color) {
 	c.ensure()
 	c.fillColor(col)
 	c.roundedPath(r, rad)
-	c.p.Fill()
+	c.p.Fill(device.NonZero)
 }
 
 // StrokeRoundedRect implements [Canvas].
@@ -752,7 +757,7 @@ func (c *pdfCanvas) FillGradient(r Rect, rad float64, g *Gradient) {
 	}
 	var pg *onepdf.Gradient
 	var err error
-	ext := onepdf.GradientExtend(true, true)
+	ext := onepdf.WithGradientExtend(true, true)
 	x0, y0, x1, y1 := g.Axis(r.W, r.H)
 	if g.Kind == GradientRadial {
 		px, py := r.X+x0, r.Y+y0
@@ -767,7 +772,7 @@ func (c *pdfCanvas) FillGradient(r Rect, rad float64, g *Gradient) {
 	c.ensure()
 	c.p.Save()
 	c.roundedPath(r, rad)
-	c.p.Clip()
+	c.p.Clip(device.NonZero)
 	c.p.PaintGradient(pg)
 	c.p.Restore()
 }
@@ -796,13 +801,13 @@ func (c *pdfCanvas) DrawPath(p *Path, s *PathStyle) {
 	c.pathOps(p)
 	switch {
 	case s.Fill != nil && s.Stroke != nil && s.EvenOdd:
-		c.p.FillStrokeEvenOdd()
+		c.p.FillStroke(device.EvenOdd)
 	case s.Fill != nil && s.Stroke != nil:
-		c.p.FillStroke()
+		c.p.FillStroke(device.NonZero)
 	case s.Fill != nil && s.EvenOdd:
-		c.p.FillEvenOdd()
+		c.p.Fill(device.EvenOdd)
 	case s.Fill != nil:
-		c.p.Fill()
+		c.p.Fill(device.NonZero)
 	default:
 		c.p.Stroke()
 	}
@@ -835,9 +840,9 @@ func (c *pdfCanvas) ClipPath(p *Path, evenOdd bool) {
 	c.closeContent()
 	c.pathOps(p)
 	if evenOdd {
-		c.p.ClipEvenOdd()
+		c.p.Clip(device.EvenOdd)
 	} else {
-		c.p.Clip()
+		c.p.Clip(device.NonZero)
 	}
 }
 
@@ -893,21 +898,21 @@ func (c *pdfCanvas) Concat(m Matrix) {
 	c.closeContent()
 	flip := Matrix{1, 0, 0, -1, 0, c.h}
 	n := flip.Mul(m).Mul(flip)
-	c.p.Transform(n.A, n.B, n.C, n.D, n.E, n.F)
+	c.p.Transform(device.Matrix{A: n.A, B: n.B, C: n.C, D: n.D, E: n.E, F: n.F})
 }
 
 // ClipRect implements [Canvas].
 func (c *pdfCanvas) ClipRect(r Rect) {
 	c.closeContent()
 	c.rect(r)
-	c.p.Clip()
+	c.p.Clip(device.NonZero)
 }
 
 // ClipRoundedRect implements [Canvas].
 func (c *pdfCanvas) ClipRoundedRect(r Rect, rad float64) {
 	c.closeContent()
 	c.roundedPath(r, rad)
-	c.p.Clip()
+	c.p.Clip(device.NonZero)
 }
 
 // SetOpacity implements [Canvas].
@@ -1075,7 +1080,7 @@ func (t *PDFTarget) printPage(p PageInfo, pr *Print) (sp *onepdf.StreamPage, ox,
 	ox, oy = slug.Left+bleed.Left, slug.Bottom+bleed.Bottom
 	box := func(r *onepdf.Rect, set func(onepdf.Rect) error) {
 		if r != nil && err == nil {
-			err = set(onepdf.Rect{Left: r.Left + ox, Bottom: r.Bottom + oy, Right: r.Right + ox, Top: r.Top + oy})
+			err = set(onepdf.Rect{X0: r.X0 + ox, Y0: r.Y0 + oy, X1: r.X1 + ox, Y1: r.Y1 + oy})
 		}
 	}
 	box(pr.CropBox, sp.SetCropBox)

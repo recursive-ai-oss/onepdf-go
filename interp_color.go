@@ -196,14 +196,14 @@ func (in *interp) extGState(s *stream, name string) {
 		st.Flatness = v
 	}
 	if d.Has("OP") {
-		v := d.Bool("OP", false)
+		v := d.BoolOr("OP", false)
 		st.StrokeOverprint = v
 		if !d.Has("op") {
 			st.FillOverprint = v
 		}
 	}
 	if d.Has("op") {
-		st.FillOverprint = d.Bool("op", false)
+		st.FillOverprint = d.BoolOr("op", false)
 	}
 	if v, ok := num("OPM"); ok {
 		st.OverprintMode = int(v)
@@ -248,10 +248,10 @@ func (in *interp) extGState(s *stream, name string) {
 		st.FillAlpha = clampF(v, 0, 1)
 	}
 	if d.Has("AIS") {
-		st.AlphaIsShape = d.Bool("AIS", false)
+		st.AlphaIsShape = d.BoolOr("AIS", false)
 	}
 	if d.Has("TK") {
-		st.TextKnockout = d.Bool("TK", true)
+		st.TextKnockout = d.BoolOr("TK", true)
 	}
 }
 

@@ -82,12 +82,12 @@ func (c *pageopsCopier) importOutlines() error {
 	droot := cat.Dict("Outlines")
 	if droot == nil {
 		nd := NewDict()
-		nd.Set("Type", Name("Outlines"))
+		nd.set("Type", Name("Outlines"))
 		r, err := c.dst.AddObject(nd)
 		if err != nil {
 			return err
 		}
-		if err := cat.Put("Outlines", r); err != nil {
+		if err := cat.Set("Outlines", r); err != nil {
 			return err
 		}
 		droot = cat.Dict("Outlines")
@@ -116,7 +116,7 @@ func (c *pageopsCopier) importOutlines() error {
 			k := kk[f.k]
 			f.k++
 			total++
-			if nodes[k].d.Int("Count", 0) > 0 {
+			if nodes[k].d.IntOr("Count", 0) > 0 {
 				st = append(st, fr{k, 0})
 			}
 		}
@@ -146,7 +146,7 @@ func (c *pageopsCopier) importOutlines() error {
 					return err
 				}
 				if nv, ok := c.fixDest(cv); ok {
-					d.Set("Dest", nv)
+					d.set("Dest", nv)
 				}
 			} else if a := n.d.Dict("A"); a != nil {
 				ad, err := c.dict(a, 1, nil)
@@ -154,8 +154,8 @@ func (c *pageopsCopier) importOutlines() error {
 					return err
 				}
 				if nv, ok := c.fixDest(ad.Raw("D")); ok {
-					ad.Set("D", nv)
-					d.Set("A", ad)
+					ad.set("D", nv)
+					d.set("A", ad)
 				}
 			}
 		}
@@ -171,26 +171,26 @@ func (c *pageopsCopier) importOutlines() error {
 				}
 			}
 		}
-		d.Set("Parent", parentRef)
+		d.set("Parent", parentRef)
 		for p, s := range siblings {
 			if s != i {
 				continue
 			}
 			if p > 0 {
-				d.Set("Prev", nodes[siblings[p-1]].ref)
+				d.set("Prev", nodes[siblings[p-1]].ref)
 			}
 			if p+1 < len(siblings) {
-				d.Set("Next", nodes[siblings[p+1]].ref)
+				d.set("Next", nodes[siblings[p+1]].ref)
 			}
 		}
 		if kk := keptKids(i); len(kk) > 0 {
-			d.Set("First", nodes[kk[0]].ref)
-			d.Set("Last", nodes[kk[len(kk)-1]].ref)
+			d.set("First", nodes[kk[0]].ref)
+			d.set("Last", nodes[kk[len(kk)-1]].ref)
 			cnt := visible(i)
-			if n.d.Int("Count", 0) < 0 {
+			if n.d.IntOr("Count", 0) < 0 {
 				cnt = -cnt
 			}
-			d.Set("Count", Int(cnt))
+			d.set("Count", Int(cnt))
 		}
 		if err := c.dst.SetObject(n.ref.Number, d); err != nil {
 			return err
@@ -206,31 +206,31 @@ func (c *pageopsCopier) importOutlines() error {
 	var added int64
 	for _, t := range newTop {
 		added++
-		if nodes[t].d.Int("Count", 0) > 0 {
+		if nodes[t].d.IntOr("Count", 0) > 0 {
 			added += visible(t)
 		}
 	}
 	if last := droot.Dict("Last"); last != nil && !last.Ref().IsZero() {
-		if err := last.Put("Next", firstNew); err != nil {
+		if err := last.Set("Next", firstNew); err != nil {
 			return err
 		}
 		fnode, _ := c.dst.Object(firstNew.Number)
 		if fd, ok := fnode.(*Dict); ok {
-			if err := fd.Put("Prev", last.Ref()); err != nil {
+			if err := fd.Set("Prev", last.Ref()); err != nil {
 				return err
 			}
 		}
-	} else if err := droot.Put("First", firstNew); err != nil {
+	} else if err := droot.Set("First", firstNew); err != nil {
 		return err
 	}
-	if err := droot.Put("Last", lastNew); err != nil {
+	if err := droot.Set("Last", lastNew); err != nil {
 		return err
 	}
-	old := droot.Int("Count", 0)
+	old := droot.IntOr("Count", 0)
 	if old < 0 {
 		old = -old
 	}
-	return droot.Put("Count", Int(old+added))
+	return droot.Set("Count", Int(old+added))
 }
 
 // outlineTargetImported says whether an outline item's destination or go-to action leads to an imported page.

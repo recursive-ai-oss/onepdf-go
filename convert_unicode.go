@@ -48,7 +48,7 @@ func (cv *converter) makeToUnicode(f *Dict) int {
 	}
 	first, last := 0, 255
 	if w := f.Array("Widths"); w != nil {
-		first = int(f.Int("FirstChar", 0))
+		first = int(f.IntOr("FirstChar", 0))
 		last = first + w.Len() - 1
 	}
 	pua := map[string]rune{}
@@ -110,7 +110,7 @@ func (cv *converter) makeToUnicode(f *Dict) int {
 	if err := s.SetData(cm.Bytes(), true); err != nil {
 		return 0
 	}
-	if err := f.Put("ToUnicode", s); err != nil {
+	if err := f.Set("ToUnicode", s); err != nil {
 		return 0
 	}
 	if private > 0 {
@@ -191,7 +191,7 @@ func (cv *converter) makeToUnicodeCID(f *Dict) int {
 	if err := s.SetData(fontToUnicodeCMap(gids, text), true); err != nil {
 		return 0
 	}
-	if f.Put("ToUnicode", s) != nil {
+	if f.Set("ToUnicode", s) != nil {
 		return 0
 	}
 	return 1

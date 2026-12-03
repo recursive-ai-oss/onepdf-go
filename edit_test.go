@@ -61,16 +61,16 @@ func TestSaveFullKeepsGraphAndDropsOrphans(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if r.PageCount() != 2 || r.RevisionCount() != 1 {
-				t.Errorf("pages %d revisions %d", r.PageCount(), r.RevisionCount())
+			if r.PageCount() != 2 || len(r.Revisions()) != 1 {
+				t.Errorf("pages %d revisions %d", r.PageCount(), len(r.Revisions()))
 			}
-			if got := r.Revision(0).IsXRefStream(); got != tc.xs {
+			if got := r.Revisions()[0].IsXRefStream(); got != tc.xs {
 				t.Errorf("xref stream %v, want %v", got, tc.xs)
 			}
 			if title := r.Trailer().Dict("Info").Get("Title"); title != String("Old") {
 				t.Errorf("title %v", title)
 			}
-			if tc.xs && tc.name == "stream" && r.Version() < "1.5" {
+			if tc.xs && tc.name == "stream" && r.Version().Less(PDF15) {
 				t.Errorf("version %s with a cross-reference stream", r.Version())
 			}
 			// The orphan (object 6) is gone: 7 objects were written without it... 1 catalog, tree, 2 pages, content, info.
@@ -111,11 +111,11 @@ func TestEditNestedValueMarksOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.RevisionCount() != 2 {
-		t.Fatalf("revisions %d", r.RevisionCount())
+	if len(r.Revisions()) != 2 {
+		t.Fatalf("revisions %d", len(r.Revisions()))
 	}
 	got := r.Catalog().Dict("Pages").Array("Kids").Get(0).(*Dict).Array("MediaBox").Int(2, 0)
-	old := r.Revision(0).Catalog().Dict("Pages").Array("Kids").Get(0).(*Dict).Array("MediaBox").Int(2, 0)
+	old := r.Revisions()[0].Catalog().Dict("Pages").Array("Kids").Get(0).(*Dict).Array("MediaBox").Int(2, 0)
 	if got != 300 || old != 200 {
 		t.Errorf("new %d old %d", got, old)
 	}
@@ -128,7 +128,7 @@ func TestIncrementalIsPrefixPlusUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	ref, _ := d.AddObject(NewDict())
-	if err := d.Catalog().Put("Extra", ref); err != nil {
+	if err := d.Catalog().Set("Extra", ref); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.RemoveObject(6); err != nil {
@@ -151,10 +151,10 @@ func TestIncrementalIsPrefixPlusUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e, _ := r.Lookup(6); e.Kind != EntryFree {
+	if e, _ := r.XRef(6); e.Kind != EntryFree {
 		t.Errorf("removed object 6 is %v, want free", e.Kind)
 	}
-	if e, _ := r.Lookup(0); e.Kind != EntryFree {
+	if e, _ := r.XRef(0); e.Kind != EntryFree {
 		t.Errorf("entry 0 is %v", e.Kind)
 	}
 	ids := r.Trailer().Array("ID")
@@ -165,7 +165,7 @@ func TestIncrementalIsPrefixPlusUpdate(t *testing.T) {
 	if first != wantFirst || second == oldSecond || len(second) != 16 {
 		t.Errorf("ID first %x second %x", string(first), string(second))
 	}
-	if r.Revision(0).Trailer().Dict("Info").Get("Title") != String("Old") {
+	if r.Revisions()[0].Trailer().Dict("Info").Get("Title") != String("Old") {
 		t.Error("the first revision lost its title")
 	}
 }
@@ -178,11 +178,11 @@ func TestRefusals(t *testing.T) {
 	if err := ro.SetInfo("Title", "x"); !errors.Is(err, ErrNotEditable) {
 		t.Errorf("SetInfo on a read-only document: %v", err)
 	}
-	if err := ro.Catalog().Put("X", Int(1)); !errors.Is(err, ErrNotEditable) {
+	if err := ro.Catalog().Set("X", Int(1)); !errors.Is(err, ErrNotEditable) {
 		t.Errorf("Put on a read-only document: %v", err)
 	}
 	d := openEdit(t, editSample())
-	if err := d.Revision(0).Catalog().Put("X", Int(1)); err != nil {
+	if err := d.Revisions()[0].Catalog().Set("X", Int(1)); err != nil {
 		t.Errorf("revision 0 is the newest here, edits are fine: %v", err)
 	}
 	if _, err := d.AddObject(Ref{Number: 3}); !errors.Is(err, ErrArgument) {
@@ -198,7 +198,7 @@ func TestRefusals(t *testing.T) {
 		t.Errorf("RemoveObject(999): %v", err)
 	}
 	other := openEdit(t, editSample())
-	if err := d.Catalog().Put("Other", other.Catalog().Dict("Pages")); !errors.Is(err, ErrArgument) {
+	if err := d.Catalog().Set("Other", other.Catalog().Dict("Pages")); !errors.Is(err, ErrArgument) {
 		t.Errorf("a dictionary of another document: %v", err)
 	}
 	arr := NewArray(Int(1), Int(2), Int(3))
@@ -237,7 +237,7 @@ func TestStreamAndObjectEdits(t *testing.T) {
 	if err := fresh.SetData([]byte("hello"), false); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Catalog().Put("Loose", fresh); err != nil {
+	if err := d.Catalog().Set("Loose", fresh); err != nil {
 		t.Fatal(err)
 	}
 	if _, isRef := d.Catalog().Raw("Loose").(Ref); !isRef {
@@ -284,8 +284,8 @@ func TestPagesInsertAndRemove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.PageCount() != 4 || r.Catalog().Dict("Pages").Int("Count", 0) != 4 {
-		t.Errorf("pages %d count %d", r.PageCount(), r.Catalog().Dict("Pages").Int("Count", 0))
+	if r.PageCount() != 4 || r.Catalog().Dict("Pages").IntOr("Count", 0) != 4 {
+		t.Errorf("pages %d count %d", r.PageCount(), r.Catalog().Dict("Pages").IntOr("Count", 0))
 	}
 	kids := r.Catalog().Dict("Pages").Array("Kids")
 	first := kids.Get(0).(*Dict)
@@ -347,7 +347,7 @@ func TestEncryptionRoundTrip(t *testing.T) {
 		{"aes128", CipherAES128, 4, nil, false, false},
 		{"aes128-packed", CipherAES128, 4, nil, true, false},
 		{"aes256", CipherAES256, 6, nil, false, false},
-		{"aes256-packed-clear-metadata", CipherAES256, 6, []EncryptOption{EncryptClearMetadata(), EncryptPermissions(PermPrint | PermCopy)}, true, true},
+		{"aes256-packed-clear-metadata", CipherAES256, 6, []EncryptOption{WithClearMetadata(), WithPermissions(PermPrint | PermCopy)}, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := openEdit(t, editSample())
@@ -452,10 +452,10 @@ func TestSaveRefusesDeepNesting(t *testing.T) {
 	cur := deep
 	for i := 0; i < 5000; i++ {
 		next := NewArray()
-		cur.Append(next)
+		cur.push(next)
 		cur = next
 	}
-	if err := d.Catalog().Put("Deep", deep); err != nil {
+	if err := d.Catalog().Set("Deep", deep); err != nil {
 		t.Fatal(err)
 	}
 	err := d.Save(&bytes.Buffer{})

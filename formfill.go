@@ -27,11 +27,11 @@ const (
 	FormUnknownField FormReason = iota + 1
 	// FormWrongType: the call does not fit the field (a check for a text field, a value for a push button or signature).
 	FormWrongType
-	// FormReadOnly: the field has the read-only flag; FillOverrideReadOnly fills it anyway.
+	// FormReadOnly: the field has the read-only flag; WithFillOverrideReadOnly fills it anyway.
 	FormReadOnly
 	// FormNotInOptions: the value is not in /Opt (combo and list boxes), or not an on-state of the widgets (check boxes and radio buttons).
 	FormNotInOptions
-	// FormTooLong: a text value is longer than /MaxLen code points; FillTruncate cuts it instead.
+	// FormTooLong: a text value is longer than /MaxLen code points; WithFillTruncate cuts it instead.
 	FormTooLong
 	// FormNotMultiSelect: several values for a field that is not a multi-select list box.
 	FormNotMultiSelect
@@ -78,23 +78,30 @@ type fillConfig struct {
 }
 
 // FillOption changes how a fill, reset or clear call behaves.
-type FillOption func(*fillConfig)
+type FillOption interface {
+	applyFill(*fillConfig)
+}
 
-// FillWithoutAppearances makes the call change only /V and /AS: no appearance streams are generated
-// and /NeedAppearances is left as it is.
-func FillWithoutAppearances() FillOption { return func(c *fillConfig) { c.generate = false } }
+type fillOpt func(*fillConfig)
 
-// FillOverrideReadOnly fills a field that has the read-only flag.
-func FillOverrideReadOnly() FillOption { return func(c *fillConfig) { c.override = true } }
+func (f fillOpt) applyFill(c *fillConfig) { f(c) }
 
-// FillTruncate cuts a text value to its first /MaxLen code points instead of refusing it.
-func FillTruncate() FillOption { return func(c *fillConfig) { c.truncate = true } }
+// WithFillAppearances says whether the call generates appearance streams for the widgets it
+// fills (the default, true). With false it changes only /V and /AS: no appearance streams are
+// generated and /NeedAppearances is left as it is.
+func WithFillAppearances(on bool) FillOption { return fillOpt(func(c *fillConfig) { c.generate = on }) }
+
+// WithFillOverrideReadOnly fills a field that has the read-only flag.
+func WithFillOverrideReadOnly() FillOption { return fillOpt(func(c *fillConfig) { c.override = true }) }
+
+// WithFillTruncate cuts a text value to its first /MaxLen code points instead of refusing it.
+func WithFillTruncate() FillOption { return fillOpt(func(c *fillConfig) { c.truncate = true }) }
 
 func newFillConfig(opts []FillOption) *fillConfig {
 	c := &fillConfig{generate: true}
 	for _, o := range opts {
 		if o != nil {
-			o(c)
+			o.applyFill(c)
 		}
 	}
 	return c
@@ -106,7 +113,10 @@ func (f *AcroForm) formfillEditable() error { return f.doc.editCheck(f.doc.newes
 
 // formfillLeaf finds a field by full name for a call that changes its value.
 func (f *AcroForm) formfillLeaf(name string) (*Field, error) {
-	fl := f.byName[name]
+	var fl *Field
+	if f != nil {
+		fl = f.byName[name]
+	}
 	if fl == nil {
 		return nil, formErr(FormUnknownField, name, "no field has this name")
 	}
@@ -119,14 +129,14 @@ func (fl *Field) formfillCheckField(cfg *fillConfig, kinds ...FieldKind) error {
 	if err := fl.form.formfillEditable(); err != nil {
 		return err
 	}
-	if len(fl.Children) > 0 {
-		return formErr(FormNotTerminal, fl.FullName, "the field has child fields")
+	if len(fl.children) > 0 {
+		return formErr(FormNotTerminal, fl.fullName, "the field has child fields")
 	}
 	if !slices.Contains(kinds, fl.kind) {
-		return formErr(FormWrongType, fl.FullName, "the call does not fit a %s field", fl.kindName())
+		return formErr(FormWrongType, fl.fullName, "the call does not fit a %s field", fl.kindName())
 	}
 	if fl.IsReadOnly() && !cfg.override {
-		return formErr(FormReadOnly, fl.FullName, "the field is read-only")
+		return formErr(FormReadOnly, fl.fullName, "the field is read-only")
 	}
 	return nil
 }
@@ -195,7 +205,15 @@ func (f *AcroForm) Clear(name string, opts ...FillOption) error {
 // field name; each value is a string (SetValue), a bool (SetChecked), a []string (SetValues) or
 // nil (Clear). Fields are filled in name order, so the result is the same on every run. A field
 // that is refused is skipped and its error joined into the result; the others are still filled.
+// On the nil form that Document.Form returns for a file without one, every name is refused and
+// the result matches ErrForm; an empty map returns nil.
 func (f *AcroForm) Fill(values map[string]any, opts ...FillOption) error {
+	return f.FillContext(context.Background(), values, opts...)
+}
+
+// FillContext is Fill that stops with ctx.Err() when ctx is done, between fields; fields filled
+// before then stay filled.
+func (f *AcroForm) FillContext(ctx context.Context, values map[string]any, opts ...FillOption) error {
 	names := make([]string, 0, len(values))
 	for k := range values {
 		names = append(names, k)
@@ -203,6 +221,9 @@ func (f *AcroForm) Fill(values map[string]any, opts ...FillOption) error {
 	sort.Strings(names)
 	var errs []error
 	for _, name := range names {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(errs, err)...)
+		}
 		var err error
 		switch v := values[name].(type) {
 		case nil:
@@ -233,7 +254,7 @@ func (f *AcroForm) Reset(name string, opts ...FillOption) error {
 }
 
 // ResetAll resets every terminal field and returns how many it reset. Read-only fields are
-// skipped unless FillOverrideReadOnly is given; push buttons and signature fields are always skipped.
+// skipped unless WithFillOverrideReadOnly is given; push buttons and signature fields are always skipped.
 func (f *AcroForm) ResetAll(opts ...FillOption) (int, error) {
 	return f.ResetAllContext(context.Background(), opts...)
 }
@@ -241,12 +262,15 @@ func (f *AcroForm) ResetAll(opts ...FillOption) (int, error) {
 // ResetAllContext is ResetAll that stops with ctx.Err() when ctx is done, between
 // fields, returning how many it had reset.
 func (f *AcroForm) ResetAllContext(ctx context.Context, opts ...FillOption) (int, error) {
+	if f == nil {
+		return 0, nil
+	}
 	if err := f.formfillEditable(); err != nil {
 		return 0, err
 	}
 	n := 0
 	for _, fl := range f.all {
-		if len(fl.Children) > 0 || !slices.Contains(formfillValueKinds, fl.kind) {
+		if len(fl.children) > 0 || !slices.Contains(formfillValueKinds, fl.kind) {
 			continue
 		}
 		if fl.IsReadOnly() && !newFillConfig(opts).override {
@@ -265,11 +289,11 @@ func (f *AcroForm) ResetAllContext(ctx context.Context, opts ...FillOption) (int
 
 // ---- Field.SetValue and friends --------------------------------------------------------------------
 
-// SetValue stores value in the field and, unless FillWithoutAppearances is given, regenerates
+// SetValue stores value in the field and, unless WithFillAppearances is given, regenerates
 // the field's widget appearances; the generator draws /DA, /Q, comb cells and multi-line text from the field's flags.
 //
 //   - Text: /V becomes a text string (PDFDocEncoding when possible, else UTF-16BE) and a stale /RV is
-//     removed. /MaxLen counts code points: a longer value is FormTooLong, or cut with FillTruncate.
+//     removed. /MaxLen counts code points: a longer value is FormTooLong, or cut with WithFillTruncate.
 //   - Combo and list boxes: value is matched against the export values in /Opt, then the display
 //     texts; /V stores the export value. An editable combo box takes any text.
 //   - Check boxes and radio buttons: value is an on-state name (a key of a widget's /AP /N other than
@@ -314,7 +338,7 @@ func (fl *Field) SetValues(values []string, opts ...FillOption) error {
 	case 1:
 		return fl.SetValue(values[0], opts...)
 	}
-	return formErr(FormNotMultiSelect, fl.FullName, "the field is not a multi-select list box")
+	return formErr(FormNotMultiSelect, fl.fullName, "the field is not a multi-select list box")
 }
 
 // SetChecked checks (true) or clears (false) a check box or a radio group. Checking uses the first
@@ -350,7 +374,7 @@ func (fl *Field) Clear(opts ...FillOption) error {
 func (fl *Field) formfillSetText(v string, cfg *fillConfig) error {
 	if n, ok := fl.MaxLength(); ok && n > 0 && utf8.RuneCountInString(v) > n {
 		if !cfg.truncate {
-			return formErr(FormTooLong, fl.FullName, "%d code points do not fit /MaxLen %d", utf8.RuneCountInString(v), n)
+			return formErr(FormTooLong, fl.fullName, "%d code points do not fit /MaxLen %d", utf8.RuneCountInString(v), n)
 		}
 		cut := 0
 		for i := 0; i < n; i++ {
@@ -364,16 +388,16 @@ func (fl *Field) formfillSetText(v string, cfg *fillConfig) error {
 
 // formfillWriteValue stores /V (nil removes it) and /I (nil removes it), drops /RV and rebuilds the appearances.
 func (fl *Field) formfillWriteValue(v Object, indices *Array, cfg *fillConfig) error {
-	if err := fl.Dict.Put("V", v); err != nil {
+	if err := fl.dict.Set("V", v); err != nil {
 		return err
 	}
-	if err := fl.Dict.Put("I", indices); err != nil {
+	if err := fl.dict.Set("I", indices); err != nil {
 		return err
 	}
-	if err := fl.Dict.Remove("RV"); err != nil {
+	if err := fl.dict.Delete("RV"); err != nil {
 		return err
 	}
-	fl.v = fl.Dict.Get("V")
+	fl.v = fl.dict.Get("V")
 	return fl.form.formfillAfterFill(fl, cfg)
 }
 
@@ -393,7 +417,7 @@ func (fl *Field) formfillSetChoice(values []string, cfg *fillConfig) error {
 		}
 		if idx < 0 {
 			if !editable {
-				return formErr(FormNotInOptions, fl.FullName, "%q is not one of the options", v)
+				return formErr(FormNotInOptions, fl.fullName, "%q is not one of the options", v)
 			}
 			exports = append(exports, v)
 			continue
@@ -414,11 +438,11 @@ func (fl *Field) formfillSetChoice(values []string, cfg *fillConfig) error {
 		}
 		arr := NewArray()
 		for _, e := range exports {
-			arr.Add(TextString(e))
+			arr.Append(TextString(e))
 		}
 		ia := NewArray()
 		for _, i := range idxs {
-			ia.Add(Int(i))
+			ia.Append(Int(i))
 		}
 		if len(exports) == 0 {
 			return fl.formfillWriteValue(nil, nil, cfg)
@@ -457,7 +481,7 @@ func formfillWidgetStates(w *Dict) []string {
 // formfillStates returns the on-states of the field's widgets, first seen first.
 func (fl *Field) formfillStates() []string {
 	var out []string
-	for _, w := range fl.Widgets {
+	for _, w := range fl.widgets {
 		for _, s := range formfillWidgetStates(w) {
 			if !slices.Contains(out, s) {
 				out = append(out, s)
@@ -481,16 +505,16 @@ func (fl *Field) formfillSetButton(value string, cfg *fillConfig) error {
 			}
 		}
 		if !slices.Contains(states, state) && !(len(states) == 0 && state == "Yes") {
-			return formErr(FormNotInOptions, fl.FullName, "%q is not an on-state of the widgets", value)
+			return formErr(FormNotInOptions, fl.fullName, "%q is not an on-state of the widgets", value)
 		}
 	}
 	unison := fl.kind == FieldRadioButton && fl.flags&(1<<25) != 0
-	if err := fl.Dict.Put("V", Name(state)); err != nil {
+	if err := fl.dict.Set("V", Name(state)); err != nil {
 		return err
 	}
 	fl.v = Name(state)
 	taken := false
-	for _, w := range fl.Widgets {
+	for _, w := range fl.widgets {
 		as := "Off"
 		if state != "Off" && (slices.Contains(formfillWidgetStates(w), state) || len(states) == 0) {
 			if fl.kind != FieldRadioButton || unison || !taken {
@@ -498,7 +522,7 @@ func (fl *Field) formfillSetButton(value string, cfg *fillConfig) error {
 				taken = true
 			}
 		}
-		if err := w.Put("AS", Name(as)); err != nil {
+		if err := w.Set("AS", Name(as)); err != nil {
 			return err
 		}
 	}
@@ -510,7 +534,7 @@ func (fl *Field) formfillSetButton(value string, cfg *fillConfig) error {
 // Reset sets the field back to its default (ISO 32000-2 12.7.4.1 /DV, inherited): the value becomes
 // the default as stored (a default outside the options is kept), or is removed when there is none; a
 // check box turns off; a radio group takes the default state when a widget has it, else turns off.
-// Push buttons and signature fields are FormWrongType; a read-only field is FormReadOnly unless FillOverrideReadOnly is given.
+// Push buttons and signature fields are FormWrongType; a read-only field is FormReadOnly unless WithFillOverrideReadOnly is given.
 func (fl *Field) Reset(opts ...FillOption) error {
 	cfg := newFillConfig(opts)
 	if err := fl.formfillCheckField(cfg, formfillValueKinds...); err != nil {
@@ -539,16 +563,16 @@ func (fl *Field) Reset(opts ...FillOption) error {
 	case Name:
 		v = TextString(string(dv))
 	}
-	if err := fl.Dict.Put("V", v); err != nil {
+	if err := fl.dict.Set("V", v); err != nil {
 		return err
 	}
-	if err := fl.Dict.Remove("I"); err != nil {
+	if err := fl.dict.Delete("I"); err != nil {
 		return err
 	}
-	if err := fl.Dict.Remove("RV"); err != nil {
+	if err := fl.dict.Delete("RV"); err != nil {
 		return err
 	}
-	fl.v = fl.Dict.Get("V")
+	fl.v = fl.dict.Get("V")
 	return fl.form.formfillAfterFill(fl, cfg)
 }
 
@@ -574,9 +598,9 @@ func (fl *Field) Rename(newName string) error {
 		return err
 	}
 	if newName == "" || strings.Contains(newName, ".") {
-		return formErr(FormInvalidName, fl.FullName, "a partial name is not empty and has no period")
+		return formErr(FormInvalidName, fl.fullName, "a partial name is not empty and has no period")
 	}
-	if newName == fl.PartialName {
+	if newName == fl.partial {
 		return nil
 	}
 	subtree := fl.formfillSubtree()
@@ -587,30 +611,30 @@ func (fl *Field) Rename(newName string) error {
 	taken := map[string]bool{}
 	for _, o := range f.all {
 		if !inSub[o] {
-			taken[o.FullName] = true
+			taken[o.fullName] = true
 		}
 	}
-	oldPrefix := fl.FullName
+	oldPrefix := fl.fullName
 	newPrefix := newName
-	if fl.Parent != nil && fl.Parent.FullName != "" {
-		newPrefix = fl.Parent.FullName + "." + newName
+	if fl.parent != nil && fl.parent.fullName != "" {
+		newPrefix = fl.parent.fullName + "." + newName
 	}
 	for _, s := range subtree {
-		if taken[newPrefix+strings.TrimPrefix(s.FullName, oldPrefix)] {
-			return formErr(FormNameInUse, oldPrefix, "the name %q is in use", newPrefix+strings.TrimPrefix(s.FullName, oldPrefix))
+		if taken[newPrefix+strings.TrimPrefix(s.fullName, oldPrefix)] {
+			return formErr(FormNameInUse, oldPrefix, "the name %q is in use", newPrefix+strings.TrimPrefix(s.fullName, oldPrefix))
 		}
 	}
-	if err := fl.Dict.Put("T", TextString(newName)); err != nil {
+	if err := fl.dict.Set("T", TextString(newName)); err != nil {
 		return err
 	}
 	for _, s := range subtree {
-		s.FullName = newPrefix + strings.TrimPrefix(s.FullName, oldPrefix)
+		s.fullName = newPrefix + strings.TrimPrefix(s.fullName, oldPrefix)
 	}
-	fl.PartialName = newName
+	fl.partial = newName
 	f.byName = make(map[string]*Field, len(f.all))
 	for _, o := range f.all {
-		if _, dup := f.byName[o.FullName]; !dup {
-			f.byName[o.FullName] = o
+		if _, dup := f.byName[o.fullName]; !dup {
+			f.byName[o.fullName] = o
 		}
 	}
 	return nil
@@ -620,7 +644,7 @@ func (fl *Field) Rename(newName string) error {
 func (fl *Field) formfillSubtree() []*Field {
 	out := []*Field{fl}
 	for i := 0; i < len(out); i++ {
-		out = append(out, out[i].Children...)
+		out = append(out, out[i].children...)
 	}
 	return out
 }

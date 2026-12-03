@@ -39,7 +39,7 @@ func (d *Document) fontCodesShown(ctx context.Context, fonts []*Dict) []map[uint
 			}
 		}
 	}
-	opt := func(c *interpConfig) { c.fontShown = hook }
+	opt := interpretOpt(func(c *interpConfig) { c.fontShown = hook })
 	for p := range d.Pages() {
 		if ctx.Err() != nil {
 			break

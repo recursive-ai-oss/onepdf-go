@@ -104,9 +104,12 @@ var (
 // for every font without an embedded program, and by
 // [Document.EmbedSubstituteFonts] when the document has no provider of its
 // own. Registering a provider that is already registered changes nothing.
+// Like database/sql.Register, call it from an init function or from main
+// before the first Open; the registry is safe for concurrent use, but fonts a
+// document has already loaded keep the stand-ins they got.
 // With no provider such fonts keep their widths and Unicode but have no
 // outlines. The library reads installed fonts only when the caller turns
-// them on with [UseSystemFonts] or registers [SystemFontProvider].
+// them on with [WithSystemFonts] or registers [SystemFontProvider].
 func RegisterFontProvider(p FontProvider) {
 	if p == nil {
 		return
@@ -133,9 +136,9 @@ func fontProviderEqual(a, b FontProvider) (eq bool) {
 }
 
 // defaultProvider is what [DefaultFontProvider] returns: the registered
-// providers in registration order, with installed fonts around them when
-// [UseSystemFonts] is on: a close match by name first, a generic family by
-// the flags last.
+// providers in registration order, with installed fonts around them for a
+// document opened with [WithSystemFonts]: a close match by name first, a
+// generic family by the flags last.
 type defaultProvider struct {
 	registered []FontProvider
 	system     *systemFonts
@@ -161,18 +164,26 @@ func (c defaultProvider) FindFont(req FontRequest) (*Substitute, bool) {
 }
 
 // DefaultFontProvider returns the providers every document without one of
-// its own uses, as one: the registered providers in registration order and,
-// when [UseSystemFonts] is on, installed fonts (see there for the order). It
-// is nil when there are none.
+// its own uses, as one: the registered providers in registration order. It
+// is nil when there are none. Installed fonts are not part of it; a document
+// opened with [WithSystemFonts] consults them as well.
 func DefaultFontProvider() FontProvider {
 	providerMu.RLock()
 	defer providerMu.RUnlock()
-	return defaultProviderLocked()
+	return defaultProviderLocked(false)
 }
 
-func defaultProviderLocked() FontProvider {
+// defaultFontProvider is DefaultFontProvider with installed fonts around it
+// when d was opened with WithSystemFonts.
+func (d *Document) defaultFontProvider() FontProvider {
+	providerMu.RLock()
+	defer providerMu.RUnlock()
+	return defaultProviderLocked(d.SystemFonts())
+}
+
+func defaultProviderLocked(system bool) FontProvider {
 	var sys *systemFonts
-	if SystemFontsEnabled() {
+	if system {
 		sys, _ = SystemFontProvider().(*systemFonts)
 	}
 	if len(providers) == 0 && sys == nil {
@@ -205,7 +216,7 @@ func findSubstitute(d *Document, req FontRequest) *fontProgram {
 			ps = append(ps, p)
 		}
 	}
-	if p := DefaultFontProvider(); p != nil {
+	if p := d.defaultFontProvider(); p != nil {
 		ps = append(ps, p)
 	}
 	if req.Family == "" {

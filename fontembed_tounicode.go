@@ -183,7 +183,7 @@ func (d *Document) putToUnicode(font *Dict, data []byte) error {
 	if err != nil {
 		return err
 	}
-	return font.Put("ToUnicode", ref)
+	return font.Set("ToUnicode", ref)
 }
 
 // UnmappedCode describes a shown code no text could be found for, for a
@@ -201,7 +201,13 @@ type UnmappedCode struct {
 type ToUnicodeChooser func(UnmappedCode) string
 
 // ToUnicodeOption configures [Document.AddMissingToUnicode].
-type ToUnicodeOption func(*toUnicodeConfig)
+type ToUnicodeOption interface {
+	applyToUnicode(*toUnicodeConfig)
+}
+
+type toUnicodeOpt func(*toUnicodeConfig)
+
+func (f toUnicodeOpt) applyToUnicode(c *toUnicodeConfig) { f(c) }
 
 type toUnicodeConfig struct{ choose ToUnicodeChooser }
 
@@ -209,7 +215,7 @@ type toUnicodeConfig struct{ choose ToUnicodeChooser }
 // read. It is asked once for each such shown code; the text is written to the
 // font's /ToUnicode.
 func WithToUnicodeChooser(fn ToUnicodeChooser) ToUnicodeOption {
-	return func(c *toUnicodeConfig) { c.choose = fn }
+	return toUnicodeOpt(func(c *toUnicodeConfig) { c.choose = fn })
 }
 
 // ToUnicodeEntry is what AddMissingToUnicode did for one font.
@@ -262,7 +268,7 @@ func (d *Document) AddMissingToUnicodeContext(ctx context.Context, opts ...ToUni
 	var cfg toUnicodeConfig
 	for _, o := range opts {
 		if o != nil {
-			o(&cfg)
+			o.applyToUnicode(&cfg)
 		}
 	}
 	rep := &ToUnicodeReport{}

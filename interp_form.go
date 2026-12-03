@@ -119,7 +119,7 @@ func (in *interp) drawForm(s *stream, stm *Stream) {
 	if group != nil {
 		if t, _ := group.Name("S"); t == "Transparency" {
 			st := &in.gs.st
-			iso, ko := group.Bool("I", false), group.Bool("K", false)
+			iso, ko := group.BoolOr("I", false), group.BoolOr("K", false)
 			report = iso || ko || st.FillAlpha != 1 || st.Blend != device.BlendNormal || st.SoftMask != nil
 			if report {
 				g := &device.Group{Isolated: iso, Knockout: ko}
@@ -280,7 +280,7 @@ func (in *interp) pattern(s *stream, name string) *device.Pattern {
 	}
 	matrix := matrixOf(dict.Array("Matrix")).Mul(in.base)
 	pat := &device.Pattern{Name: name, Matrix: matrix}
-	switch dict.Int("PatternType", 0) {
+	switch dict.IntOr("PatternType", 0) {
 	case 1:
 		if stm == nil {
 			return nil
@@ -291,10 +291,10 @@ func (in *interp) pattern(s *stream, name string) *device.Pattern {
 			return nil
 		}
 		pat.Kind = device.TilingPattern
-		pat.PaintType = int(dict.Int("PaintType", 1))
-		pat.TilingType = int(dict.Int("TilingType", 1))
+		pat.PaintType = int(dict.IntOr("PaintType", 1))
+		pat.TilingType = int(dict.IntOr("TilingType", 1))
 		pat.BBox = bbox
-		pat.XStep, pat.YStep = dict.Real("XStep", bbox.Width()), dict.Real("YStep", bbox.Height())
+		pat.XStep, pat.YStep = dict.RealOr("XStep", bbox.Width()), dict.RealOr("YStep", bbox.Height())
 		if pat.XStep == 0 {
 			pat.XStep = bbox.Width()
 		}

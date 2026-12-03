@@ -31,7 +31,7 @@ func (in *interp) annotations(p *Page) {
 
 func (in *interp) annotation(p *Page, d *Dict) {
 	sub, _ := d.Name("Subtype")
-	flags := int(d.Int("F", 0))
+	flags := int(d.IntOr("F", 0))
 	if sub == "Popup" || flags&annotHidden != 0 {
 		return
 	}
@@ -56,7 +56,7 @@ func (in *interp) annotation(p *Page, d *Dict) {
 	if app != nil && sub == "Widget" && in.cfg.generate {
 		// ISO 32000-2 12.7.3: under /NeedAppearances the text and choice fields are rebuilt
 		// from their values; buttons keep their stored art for the current state.
-		if af := in.acroForm(); af != nil && af.Bool("NeedAppearances", false) {
+		if af := in.acroForm(); af != nil && af.BoolOr("NeedAppearances", false) {
 			if ft, _ := in.fieldAttr(d, "FT").(Name); ft == "Tx" || ft == "Ch" {
 				app = nil
 			}
@@ -125,7 +125,7 @@ func (in *interp) normalAppearance(d *Dict) *Stream {
 // annotIdentity fills the identity fields of a device annotation from its dictionary.
 func annotIdentity(a *device.Annotation, d *Dict) {
 	text := func(key string) string {
-		if s, ok := d.String(key); ok {
+		if s, ok := d.Text(key); ok {
 			return s.Text()
 		}
 		return ""

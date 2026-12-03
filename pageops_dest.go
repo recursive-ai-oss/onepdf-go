@@ -98,18 +98,18 @@ func (c *pageopsCopier) registerName(srcName string) string {
 func (c *pageopsCopier) fixLink(x, d *Dict) {
 	if v := d.Raw("Dest"); v != nil {
 		if nv, ok := c.fixDest(v); ok {
-			d.Set("Dest", nv)
+			d.set("Dest", nv)
 		} else {
-			d.Delete("Dest")
+			d.del("Dest")
 		}
 	}
 	if a, ok := d.Raw("A").(*Dict); ok {
 		if s, _ := a.Name("S"); s == "GoTo" {
 			nv, keep := c.fixDest(a.Raw("D"))
 			if keep {
-				a.Set("D", nv)
+				a.set("D", nv)
 			} else {
-				d.Delete("A")
+				d.del("A")
 			}
 		}
 	}
@@ -124,7 +124,7 @@ func (c *pageopsCopier) writeDests() error {
 	cat := c.dst.Catalog()
 	names := cat.Dict("Names")
 	if names == nil {
-		if err := cat.Put("Names", NewDict()); err != nil {
+		if err := cat.Set("Names", NewDict()); err != nil {
 			return err
 		}
 		names = cat.Dict("Names")
@@ -146,12 +146,12 @@ func (c *pageopsCopier) writeDests() error {
 	sort.SliceStable(pairs, func(i, j int) bool { return pairs[i].k < pairs[j].k })
 	arr := NewArray()
 	for _, p := range pairs {
-		arr.Append(String(p.k))
-		arr.Append(p.v)
+		arr.push(String(p.k))
+		arr.push(p.v)
 	}
 	node := NewDict()
-	node.Set("Names", arr)
-	return names.Put("Dests", node)
+	node.set("Names", arr)
+	return names.Set("Dests", node)
 }
 
 // pageopsDetach copies a direct container so that it can be stored somewhere else; other values are returned as they are.

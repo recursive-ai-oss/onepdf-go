@@ -405,7 +405,7 @@ func (d *Document) objStream(container, rev, depth int) (*objStream, error) {
 		}
 		return nil, d.warn(container, -1, "object stream %d cannot be decoded (%s); its objects read as null", container, causeText(err))
 	}
-	os, err := d.readObjStmHeader(container, data, s.dict.Int("N", -1), s.dict.Int("First", -1))
+	os, err := d.readObjStmHeader(container, data, s.dict.IntOr("N", -1), s.dict.IntOr("First", -1))
 	if err != nil {
 		return nil, err
 	}

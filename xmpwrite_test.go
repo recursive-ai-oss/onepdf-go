@@ -117,8 +117,8 @@ func FuzzCheckPDFUA(f *testing.F) {
 			t.Fatalf("not deterministic: %d then %d findings", len(a), len(again))
 		}
 		d.CheckPDFUA(PDFUA2)
-		d.PreparePDFUA(PDFUAOptions{Part: PDFUA2, Language: "en"})
+		d.PreparePDFUA(WithPDFUAPart(PDFUA2), WithPDFUALanguage("en"))
 		var out bytes.Buffer
-		d.Save(&out, WithPDFUA(PDFUAOptions{Language: "en"}))
+		d.Save(&out, WithPDFUA(WithPDFUALanguage("en")))
 	})
 }

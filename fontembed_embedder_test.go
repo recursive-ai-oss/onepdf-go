@@ -52,7 +52,7 @@ func TestFontEmbedderRoundTrip(t *testing.T) {
 				t.Error("second Finish returned another reference")
 			}
 			// Only reachable objects are saved: hang the font on the catalog.
-			must(t, doc.Catalog().Put("KitFont", ref))
+			must(t, doc.Catalog().Set("KitFont", ref))
 			var out bytes.Buffer
 			must(t, doc.Save(&out))
 			d2, err := OpenBytes(out.Bytes())
@@ -103,7 +103,7 @@ func TestFontEmbedderDeterministic(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		doc.Catalog().Put("KitFont", ref)
+		doc.Catalog().Set("KitFont", ref)
 		var out bytes.Buffer
 		doc.Save(&out, WithDocumentID([]byte("0123456789abcdef")))
 		return out.Bytes()

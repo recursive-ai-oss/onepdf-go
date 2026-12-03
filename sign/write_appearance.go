@@ -29,7 +29,7 @@ func lookupImage(doc *onepdf.Document, ref onepdf.Ref) (*imageInfo, error) {
 	if sub, _ := st.Dict().Name("Subtype"); sub != "Image" {
 		return nil, argument("the appearance image is not an image XObject")
 	}
-	w, h := st.Dict().Real("Width", 0), st.Dict().Real("Height", 0)
+	w, h := st.Dict().RealOr("Width", 0), st.Dict().RealOr("Height", 0)
 	if !(w > 0 && h > 0) {
 		return nil, argument("the appearance image has no size")
 	}
@@ -100,7 +100,7 @@ func defaultLines(signer string, when time.Time, cfg *signConfig) []string {
 
 // writeAppearance draws the signature's normal appearance into a new Form XObject and attaches it to the widget.
 func writeAppearance(doc *onepdf.Document, widget *onepdf.Dict, rect onepdf.Rect, ap *Appearance, img *imageInfo, signer string, cfg *signConfig, when time.Time) error {
-	w, h := rect.Right-rect.Left, rect.Top-rect.Bottom
+	w, h := rect.X1-rect.X0, rect.Y1-rect.Y0
 	if !(w > 0 && h > 0) {
 		return nil
 	}
@@ -177,5 +177,5 @@ func writeAppearance(doc *onepdf.Document, widget *onepdf.Dict, rect onepdf.Rect
 	}
 	apd := onepdf.NewDict()
 	apd.Set("N", ref)
-	return widget.Put("AP", apd)
+	return widget.Set("AP", apd)
 }

@@ -79,7 +79,7 @@ func (in *interp) decodeShading(o Object, res *Dict) *device.Shading {
 	default:
 		return nil
 	}
-	typ := int(dict.Int("ShadingType", 0))
+	typ := int(dict.IntOr("ShadingType", 0))
 	if typ < 1 || typ > 7 {
 		in.warn("shading has unknown type %d", typ)
 		return nil
@@ -89,7 +89,7 @@ func (in *interp) decodeShading(o Object, res *Dict) *device.Shading {
 		in.warn("shading has no usable colour space")
 		return nil
 	}
-	sh := &device.Shading{Type: device.ShadingType(typ), Space: cs.final, AntiAlias: dict.Bool("AntiAlias", false), Matrix: device.Identity}
+	sh := &device.Shading{Type: device.ShadingType(typ), Space: cs.final, AntiAlias: dict.BoolOr("AntiAlias", false), Matrix: device.Identity}
 	if bb, ok := rectOfArray(dict.Array("BBox")); ok {
 		sh.BBox = &bb
 	}
@@ -274,7 +274,7 @@ func (p *meshParams) readColorRaw(r *bitReader) ([4]float64, [8]float64, bool) {
 }
 
 func (in *interp) decodeMesh(stm *Stream, dict *Dict, typ int, cs *colorSpace, hasFn bool) *device.Mesh {
-	p := &meshParams{bpc: int(dict.Int("BitsPerCoordinate", 0)), bpcomp: int(dict.Int("BitsPerComponent", 0)), bpf: int(dict.Int("BitsPerFlag", 0)), hasFn: hasFn, cs: cs}
+	p := &meshParams{bpc: int(dict.IntOr("BitsPerCoordinate", 0)), bpcomp: int(dict.IntOr("BitsPerComponent", 0)), bpf: int(dict.IntOr("BitsPerFlag", 0)), hasFn: hasFn, cs: cs}
 	p.nc = cs.n
 	if hasFn {
 		p.nc = 1
@@ -302,7 +302,7 @@ func (in *interp) decodeMesh(stm *Stream, dict *Dict, typ int, cs *colorSpace, h
 	case 4:
 		in.meshFreeForm(r, p, mesh)
 	case 5:
-		per := int(dict.Int("VerticesPerRow", 0))
+		per := int(dict.IntOr("VerticesPerRow", 0))
 		if per < 2 {
 			in.warn("lattice shading has a bad /VerticesPerRow")
 			return nil

@@ -23,7 +23,7 @@ type pdfaUse struct {
 type pdfaCheck struct {
 	d       *Document
 	ctx     context.Context
-	o       PDFAOptions
+	o       pdfaConfig
 	dropEnc bool
 	saving  bool // a save writes the /ID itself
 	seenAct map[*Dict]bool
@@ -84,7 +84,7 @@ func (c *pdfaCheck) addAt(page int, clause, kind string, obj int, format string,
 }
 
 // checkRun runs the whole check on d as it stands.
-func (d *Document) checkRun(ctx context.Context, o PDFAOptions, dropEnc, saving bool) []PDFAViolation {
+func (d *Document) checkRun(ctx context.Context, o pdfaConfig, dropEnc, saving bool) []PDFAViolation {
 	c := &pdfaCheck{d: d, ctx: ctx, o: o, dropEnc: dropEnc, saving: saving, seenAct: map[*Dict]bool{}, kinds: map[string]int{}, page: -1,
 		uses: map[string]pdfaUse{}, defaults: map[string]*pdfaDefaults{},
 		seenRes: map[*Dict]bool{}, seenObj: map[int]bool{}, seenFonts: map[*Dict]bool{}, seenForm: map[int]bool{},

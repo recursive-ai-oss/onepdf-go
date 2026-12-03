@@ -8,7 +8,7 @@ import (
 )
 
 // uaPrepare makes the repairs PreparePDFUA lists.
-func (d *Document) uaPrepare(ctx context.Context, o PDFUAOptions) error {
+func (d *Document) uaPrepare(ctx context.Context, o uaConfig) error {
 	// The repairs edit element dictionaries directly, so a structure tree read before is out of date.
 	defer d.structInvalidate()
 	cat := d.Catalog()
@@ -45,19 +45,19 @@ func (d *Document) uaPrepare(ctx context.Context, o PDFUAOptions) error {
 	if c.tree != nil {
 		if mi := cat.Dict("MarkInfo"); mi == nil {
 			m := NewDict()
-			m.Set("Marked", Bool(true))
-			if err := cat.Put("MarkInfo", m); err != nil {
+			m.set("Marked", Bool(true))
+			if err := cat.Set("MarkInfo", m); err != nil {
 				return err
 			}
-		} else if !mi.Bool("Marked", false) {
-			if err := mi.Put("Marked", Bool(true)); err != nil {
+		} else if !mi.BoolOr("Marked", false) {
+			if err := mi.Set("Marked", Bool(true)); err != nil {
 				return err
 			}
 		}
 	}
 	// ISO 14289-1 7.2: /Lang is never guessed.
 	if d.Language() == "" && o.Language != "" {
-		if err := cat.Put("Lang", String(o.Language)); err != nil {
+		if err := cat.Set("Lang", String(o.Language)); err != nil {
 			return err
 		}
 	}
@@ -68,13 +68,13 @@ func (d *Document) uaPrepare(ctx context.Context, o PDFUAOptions) error {
 	if title != "" {
 		vp := cat.Dict("ViewerPreferences")
 		if vp == nil {
-			if err := cat.Put("ViewerPreferences", NewDict()); err != nil {
+			if err := cat.Set("ViewerPreferences", NewDict()); err != nil {
 				return err
 			}
 			vp = cat.Dict("ViewerPreferences")
 		}
-		if !vp.Bool("DisplayDocTitle", false) {
-			if err := vp.Put("DisplayDocTitle", Bool(true)); err != nil {
+		if !vp.BoolOr("DisplayDocTitle", false) {
+			if err := vp.Set("DisplayDocTitle", Bool(true)); err != nil {
 				return err
 			}
 		}
@@ -98,12 +98,12 @@ func (d *Document) uaPrepare(ctx context.Context, o PDFUAOptions) error {
 }
 
 func (d *Document) embedSubstituteOnly(ctx context.Context, only map[int]bool) {
-	d.EmbedSubstituteFontsContext(ctx, func(cfg *substituteConfig) { cfg.only = only })
+	d.EmbedSubstituteFontsContext(ctx, substituteOpt(func(cfg *substituteConfig) { cfg.only = only }))
 }
 
 // uaPrepareXMP writes the identification and title. A packet that already claims what is asked is kept;
 // otherwise the existing packet is updated, or a new one is built from the information dictionary.
-func (d *Document) uaPrepareXMP(o PDFUAOptions) error {
+func (d *Document) uaPrepareXMP(o uaConfig) error {
 	want := int(o.Part)
 	x := d.XMP()
 	info := d.Info()
@@ -181,12 +181,12 @@ func (c *uaChecker) prepareOptionalContent(cat *Dict) error {
 			return nil
 		}
 		if s, _ := textOf(cfg.Get("Name")); !uaHasText(s) {
-			if err := cfg.Put("Name", String(name)); err != nil {
+			if err := cfg.Set("Name", String(name)); err != nil {
 				return err
 			}
 		}
 		if c.part == PDFUA1 && cfg.Has("AS") {
-			return cfg.Remove("AS")
+			return cfg.Delete("AS")
 		}
 		return nil
 	}
@@ -232,7 +232,7 @@ func (c *uaChecker) preparePages() error {
 				text = a.URI
 			}
 			if text != "" {
-				if err := a.Dict.Put("Contents", TextString(text)); err != nil {
+				if err := a.Dict.Set("Contents", TextString(text)); err != nil {
 					return err
 				}
 			}
@@ -241,7 +241,7 @@ func (c *uaChecker) preparePages() error {
 			tabs, _ := p.dict.Name("Tabs")
 			ok := tabs == "S" || (c.part == PDFUA2 && (tabs == "A" || tabs == "W"))
 			if !ok {
-				if err := p.dict.Put("Tabs", Name("S")); err != nil {
+				if err := p.dict.Set("Tabs", Name("S")); err != nil {
 					return err
 				}
 			}
@@ -318,31 +318,31 @@ func setTableAttribute(e *Dict, key string, v Object) error {
 	switch a := e.Get("A").(type) {
 	case *Dict:
 		if o, _ := a.Name("O"); o == "Table" {
-			return a.Put(key, v)
+			return a.Set(key, v)
 		}
 		arr := NewArray(a)
 		nd := NewDict()
-		nd.Set("O", Name("Table"))
-		nd.Set(key, v)
-		arr.Append(nd)
-		return e.Put("A", arr)
+		nd.set("O", Name("Table"))
+		nd.set(key, v)
+		arr.push(nd)
+		return e.Set("A", arr)
 	case *Array:
 		for i := 0; i < a.Len(); i++ {
 			if dd, ok := a.Get(i).(*Dict); ok {
 				if o, _ := dd.Name("O"); o == "Table" {
-					return dd.Put(key, v)
+					return dd.Set(key, v)
 				}
 			}
 		}
 		nd := NewDict()
-		nd.Set("O", Name("Table"))
-		nd.Set(key, v)
-		return a.Add(nd)
+		nd.set("O", Name("Table"))
+		nd.set(key, v)
+		return a.Append(nd)
 	}
 	nd := NewDict()
-	nd.Set("O", Name("Table"))
-	nd.Set(key, v)
-	return e.Put("A", nd)
+	nd.set("O", Name("Table"))
+	nd.set(key, v)
+	return e.Set("A", nd)
 }
 
 // preparePart2 adds the structure namespaces, turns Note into FENote and fills /Ref of TOCI elements
@@ -359,7 +359,7 @@ func (c *uaChecker) preparePart2() error {
 		list = a
 		for i := 0; i < a.Len(); i++ {
 			if nd, ok := a.Get(i).(*Dict); ok {
-				if s, ok := nd.String("NS"); ok {
+				if s, ok := nd.Text("NS"); ok {
 					if r := a.Raw(i); r != nil {
 						if rr, ok := r.(Ref); ok {
 							nsRef[s.Text()] = rr
@@ -375,8 +375,8 @@ func (c *uaChecker) preparePart2() error {
 			return r, nil
 		}
 		nd := NewDict()
-		nd.Set("Type", Name("Namespace"))
-		nd.Set("NS", String(uri))
+		nd.set("Type", Name("Namespace"))
+		nd.set("NS", String(uri))
 		r, err := d.AddObject(nd)
 		if err != nil {
 			return Ref{}, err
@@ -386,12 +386,12 @@ func (c *uaChecker) preparePart2() error {
 		if list == nil {
 			list = NewArray()
 		}
-		list.Append(r)
+		list.push(r)
 		return r, nil
 	}
 	for _, e := range c.nodes {
 		if e.Type == "Note" {
-			if err := e.Dict.Put("S", Name("FENote")); err != nil {
+			if err := e.Dict.Set("S", Name("FENote")); err != nil {
 				return err
 			}
 			e.Type = "FENote"
@@ -412,18 +412,18 @@ func (c *uaChecker) preparePart2() error {
 		if err != nil {
 			return err
 		}
-		if err := e.Dict.Put("NS", r); err != nil {
+		if err := e.Dict.Set("NS", r); err != nil {
 			return err
 		}
 	}
 	if made {
 		if root.Array("Namespaces") == nil {
-			if err := root.Put("Namespaces", list); err != nil {
+			if err := root.Set("Namespaces", list); err != nil {
 				return err
 			}
 		} else {
 			// list is the array already in the tree; Append bypassed the editor, so write it back.
-			if err := root.Put("Namespaces", cloneArrayForPut(list)); err != nil {
+			if err := root.Set("Namespaces", cloneArrayForPut(list)); err != nil {
 				return err
 			}
 		}
@@ -434,7 +434,7 @@ func (c *uaChecker) preparePart2() error {
 			continue
 		}
 		if target := c.tociTarget(e); target != nil {
-			if err := e.Dict.Put("Ref", NewArray(target.Ref())); err != nil {
+			if err := e.Dict.Set("Ref", NewArray(target.Ref())); err != nil {
 				return err
 			}
 		}
@@ -460,7 +460,7 @@ func (c *uaChecker) outlineStructDests() error {
 			if se := it.Dict("SE"); se != nil && isStructElem(se) {
 				if old := it.Array("Dest"); old != nil {
 					if _, page := old.Get(0).(*Dict); page {
-						if err := it.Put("Dest", NewArray(se.Ref(), Name("XYZ"), old.Get(1+1), old.Get(1+2), old.Get(1+3))); err != nil {
+						if err := it.Set("Dest", NewArray(se.Ref(), Name("XYZ"), old.Get(1+1), old.Get(1+2), old.Get(1+3))); err != nil {
 							return err
 						}
 					}
@@ -478,7 +478,7 @@ func (c *uaChecker) outlineStructDests() error {
 func cloneArrayForPut(a *Array) *Array {
 	out := NewArray()
 	for i := 0; i < a.Len(); i++ {
-		out.Append(a.Raw(i))
+		out.push(a.Raw(i))
 	}
 	return out
 }
@@ -559,18 +559,18 @@ func (d *Document) uaAdobeExtension() error {
 	ext := cat.Dict("Extensions")
 	if ext == nil {
 		ext = NewDict()
-		if err := cat.Put("Extensions", ext); err != nil {
+		if err := cat.Set("Extensions", ext); err != nil {
 			return err
 		}
 		ext = cat.Dict("Extensions")
 	}
-	if adbe := ext.Dict("ADBE"); adbe != nil && adbe.Int("ExtensionLevel", 0) >= 8 {
+	if adbe := ext.Dict("ADBE"); adbe != nil && adbe.IntOr("ExtensionLevel", 0) >= 8 {
 		return nil
 	}
 	a := NewDict()
-	a.Set("BaseVersion", Name("1.7"))
-	a.Set("ExtensionLevel", Int(8))
-	return ext.Put("ADBE", a)
+	a.set("BaseVersion", Name("1.7"))
+	a.set("ExtensionLevel", Int(8))
+	return ext.Set("ADBE", a)
 }
 
 // uaKeepsAES256 reports whether the document is encrypted with AES-256, which a save keeps.
@@ -608,13 +608,13 @@ func (d *Document) uaGiveWidths(only map[int]bool) {
 		for code := 32; code <= 255; code++ {
 			w0, _ := tf.advance(uint32(code))
 			if v := math.Round(w0*1000*100) / 100; v == math.Trunc(v) {
-				w.Append(Int(int64(v)))
+				w.push(Int(int64(v)))
 			} else {
-				w.Append(Real(v))
+				w.push(Real(v))
 			}
 		}
-		fd.Put("FirstChar", Int(32))
-		fd.Put("LastChar", Int(255))
-		fd.Put("Widths", w)
+		fd.Set("FirstChar", Int(32))
+		fd.Set("LastChar", Int(255))
+		fd.Set("Widths", w)
 	}
 }

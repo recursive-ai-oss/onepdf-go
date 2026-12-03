@@ -114,14 +114,14 @@ func fontDescriptorOf(doc *Document, fd *Dict) *device.FontDescriptor {
 		return nil
 	}
 	out := &device.FontDescriptor{
-		Flags:       int(clampInt32(fdd.Int("Flags", 0))),
-		Weight:      int(clampInt32(fdd.Int("FontWeight", 0))),
-		ItalicAngle: fdd.Real("ItalicAngle", 0),
-		Ascent:      fdd.Real("Ascent", 0),
-		Descent:     fdd.Real("Descent", 0),
-		CapHeight:   fdd.Real("CapHeight", 0),
-		XHeight:     fdd.Real("XHeight", 0),
-		StemV:       fdd.Real("StemV", 0),
+		Flags:       int(clampInt32(fdd.IntOr("Flags", 0))),
+		Weight:      int(clampInt32(fdd.IntOr("FontWeight", 0))),
+		ItalicAngle: fdd.RealOr("ItalicAngle", 0),
+		Ascent:      fdd.RealOr("Ascent", 0),
+		Descent:     fdd.RealOr("Descent", 0),
+		CapHeight:   fdd.RealOr("CapHeight", 0),
+		XHeight:     fdd.RealOr("XHeight", 0),
+		StemV:       fdd.RealOr("StemV", 0),
 	}
 	if n, ok := fdd.Name("FontName"); ok {
 		out.FontName = string(n)
@@ -129,7 +129,7 @@ func fontDescriptorOf(doc *Document, fd *Dict) *device.FontDescriptor {
 	if n, ok := fdd.Name("FontStretch"); ok {
 		out.Stretch = string(n)
 	}
-	if s, ok := fdd.String("FontFamily"); ok {
+	if s, ok := fdd.Text("FontFamily"); ok {
 		out.Family = s.Text()
 	}
 	for _, k := range [...]string{"FontFile", "FontFile2", "FontFile3"} {

@@ -11,6 +11,9 @@ type Opt[T any] struct {
 	Valid bool
 }
 
+// Get returns the value and whether it is present.
+func (o Opt[T]) Get() (T, bool) { return o.Value, o.Valid }
+
 // Destination is where a link, outline item or action leads (ISO 32000-2
 // 12.3.2): a page and a view of it.
 type Destination struct {
@@ -312,7 +315,7 @@ func (d *Document) newAction(a *Dict) *Action {
 	}
 	switch act.Type {
 	case "URI":
-		if s, ok := a.String("URI"); ok {
+		if s, ok := a.Text("URI"); ok {
 			act.URI = string(s)
 		}
 	case "Named":
@@ -360,7 +363,7 @@ func fileSpecName(o Object) string {
 		return v.Text()
 	case *Dict:
 		for _, k := range [...]string{"UF", "F", "Unix", "DOS", "Mac"} {
-			if s, ok := v.String(k); ok {
+			if s, ok := v.Text(k); ok {
 				return s.Text()
 			}
 		}

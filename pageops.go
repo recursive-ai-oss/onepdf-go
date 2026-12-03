@@ -35,28 +35,28 @@ func newImportConfig(opts []ImportOption) importConfig {
 	return c
 }
 
-// ImportAt sets where the imported pages go: their index in the target afterwards. The default is the
+// WithImportAt sets where the imported pages go: their index in the target afterwards. The default is the
 // end. An index outside 0 to the page count is ErrArgument.
-func ImportAt(index int) ImportOption {
+func WithImportAt(index int) ImportOption {
 	return importOptionFunc(func(c *importConfig) { c.at = index })
 }
 
-// ImportOutlines sets whether the source's outline items that lead to imported pages are appended to the
+// WithImportOutlines sets whether the source's outline items that lead to imported pages are appended to the
 // target's outline. The default is true.
-func ImportOutlines(on bool) ImportOption {
+func WithImportOutlines(on bool) ImportOption {
 	return importOptionFunc(func(c *importConfig) { c.outlines = on })
 }
 
-// ImportFields sets whether the form fields of the imported pages' widgets are merged into the target's
+// WithImportFields sets whether the form fields of the imported pages' widgets are merged into the target's
 // form. The default is true. With false the widgets still come along as plain annotations that draw
 // their stored appearance.
-func ImportFields(on bool) ImportOption {
+func WithImportFields(on bool) ImportOption {
 	return importOptionFunc(func(c *importConfig) { c.fields = on })
 }
 
-// ImportStructure sets whether the tagged-PDF structure of the imported pages is added to the target's
+// WithImportStructure sets whether the tagged-PDF structure of the imported pages is added to the target's
 // structure tree. The default is true.
-func ImportStructure(on bool) ImportOption {
+func WithImportStructure(on bool) ImportOption {
 	return importOptionFunc(func(c *importConfig) { c.structure = on })
 }
 
@@ -121,7 +121,7 @@ func (d *Document) pageopsSetPages(pages []*Dict) error {
 				}
 				v = cp
 			}
-			if err := pd.Put(in.key, v); err != nil {
+			if err := pd.Set(in.key, v); err != nil {
 				return err
 			}
 		}
@@ -151,13 +151,13 @@ func (d *Document) pageopsSetPages(pages []*Dict) error {
 			kids := NewArray()
 			var total int64
 			for k := i; k < j; k++ {
-				kids.Append(refs[k])
+				kids.push(refs[k])
 				total += counts[k]
 			}
 			nd := NewDict()
-			nd.Set("Type", Name("Pages"))
-			nd.Set("Kids", kids)
-			nd.Set("Count", Int(total))
+			nd.set("Type", Name("Pages"))
+			nd.set("Kids", kids)
+			nd.set("Count", Int(total))
 			r, err := d.AddObject(nd)
 			if err != nil {
 				return err
@@ -176,23 +176,23 @@ func (d *Document) pageopsSetPages(pages []*Dict) error {
 	kids := NewArray()
 	var total int64
 	for i := range nodes {
-		kids.Append(refs[i])
+		kids.push(refs[i])
 		total += counts[i]
 		if err := pageopsSetParent(nodes[i], rootRef); err != nil {
 			return err
 		}
 	}
-	if err := root.Put("Kids", kids); err != nil {
+	if err := root.Set("Kids", kids); err != nil {
 		return err
 	}
-	return root.Put("Count", Int(total))
+	return root.Set("Count", Int(total))
 }
 
 func pageopsSetParent(n *Dict, parent Ref) error {
 	if r, ok := n.Raw("Parent").(Ref); ok && r.Number == parent.Number {
 		return nil
 	}
-	return n.Put("Parent", parent)
+	return n.Set("Parent", parent)
 }
 
 // pageopsRollback gives back the object numbers from mark on, as if the operation had not started.
@@ -221,7 +221,7 @@ func (d *Document) pageopsRaiseVersion(v string) error {
 	if _, ok := parseVersion(v); !ok || !versionLess(d.currentVersion(), v) {
 		return nil
 	}
-	return d.Catalog().Put("Version", Name(v))
+	return d.Catalog().Set("Version", Name(v))
 }
 
 // ---- reordering ----------------------------------------------------------------------------------
@@ -320,7 +320,7 @@ func (d *Document) DuplicatePage(index int) error {
 // ---- importing -----------------------------------------------------------------------------------
 
 // ImportPages copies pages of src into the document: the pages at indexes, in that order (nil means every
-// page), placed at ImportAt or at the end. src may be any document, read-only, encrypted or the document
+// page), placed at WithImportAt or at the end. src may be any document, read-only, encrypted or the document
 // itself; it is not changed and not referred to afterwards.
 //
 // A page brings its content, resources and annotations, each as its own copy, and the entries it
@@ -557,7 +557,7 @@ func SplitContext(ctx context.Context, src *Document, ranges ...PageRange) ([]*D
 	if src == nil {
 		return nil, argErr("no source document")
 	}
-	n := src.NumPages()
+	n := src.numPages()
 	for _, r := range ranges {
 		if r.Start < 0 || r.Count <= 0 || r.Start > n-r.Count {
 			return nil, argErr("page range %d+%d leaves the %d pages of the document", r.Start, r.Count, n)
@@ -595,7 +595,7 @@ func SplitEveryContext(ctx context.Context, src *Document, perPart int) ([]*Docu
 	if perPart < 1 {
 		return nil, argErr("pages per part must be at least 1, got %d", perPart)
 	}
-	n := src.NumPages()
+	n := src.numPages()
 	var ranges []PageRange
 	for s := 0; s < n; s += perPart {
 		ranges = append(ranges, PageRange{s, min(perPart, n-s)})
@@ -669,24 +669,24 @@ func (d *Document) pageopsWriteLabels(set pageopsLabelSet) error {
 		}
 		e := NewDict()
 		if l.style != LabelNone {
-			e.Set("S", Name(string(rune(l.style))))
+			e.set("S", Name(string(rune(l.style))))
 		}
 		if l.prefix != "" {
-			e.Set("P", TextString(l.prefix))
+			e.set("P", TextString(l.prefix))
 		}
 		if l.num != 1 {
-			e.Set("St", Int(l.num))
+			e.set("St", Int(l.num))
 		}
-		nums.Append(Int(i))
-		nums.Append(e)
+		nums.push(Int(i))
+		nums.push(e)
 	}
 	cat := d.Catalog()
 	if nums.Len() == 0 {
-		return cat.Remove("PageLabels")
+		return cat.Delete("PageLabels")
 	}
 	root := NewDict()
-	root.Set("Nums", nums)
-	return cat.Put("PageLabels", root)
+	root.set("Nums", nums)
+	return cat.Set("PageLabels", root)
 }
 
 // ---- form ---------------------------------------------------------------------------------------
@@ -700,7 +700,7 @@ func (c *pageopsCopier) initUsedNames() {
 	fields := form.Array("Fields")
 	for i := 0; fields != nil && i < fields.Len(); i++ {
 		if f, ok := fields.Get(i).(*Dict); ok {
-			if s, ok := f.String("T"); ok {
+			if s, ok := f.Text("T"); ok {
 				c.usedNames[s.Text()] = true
 			}
 		}
@@ -715,7 +715,7 @@ func (c *pageopsCopier) prepareForm() {
 	if c.srcForm == nil {
 		return
 	}
-	c.bakeApp = c.srcForm.Bool("NeedAppearances", false)
+	c.bakeApp = c.srcForm.BoolOr("NeedAppearances", false)
 	dform := c.dst.Catalog().Dict("AcroForm")
 	if dform == nil || dform.Dict("DR") == nil || c.srcForm.Dict("DR") == nil {
 		return
@@ -755,13 +755,13 @@ func (c *pageopsCopier) attachFields() error {
 	cat := c.dst.Catalog()
 	form := cat.Dict("AcroForm")
 	if form == nil {
-		if err := cat.Put("AcroForm", NewDict()); err != nil {
+		if err := cat.Set("AcroForm", NewDict()); err != nil {
 			return err
 		}
 		form = cat.Dict("AcroForm")
 	}
 	if form.Array("Fields") == nil {
-		if err := form.Put("Fields", NewArray()); err != nil {
+		if err := form.Set("Fields", NewArray()); err != nil {
 			return err
 		}
 	}
@@ -774,7 +774,7 @@ func (c *pageopsCopier) attachFields() error {
 	add := func(r Ref) error {
 		if rootSet[r] && !added[r] {
 			added[r] = true
-			return fields.Add(r)
+			return fields.Append(r)
 		}
 		return nil
 	}
@@ -806,12 +806,12 @@ func (c *pageopsCopier) attachFields() error {
 		return nil
 	}
 	if form.Has("XFA") {
-		if err := form.Remove("XFA"); err != nil {
+		if err := form.Delete("XFA"); err != nil {
 			return err
 		}
 	}
 	if c.needApp {
-		if err := form.Put("NeedAppearances", Bool(true)); err != nil {
+		if err := form.Set("NeedAppearances", Bool(true)); err != nil {
 			return err
 		}
 	}
@@ -828,7 +828,7 @@ func (c *pageopsCopier) mergeDR(form *Dict) error {
 		return nil
 	}
 	if form.Dict("DR") == nil {
-		if err := form.Put("DR", NewDict()); err != nil {
+		if err := form.Set("DR", NewDict()); err != nil {
 			return err
 		}
 	}
@@ -841,7 +841,7 @@ func (c *pageopsCopier) mergeDR(form *Dict) error {
 			continue
 		}
 		if ddr.Dict(cat) == nil {
-			if err := ddr.Put(cat, NewDict()); err != nil {
+			if err := ddr.Set(cat, NewDict()); err != nil {
 				return err
 			}
 		}
@@ -862,7 +862,7 @@ func (c *pageopsCopier) mergeDR(form *Dict) error {
 					target = pageopsFreeName(name, dsub.Has)
 				}
 			}
-			if err := dsub.Put(target, v); err != nil {
+			if err := dsub.Set(target, v); err != nil {
 				return err
 			}
 		}
@@ -879,20 +879,20 @@ func (c *pageopsCopier) writeOCGs() error {
 	cat := c.dst.Catalog()
 	if cat.Dict("OCProperties") == nil {
 		props := NewDict()
-		props.Set("OCGs", NewArray())
-		props.Set("D", NewDict())
-		if err := cat.Put("OCProperties", props); err != nil {
+		props.set("OCGs", NewArray())
+		props.set("D", NewDict())
+		if err := cat.Set("OCProperties", props); err != nil {
 			return err
 		}
 	}
 	props := cat.Dict("OCProperties")
 	if props.Array("OCGs") == nil {
-		if err := props.Put("OCGs", NewArray()); err != nil {
+		if err := props.Set("OCGs", NewArray()); err != nil {
 			return err
 		}
 	}
 	if props.Dict("D") == nil {
-		if err := props.Put("D", NewDict()); err != nil {
+		if err := props.Set("D", NewDict()); err != nil {
 			return err
 		}
 	}
@@ -919,17 +919,17 @@ func (c *pageopsCopier) writeOCGs() error {
 		if listed[g.ref.Number] {
 			continue
 		}
-		if err := ocgs.Add(g.ref); err != nil {
+		if err := ocgs.Append(g.ref); err != nil {
 			return err
 		}
 		if off[g.num] {
 			d := props.Dict("D")
 			if d.Array("OFF") == nil {
-				if err := d.Put("OFF", NewArray()); err != nil {
+				if err := d.Set("OFF", NewArray()); err != nil {
 					return err
 				}
 			}
-			if err := d.Array("OFF").Add(g.ref); err != nil {
+			if err := d.Array("OFF").Append(g.ref); err != nil {
 				return err
 			}
 		}

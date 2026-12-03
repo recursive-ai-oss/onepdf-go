@@ -33,7 +33,7 @@ func traceOf(t testing.TB, data []byte) string {
 		t.Fatal(err)
 	}
 	var sb strings.Builder
-	for i := 0; i < doc.NumPages(); i++ {
+	for i := 0; i < doc.PageCount(); i++ {
 		p, err := doc.Page(i)
 		if err != nil {
 			t.Fatal(err)
@@ -125,11 +125,11 @@ func TestTagRefusesTaggedAndRemoveTags(t *testing.T) {
 	if !errors.Is(err, onepdf.ErrTagging) || !errors.As(err, &te) || te.Reason != onepdf.TagAlreadyTagged {
 		t.Fatalf("second Tag: %v", err)
 	}
-	dry, err := doc.RemoveTags(onepdf.RemoveTagsOptions{DryRun: true})
+	dry, err := doc.RemoveTags(onepdf.WithRemoveTagsDryRun())
 	if err != nil || !dry.StructureTreeRemoved || dry.SequencesRemoved == 0 {
 		t.Fatalf("dry run %+v %v", dry, err)
 	}
-	res, err := doc.RemoveTags(onepdf.RemoveTagsOptions{})
+	res, err := doc.RemoveTags()
 	if err != nil || res.SequencesRemoved != dry.SequencesRemoved {
 		t.Fatalf("remove %+v %v", res, err)
 	}
@@ -205,7 +205,7 @@ func TestStructureStaleAfterRemoveTags(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := doc.Structure()
-	if _, err := doc.RemoveTags(onepdf.RemoveTagsOptions{}); err != nil {
+	if _, err := doc.RemoveTags(); err != nil {
 		t.Fatal(err)
 	}
 	if !old.IsStale() {
@@ -280,7 +280,7 @@ func TestStructureStaleAfterPreparePDFUA(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := doc.Structure()
-	_, _ = doc.PreparePDFUA(onepdf.PDFUAOptions{})
+	_, _ = doc.PreparePDFUA()
 	if !old.IsStale() {
 		t.Fatal("the tree read before PreparePDFUA is not stale")
 	}

@@ -33,8 +33,21 @@ type encryptionError struct{ msg string }
 func (e *encryptionError) Error() string        { return "onepdf: " + e.msg }
 func (e *encryptionError) Is(target error) bool { return target == ErrEncryption }
 
-// passwordError is returned when no password opens the document.
-type passwordError struct{ msg string }
+// PasswordError is returned by Open when no password opens the document. It matches ErrPassword.
+// A program that prompts for a password tells the two cases apart with errors.As: ask when
+// Required is true, and say the password was wrong when it is false.
+type PasswordError struct {
+	// Required is true when the document was opened without a password and needs one; false when a
+	// password was given and does not open it.
+	Required bool
+}
 
-func (e *passwordError) Error() string        { return "onepdf: " + e.msg }
-func (e *passwordError) Is(target error) bool { return target == ErrPassword }
+func (e *PasswordError) Error() string {
+	if e.Required {
+		return "onepdf: the document needs a password"
+	}
+	return "onepdf: the password does not open the document"
+}
+
+// Is reports a match with ErrPassword.
+func (e *PasswordError) Is(target error) bool { return target == ErrPassword }

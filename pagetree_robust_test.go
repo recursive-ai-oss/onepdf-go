@@ -20,7 +20,7 @@ func TestPlainSaveKeepsPageCountOfRepairedFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n := d.NumPages()
+	n := d.numPages()
 	var buf bytes.Buffer
 	if err := d.Save(&buf); err != nil {
 		t.Fatal(err)
@@ -29,7 +29,7 @@ func TestPlainSaveKeepsPageCountOfRepairedFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := d2.NumPages(); got != n || n != 2 {
+	if got := d2.numPages(); got != n || n != 2 {
 		t.Fatalf("pages %d before the save, %d after (want 2)", n, got)
 	}
 }
@@ -50,8 +50,8 @@ func TestRemovePageBreaksPageTreeCycles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.NumPages() != 3 {
-		t.Fatalf("pages %d", d.NumPages())
+	if d.numPages() != 3 {
+		t.Fatalf("pages %d", d.numPages())
 	}
 	if err := d.RemovePages(1); err != nil {
 		t.Fatal(err)
@@ -64,10 +64,10 @@ func TestRemovePageBreaksPageTreeCycles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d2.NumPages() != 2 || len(d2.LostPages()) != 0 {
-		t.Fatalf("pages %d, lost %v", d2.NumPages(), d2.LostPages())
+	if d2.numPages() != 2 || len(d2.LostPages()) != 0 {
+		t.Fatalf("pages %d, lost %v", d2.numPages(), d2.LostPages())
 	}
-	if p, _ := d2.Page(1); p.MediaBox().Right != 3 {
+	if p, _ := d2.Page(1); p.MediaBox().X1 != 3 {
 		t.Fatalf("second page is %v", p.MediaBox())
 	}
 	// The tree has no cycle: every kid entry of every node is a page or a node not above it.

@@ -36,7 +36,7 @@ func VerifyContext(ctx context.Context, doc *onepdf.Document, opts ...VerifyOpti
 		return rep, argument("nil document")
 	}
 	v.sigs = Signatures(doc)
-	if len(v.sigs) == 0 && doc.Catalog().Dict("AcroForm") == nil && doc.RevisionCount() > 1 {
+	if len(v.sigs) == 0 && doc.Catalog().Dict("AcroForm") == nil && len(doc.Revisions()) > 1 {
 		rep.Notes = append(rep.Notes, "the newest catalog has no form, so no signatures are listed")
 	}
 	for _, s := range v.sigs {
@@ -518,10 +518,10 @@ func (v *verifier) revocation(out *Verification) {
 // docMDPAt reads the certification level in force in revision rev: the
 // permission of the DocMDP signature the catalog's /Perms names.
 func (v *verifier) docMDPAt(rev int) int {
-	if rev < 0 || rev >= v.doc.RevisionCount() {
+	if rev < 0 || rev >= len(v.doc.Revisions()) {
 		return 0
 	}
-	cat := v.doc.Revision(rev).Catalog()
+	cat := v.doc.Revisions()[rev].Catalog()
 	sig := cat.Dict("Perms").Dict("DocMDP")
 	if sig == nil {
 		return 0

@@ -248,7 +248,7 @@ func fillMarkedProps(mc *device.MarkedContent, pd *Dict) {
 		mc.MCID, mc.HasMCID = int(clampInt32(int64(v))), true
 	}
 	text := func(key string) string {
-		if s, ok := pd.String(key); ok {
+		if s, ok := pd.Text(key); ok {
 			return s.Text()
 		}
 		return ""

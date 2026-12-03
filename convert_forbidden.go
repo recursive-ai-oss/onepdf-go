@@ -73,7 +73,7 @@ func pdfaActionForbidden(a *Dict) bool {
 
 // forbidden removes what PDF/A forbids and the pages do not need: actions, forbidden annotations, embedded
 // files (part 2), external stream references, transfer functions and the like.
-func (cv *converter) forbidden(o PDFAOptions) error {
+func (cv *converter) forbidden(o pdfaConfig) error {
 	d := cv.d
 	cat := d.Catalog()
 	root := cv.rootNum()
@@ -93,7 +93,7 @@ func (cv *converter) forbidden(o PDFAOptions) error {
 			own := s.externalOwnData()
 			for _, k := range []string{"F", "FFilter", "FDecodeParms"} {
 				if dd.Has(k) {
-					dd.Remove(k)
+					dd.Delete(k)
 					ext++
 					if k == "F" && len(own) > 0 {
 						s.SetStoredBytes(own)
@@ -110,7 +110,7 @@ func (cv *converter) forbidden(o PDFAOptions) error {
 		t, _ := dd.Name("Type")
 		st, _ := dd.Name("Subtype")
 		if dd.Has("Metadata") && n.owner != root && dd != cat {
-			dd.Remove("Metadata")
+			dd.Delete("Metadata")
 			meta++
 		}
 		if n.parent == "ExtGState" || t == "ExtGState" {
@@ -120,45 +120,45 @@ func (cv *converter) forbidden(o PDFAOptions) error {
 		case st == "Image" && s != nil:
 			for _, k := range []string{"Alternates", "OPI"} {
 				if dd.Has(k) {
-					dd.Remove(k)
+					dd.Delete(k)
 					entries++
 				}
 			}
 			if v, ok := dd.Get("Interpolate").(Bool); ok && bool(v) {
-				dd.Remove("Interpolate")
+				dd.Delete("Interpolate")
 				entries++
 			}
 			if ri, ok := dd.Get("Intent").(Name); ok && !pdfaIntents[string(ri)] {
-				dd.Remove("Intent")
+				dd.Delete("Intent")
 				entries++
 			}
 		case st == "Form" && s != nil:
 			for _, k := range []string{"OPI", "PS", "Ref"} {
 				if dd.Has(k) {
-					dd.Remove(k)
+					dd.Delete(k)
 					entries++
 				}
 			}
 		}
 		if dd.Has("AA") {
-			dd.Remove("AA")
+			dd.Delete("AA")
 			actions++
 		}
 		for _, k := range []string{"A", "OpenAction", "Next"} {
 			if a, ok := dd.Get(k).(*Dict); ok {
 				if st == "Widget" && k == "A" {
-					dd.Remove(k)
+					dd.Delete(k)
 					actions++
 				} else if pdfaActionForbidden(a) {
-					dd.Remove(k)
+					dd.Delete(k)
 					actions++
 				} else if s, _ := a.Name("S"); s == "GoToR" {
 					if fs, ok := a.Get("F").(*Dict); ok {
-						if f, ok := fs.String("F"); ok {
-							a.Put("F", f)
+						if f, ok := fs.Text("F"); ok {
+							a.Set("F", f)
 							files++
-						} else if f, ok := fs.String("UF"); ok {
-							a.Put("F", f)
+						} else if f, ok := fs.Text("UF"); ok {
+							a.Set("F", f)
 							files++
 						}
 					}
@@ -179,9 +179,9 @@ func (cv *converter) forbidden(o PDFAOptions) error {
 			// handled through the field below
 		}
 		if ft, _ := dd.Name("FT"); ft == "Sig" && dd.Has("V") {
-			dd.Remove("V")
-			dd.Remove("Lock")
-			dd.Remove("SV")
+			dd.Delete("V")
+			dd.Delete("Lock")
+			dd.Delete("SV")
 			sigs++
 		}
 	})
@@ -191,38 +191,38 @@ func (cv *converter) forbidden(o PDFAOptions) error {
 	// Catalog-level entries.
 	for _, k := range []string{"AA", "NeedsRendering"} {
 		if cat.Has(k) {
-			cat.Remove(k)
+			cat.Delete(k)
 			entries++
 		}
 	}
 	if p := cat.Dict("Perms"); p != nil {
 		for _, k := range p.Keys() {
 			if k != "UR3" && k != "DocMDP" {
-				p.Remove(k)
+				p.Delete(k)
 				entries++
 			}
 		}
 		if sigs > 0 {
 			for _, k := range []string{"UR3", "DocMDP"} {
 				if p.Has(k) {
-					p.Remove(k)
+					p.Delete(k)
 					entries++
 				}
 			}
 		}
 		if p.Len() == 0 {
-			cat.Remove("Perms")
+			cat.Delete("Perms")
 		}
 	}
 	if af := cat.Dict("AcroForm"); af != nil {
 		for _, k := range []string{"NeedAppearances", "XFA"} {
 			if af.Has(k) {
-				af.Remove(k)
+				af.Delete(k)
 				entries++
 			}
 		}
 		if sigs > 0 && af.Has("SigFlags") {
-			af.Remove("SigFlags")
+			af.Delete("SigFlags")
 		}
 	}
 	if sigs > 0 {
@@ -230,7 +230,7 @@ func (cv *converter) forbidden(o PDFAOptions) error {
 		cv.warn("%d signature value(s) were removed: a rewritten file cannot carry a signature; the signature field stays, empty", sigs)
 	}
 	if names := cat.Dict("Names"); names != nil && names.Has("JavaScript") {
-		names.Remove("JavaScript")
+		names.Delete("JavaScript")
 		actions++
 	}
 	annots, err := cv.annotations()
@@ -269,24 +269,24 @@ func (cv *converter) fixGState(g *Dict) int {
 	n := 0
 	if tr := g.Get("TR"); tr != nil {
 		if nm, ok := tr.(Name); !ok || nm != "Identity" {
-			g.Remove("TR")
+			g.Delete("TR")
 			n++
 		}
 	}
 	if tr := g.Get("TR2"); tr != nil {
 		if nm, ok := tr.(Name); !ok || nm != "Default" {
-			g.Remove("TR2")
+			g.Delete("TR2")
 			n++
 		}
 	}
 	if g.Has("HTP") {
-		g.Remove("HTP")
+		g.Delete("HTP")
 		n++
 	}
 	switch ht := g.Get("HT").(type) {
 	case Name:
 		if ht != "Default" {
-			g.Remove("HT")
+			g.Delete("HT")
 			n++
 		}
 	case *Dict:
@@ -303,24 +303,24 @@ func (cv *converter) fixGState(g *Dict) int {
 			ok = false
 			for i := 0; i < x.Len(); i++ {
 				if nm, isN := x.Get(i).(Name); isN && pdfaBlendModes[string(nm)] {
-					g.Put("BM", nm)
+					g.Set("BM", nm)
 					ok = true
 					break
 				}
 			}
 		}
 		if !ok {
-			g.Remove("BM")
+			g.Delete("BM")
 			n++
 		}
 	}
 	if ri, ok := g.Get("RI").(Name); ok && !pdfaIntents[string(ri)] {
-		g.Remove("RI")
+		g.Delete("RI")
 		n++
 	}
 	if sm, ok := g.Get("SMask").(*Dict); ok && sm.Has("TR") {
 		if nm, isN := sm.Get("TR").(Name); !isN || nm != "Identity" {
-			sm.Remove("TR")
+			sm.Delete("TR")
 			n++
 		}
 	}
@@ -329,12 +329,12 @@ func (cv *converter) fixGState(g *Dict) int {
 
 func pdfaFixHalftone(g, ht *Dict) int {
 	n := 0
-	if t := ht.Int("HalftoneType", 0); t != 1 && t != 5 {
-		g.Remove("HT")
+	if t := ht.IntOr("HalftoneType", 0); t != 1 && t != 5 {
+		g.Delete("HT")
 		return 1
 	}
 	if ht.Has("HalftoneName") {
-		ht.Remove("HalftoneName")
+		ht.Delete("HalftoneName")
 		n++
 	}
 	return n
@@ -359,19 +359,19 @@ func (cv *converter) recompress(s *Stream) error {
 			parms = append(parms, nil)
 		}
 	}
-	s.dict.Remove("Filter")
-	s.dict.Remove("DecodeParms")
+	s.dict.Delete("Filter")
+	s.dict.Delete("DecodeParms")
 	if len(filters) == 1 {
-		s.dict.Put("Filter", Name("FlateDecode"))
+		s.dict.Set("Filter", Name("FlateDecode"))
 	} else {
 		fa := NewArray(filters...)
-		s.dict.Put("Filter", fa)
+		s.dict.Set("Filter", fa)
 		if hasParms {
 			pa := NewArray()
 			for _, p := range parms {
-				pa.Append(p)
+				pa.push(p)
 			}
-			s.dict.Put("DecodeParms", pa)
+			s.dict.Set("DecodeParms", pa)
 		}
 	}
 	if err := s.SetStoredBytes(deflate.Zlib(data)); err != nil {

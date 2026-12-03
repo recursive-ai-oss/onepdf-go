@@ -32,7 +32,7 @@ func (ro *redObserver) beginMC(fr *redFrame, s *stream, idx int) {
 		m.tag = ops[len(ops)-1].s
 	}
 	if m.props != nil {
-		m.mcid = int(m.props.Int("MCID", -1))
+		m.mcid = int(m.props.IntOr("MCID", -1))
 		for _, k := range redAltKeys {
 			if m.props.Has(k) {
 				m.hasText = true
@@ -67,7 +67,7 @@ func (ro *redObserver) endMC(fr *redFrame) {
 		if redIsAltKey(k) {
 			continue
 		}
-		nd.Set(k, redCopyRaw(m.props.Raw(k)))
+		nd.set(k, redCopyRaw(m.props.Raw(k)))
 	}
 	w := &editWriter{}
 	w.name(m.tag)

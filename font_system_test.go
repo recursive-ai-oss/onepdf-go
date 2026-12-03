@@ -20,8 +20,8 @@ func fontTestData(t testing.TB, name string) []byte {
 
 // Installed fonts are not read unless asked for, and then only the directories named.
 func TestSystemFontProvider(t *testing.T) {
-	if SystemFontsEnabled() {
-		t.Fatal("installed fonts are on by default")
+	if d, err := OpenBytes(minimalPDF()); err != nil || d.SystemFonts() {
+		t.Fatalf("installed fonts are on by default: %v", err)
 	}
 	dir := t.TempDir()
 	data, err := os.ReadFile("testdata/embed/kit-text.ttf")

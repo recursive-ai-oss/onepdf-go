@@ -2,7 +2,10 @@ package fonts_test
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"os"
 	"slices"
 	"testing"
 
@@ -110,5 +113,20 @@ func TestSymbolicUnknownFontHasNoFace(t *testing.T) {
 	d := "/Subtype /TrueType /BaseFont /Quux /FirstChar 109 /LastChar 109 /Widths [600] /FontDescriptor << /Type /FontDescriptor /FontName /Quux /Flags 4 /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 /FontBBox [0 -200 1000 800] >>"
 	if got := outlinesOf(t, []string{d}); len(got) != 1 || len(got[0]) != 0 {
 		t.Errorf("a symbolic font drew %d points", len(got[0]))
+	}
+}
+
+// Every face is the upstream file: its hash is the one SOURCE.md lists.
+func TestFacesMatchSource(t *testing.T) {
+	src, err := os.ReadFile("SOURCE.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range fonts.Faces() {
+		sum := sha256.Sum256(f.Data())
+		line := "| `" + f.Name + ".ttf` | `" + hex.EncodeToString(sum[:]) + "` |"
+		if !bytes.Contains(src, []byte(line)) {
+			t.Errorf("SOURCE.md has no line %s", line)
+		}
 	}
 }

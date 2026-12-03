@@ -47,3 +47,19 @@ https://github.com/adobe-type-tools/agl-aglfn.
 
 The standard strings, encodings and Expert charsets in `internal/fontdata/cff_gen.go` come from the appendices of
 Adobe Technical Note 5176, and the Latin, Expert, Symbol and ZapfDingbats encodings from ISO 32000-1 Annex D.
+
+## Substitute fonts (the `fonts` module)
+
+The nested module `recursiveai.org/go/onepdf/fonts` carries font programs under the SIL Open Font License 1.1. They are
+the upstream release files, byte for byte; each licence text is in `fonts/licenses/` and must travel with the fonts. The
+root module does not include them. Where they came from, and their hashes, are in `fonts/SOURCE.md`.
+
+- Liberation Sans, Serif and Mono 2.1.5: Digitized data copyright (c) 2010 Google Corporation, with Reserved Font Arimo,
+  Tinos and Cousine; copyright (c) 2012 Red Hat, Inc., with Reserved Font Name Liberation.
+- Noto Sans Math 3.000: Copyright 2022 The Noto Project Authors (https://github.com/notofonts/math).
+- Noto Sans Symbols 2.003 and Noto Sans Symbols 2 2.008: Copyright 2022 The Noto Project Authors
+  (https://github.com/notofonts/symbols).
+
+A subset of one of these faces embedded in a document is covered by OFL-FAQ 1.12: the restrictions on modification and
+redistribution do not apply to fonts embedded in documents. The subsets carry no `name` table, so no Reserved Font Name
+is used. The font programs are never subset, converted or renamed in the module itself.

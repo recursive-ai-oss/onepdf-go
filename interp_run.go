@@ -110,15 +110,15 @@ func (in *interp) warn(format string, args ...any) {
 }
 
 // skipOverBudget reports a function that may run past Limits.MaxFunctionOps
-// and records why the thing using it is left out: a warning, and in a strict
-// document an error matching ErrLimit that stops the page. The check is made
-// where the function is read, so the device never receives colours computed
-// from a cut-off evaluation.
+// and records it: a warning, and in a strict document an error matching
+// ErrLimit that stops the page. The check is made where the function is read,
+// so the caller can leave out what would be drawn from a cut-off evaluation
+// (a shading) or knows the colours are not reliable (a tint transform).
 func (in *interp) skipOverBudget(fn pdfFunction, what string) bool {
 	if !fn.overBudget() {
 		return false
 	}
-	in.warn("%s runs past the operation limit (%d); what uses it is skipped", what, in.doc.limits.MaxFunctionOps)
+	in.warn("%s can run past the operation limit (%d); its colours are not reliable", what, in.doc.limits.MaxFunctionOps)
 	if in.doc.cfg.strict && in.err == nil {
 		in.err = limitErr("function operations", int64(in.doc.limits.MaxFunctionOps))
 	}
@@ -613,9 +613,6 @@ func (in *interp) paint(s *stream, fill, stroke, closePath bool, rule device.Fil
 		return // a lone move paints and clips nothing
 	}
 	st := &in.gs.st
-	// Paint in a space whose tint transform ran past its budget is left out.
-	fill = fill && !in.gs.fillCS.skipped
-	stroke = stroke && !in.gs.strokeCS.skipped
 	if in.hidden == 0 {
 		if (fill || stroke) && in.spendCall() {
 			switch {

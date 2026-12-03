@@ -38,9 +38,9 @@ func interpretCount(t *testing.T, f interpFile, strict bool, lim Limits) (*count
 
 const longTint = "stream:/FunctionType 4/Domain[0 1]/Range[0 1 0 1 0 1]\n{ 1 mul 1 mul 1 mul 1 mul 1 mul 1 mul 1 mul 1 mul 1 mul 1 mul 1 mul 1 mul 1 mul 1 mul 1 mul 1 mul 1 mul 1 mul 1 mul 1 mul 1 mul 1 mul 1 mul 1 mul 1 mul 1 mul 1 mul 1 mul 1 mul 1 mul 1 mul 1 mul 1 mul }"
 
-// A tint transform that can run past the operation budget is not evaluated:
-// the fill that uses it is left out with a warning, and a strict document
-// stops the page with a limit error instead.
+// A tint transform that can run past the operation budget is flagged: the
+// paint still happens, with a warning, and a strict document stops the page
+// with a limit error instead.
 func TestType4OverBudgetTintIsSkipped(t *testing.T) {
 	f := interpFile{
 		content:   "/CS1 cs 0.5 scn 0 0 10 10 re f 0 g 20 20 5 5 re f",
@@ -48,7 +48,7 @@ func TestType4OverBudgetTintIsSkipped(t *testing.T) {
 		objs:      []string{longTint},
 	}
 	dev, d, err := interpretCount(t, f, false, Limits{MaxFunctionOps: 20})
-	if err != nil || dev.fills != 1 || !hasDiag(d, "operation limit") {
+	if err != nil || dev.fills != 2 || !hasDiag(d, "operation limit") {
 		t.Fatalf("lenient: fills %d, err %v, diagnostics %v", dev.fills, err, d.Diagnostics())
 	}
 	// Within the budget the same file paints both.

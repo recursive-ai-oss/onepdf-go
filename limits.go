@@ -35,10 +35,12 @@ type Limits struct {
 	MaxGlyphs int
 	// MaxFunctionOps is the most operations one evaluation of a PostScript
 	// calculator function may run. A calculator function has no loops, so its
-	// longest path is known when it is read: one whose longest path is past the
-	// bound is never evaluated. A shading or colour space that needs it is
-	// skipped with a warning (an error matching ErrLimit when the document is
-	// strict), because its colours would not be reliable. Default 100,000.
+	// longest path is known when it is read, and a function whose longest path
+	// is past the bound is flagged. A shading that needs one is not delivered to
+	// the device, and a soft-mask transfer function is ignored; a tint
+	// transform is still used, because the paint it colours is real. Each
+	// records a warning that its colours are not reliable, an error matching
+	// ErrLimit in a strict document. Default 100,000.
 	MaxFunctionOps int
 	// MaxImagePixels is the most pixels one image may have. Default 2^28.
 	MaxImagePixels int64

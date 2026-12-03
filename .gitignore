@@ -1,0 +1,13 @@
+# Allowlist: everything at the top level is ignored unless listed here.
+/*
+!/.gitignore
+!/.gitattributes
+!/go.mod
+!/*.go
+!/README.md
+!/CHANGELOG.md
+!/LICENSE-APACHE
+!/LICENSE-MIT
+!/internal/
+!/testdata/
+!/device/

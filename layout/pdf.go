@@ -997,11 +997,11 @@ func (d *Document) PDFContext(ctx context.Context, opts ...PDFOption) (*onepdf.D
 
 // AppendTo lays the document out and adds its pages to the end of an
 // existing editable document. The pages come in as an import does: fonts and
-// images are copied, and the structure tree, page labels and outline of the
-// laid-out file are carried as the core import carries them. The target's
-// own viewer preferences and metadata are left alone.
+// images are copied and the target's own viewer preferences and metadata
+// are left alone. The pages are not tagged: the target has no structure tree
+// of the document's to extend.
 func (d *Document) AppendTo(target *onepdf.Document, opts ...PDFOption) ([]Diagnostic, error) {
-	src, diags, err := d.PDF(opts...)
+	src, diags, err := d.PDF(append(opts[:len(opts):len(opts)], WithTagging(false))...)
 	if err != nil {
 		return diags, err
 	}

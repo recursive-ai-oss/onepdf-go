@@ -211,7 +211,9 @@ type ContentsEntry struct {
 // at the end edge, as a link to the bookmark. It needs [Document.ResolveContents]
 // because the page labels are known only after the document is laid out.
 type TableOfContents struct {
-	// MaxLevel limits the levels shown; 0 means all.
+	// MinLevel and MaxLevel limit the levels shown; 0 means no limit on that
+	// side.
+	MinLevel int
 	MaxLevel int
 	// Indent is the extra start indent per level below the first.
 	Indent float64
@@ -237,7 +239,7 @@ func (t *TableOfContents) Layout(ctx *Context, c Constraint) Result {
 	col := &Column{Spacing: t.Spacing, Name: "Contents"}
 	for i := range ctx.toc {
 		e := ctx.toc[i]
-		if t.MaxLevel > 0 && e.Level > t.MaxLevel {
+		if t.MaxLevel > 0 && e.Level > t.MaxLevel || e.Level < t.MinLevel {
 			continue
 		}
 		col.Items = append(col.Items, &tocLine{t: t, e: e})

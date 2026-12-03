@@ -261,16 +261,25 @@ func (sp *Shaped) box(l *Line) {
 		st := &sp.styles[it.span]
 		if it.flags&itemInline != 0 {
 			obj := sp.p.Spans[it.span].Inline
-			switch obj.Align {
-			case InlineTop:
+			// The line always holds the strut of the text the object is in.
+			fa, fd := faceBox(it.face, it.size)
+			sa, sd := fa, fd
+			if st.LineHeight > 0 {
+				extra := (float64(st.LineHeight*it.size) - (fa + fd)) / 2
+				sa, sd = fa+float64(extra), fd+float64(extra)
+			}
+			add(sa, sd)
+			if obj.FixedLine {
+				continue
+			}
+			above, below, ok := obj.extent(fa, fd)
+			switch {
+			case !ok && obj.Align == InlineTop:
 				topH = max(topH, obj.Height)
-			case InlineBottom:
+			case !ok:
 				bottomH = max(bottomH, obj.Height)
-			case InlineMiddle:
-				m := float64(inlineMiddle * it.size)
-				add(float64(obj.Height/2)+m, max(float64(obj.Height/2)-m, 0))
 			default:
-				add(obj.Height, 0)
+				add(above, below)
 			}
 			continue
 		}
@@ -530,13 +539,16 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 		it      *item
 		linkKey *Link
 		text    string
+		// own is a link around an inline object: it covers the object's box.
+		own    bool
+		oy, oh float64
 	}
 	var decor []seg
 	var links []seg
 	extend := func(list *[]seg, key func(s *seg) bool, x0, x1 float64, st *TextStyle, it *item, lk *Link) {
 		if n := len(*list); n > 0 {
 			s := &(*list)[n-1]
-			if key(s) && absf(s.x1-x0) < 1e-6 {
+			if key(s) && !s.own && absf(s.x1-x0) < 1e-6 {
 				s.x1 = x1
 				if lk != nil && it.flags&itemInline == 0 {
 					s.text += sp.text[it.start:it.end]
@@ -548,7 +560,7 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 		if lk != nil && it.flags&itemInline == 0 {
 			txt = sp.text[it.start:it.end]
 		}
-		*list = append(*list, seg{x0, x1, st, it, lk, txt})
+		*list = append(*list, seg{x0: x0, x1: x1, st: st, it: it, linkKey: lk, text: txt})
 	}
 	for di := range order {
 		d := &order[di]
@@ -583,20 +595,13 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 		if it.flags&itemInline != 0 {
 			flush()
 			obj := sp.p.Spans[it.span].Inline
-			top := baseY - obj.Height
-			switch obj.Align {
-			case InlineTop:
-				top = lineTop
-			case InlineBottom:
-				top = lineTop + l.Height - obj.Height
-			case InlineMiddle:
-				top = baseY - float64(inlineMiddle*it.size) - float64(obj.Height/2)
-			}
+			fa, fd := faceBox(it.face, it.size)
+			top := obj.top(baseY, lineTop, l.Height, fa, fd)
 			obj.draw(c, Rect{X: pen, Y: top, W: obj.Width, H: obj.Height})
 			pen += it.adv
 			if st.Link != nil {
 				lk := st.Link
-				extend(&links, func(s *seg) bool { return s.linkKey == lk }, x0, pen, st, it, lk)
+				links = append(links, seg{x0: x0, x1: pen, st: st, it: it, linkKey: lk, own: true, oy: top, oh: obj.Height})
 			}
 			continue
 		}
@@ -695,6 +700,10 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 	for _, s := range links {
 		lk := *s.linkKey
 		lk.Contents = strings.TrimSpace(s.text)
+		if s.own {
+			c.Link(Rect{X: s.x0, Y: s.oy, W: s.x1 - s.x0, H: s.oh}, lk)
+			continue
+		}
 		c.Link(Rect{X: s.x0, Y: lineTop, W: s.x1 - s.x0, H: l.Height}, lk)
 	}
 }

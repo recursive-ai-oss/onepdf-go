@@ -265,10 +265,14 @@ func (e *Engine) Shape(p *Paragraph) (*Shaped, error) {
 	if total > 4*MaxParagraphChars {
 		return nil, fmt.Errorf("%w: paragraph of %d bytes", ErrLimit, total)
 	}
+	var notes []string
 	for i := range p.Spans {
 		if o := p.Spans[i].Inline; o != nil {
 			if err := o.validate(); err != nil {
 				return nil, err
+			}
+			if o.Note != "" {
+				notes = append(notes, o.Note)
 			}
 		}
 	}
@@ -277,6 +281,9 @@ func (e *Engine) Shape(p *Paragraph) (*Shaped, error) {
 		return nil, fmt.Errorf("%w: paragraph of more than %d characters", ErrLimit, MaxParagraphChars)
 	}
 	sp := &Shaped{p: p, text: string(textB), spanEnds: ends, align: p.Align, dir: p.Direction, indent: p.FirstLineIndent, jls: p.JustifyWithLetterSpacing}
+	for _, n := range notes {
+		sp.warnOnce(n)
+	}
 	base := e.Defaults.merge(&p.Style)
 	sp.items = make([]item, 0, min(len(sp.text)+4, 1<<20))
 	sp.glyphs = make([]glyphRec, 0, min(len(sp.text)+4, 1<<20))
@@ -430,6 +437,13 @@ func (e *Engine) shapeLine(sp *Shaped, hs, he int, gids []int, shy []int) error 
 		}
 		return -1
 	}
+	// No break next to an object that asks to stay with its neighbours.
+	keep := map[int]bool{}
+	for si, s := range sp.p.Spans {
+		if s.Inline != nil && s.Inline.KeepWithNeighbours {
+			keep[sp.spanEnds[si]-3], keep[sp.spanEnds[si]] = true, true
+		}
+	}
 	bi, ei := 0, 0
 	last := -1
 	for bi < len(e.breaks) || ei < len(extra) {
@@ -447,7 +461,7 @@ func (e *Engine) shapeLine(sp *Shaped, hs, he int, gids []int, shy []int) error 
 			continue
 		}
 		k := itemAt(pos)
-		if k < 0 || k <= last {
+		if k < 0 || k <= last || keep[hs+pos] {
 			continue
 		}
 		last = k

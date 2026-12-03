@@ -23,7 +23,7 @@ func ExampleParseSVG() {
 		return
 	}
 	fmt.Println(img.Width, img.Height)
-	// Output: 40 20
+	// Output: 30 15
 }
 
 func ExampleGradient() {

@@ -190,9 +190,10 @@ func (in *interp) extGState(s *stream, name string) {
 		}
 	}
 	if n, ok := d.Name("RI"); ok {
-		if v, ok := device.ParseRenderingIntent(string(n)); ok {
-			st.Intent = v
-		}
+		in.setIntent(string(n))
+	}
+	if v, ok := num("FL"); ok {
+		st.Flatness = v
 	}
 	if d.Has("OP") {
 		v := d.Bool("OP", false)
@@ -251,5 +252,18 @@ func (in *interp) extGState(s *stream, name string) {
 	}
 	if d.Has("TK") {
 		st.TextKnockout = d.Bool("TK", true)
+	}
+}
+
+// setIntent sets the rendering intent. An unknown name reads as
+// RelativeColorimetric (ISO 32000-2 8.6.5.8) and is kept by name so a device
+// can see what the file wrote.
+func (in *interp) setIntent(name string) {
+	st := &in.gs.st
+	v, ok := device.ParseRenderingIntent(name)
+	st.Intent = v
+	st.IntentName = ""
+	if !ok {
+		st.IntentName = name
 	}
 }

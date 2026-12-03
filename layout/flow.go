@@ -139,6 +139,17 @@ func (col *Column) Layout(ctx *Context, c Constraint) Result {
 			}
 			return finish(Partial, col.contFrom(i))
 		case Complete, Partial, Break:
+			if r.skip {
+				continue
+			}
+			if r.skipSpace {
+				if r.Node != nil {
+					r.Node.X += col.xOffset(c.W, r.W, rtl)
+					r.Node.Y += y + gap
+					nodes = append(nodes, r.Node)
+				}
+				continue
+			}
 			if r.Node != nil {
 				r.Node.X += col.xOffset(c.W, r.W, rtl)
 				r.Node.Y += y + gap
@@ -269,7 +280,7 @@ func (r *Row) MinMax(ctx *Context) (mn, mx float64) {
 		mn += a
 		mx += b
 	}
-	sp := r.Spacing * float64(max(len(r.Items)-1, 0))
+	sp := float64(r.Spacing * float64(max(len(r.Items)-1, 0)))
 	return mn + sp, mx + sp
 }
 

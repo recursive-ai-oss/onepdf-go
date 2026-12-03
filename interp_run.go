@@ -384,9 +384,7 @@ func (in *interp) operator(s *stream, kw []byte) {
 		}
 	case "ri":
 		if n, ok := s.name(len(s.ops) - 1); ok {
-			if v, ok := device.ParseRenderingIntent(n); ok {
-				st.Intent = v
-			}
+			in.setIntent(n)
 		}
 	case "i":
 		if v, ok := s.nums(1); ok {

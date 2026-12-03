@@ -1,0 +1,406 @@
+package layout
+
+import (
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+)
+
+// Inf is the width or height offered to an element that may take as much
+// room as it needs.
+var Inf = math.Inf(1)
+
+// Constraint is the room an element is offered: a width and a height (either
+// may be [Inf]) and whether nothing sits above it on its page, in which case a
+// new page would not give it more room.
+type Constraint struct {
+	W, H  float64
+	AtTop bool
+}
+
+// Status says how an element used the room it was offered.
+type Status uint8
+
+// Statuses.
+const (
+	// Complete: the whole element is placed.
+	Complete Status = iota
+	// Partial: the start is placed and Next continues on the next page.
+	Partial
+	// NoFit: nothing was placed; try again with more room (a new page).
+	NoFit
+	// Break: the element asks for a new page. Node holds anything placed
+	// before the break and Next (possibly nil) what follows it.
+	Break
+)
+
+// Result is an element's answer to a [Constraint]: how much it took and the
+// placed tree to draw. For Partial and Break, Next is the element that
+// continues on the following page; it is a new value, the original is
+// untouched, so an element may be laid out again.
+type Result struct {
+	Status Status
+	// W and H are the size the element takes.
+	W, H float64
+	// Node is the placed box, with its children, relative to the parent. It
+	// is nil when nothing is drawn.
+	Node *Node
+	Next Element
+}
+
+// Element is one thing in the tree. Layout answers one question: placed in
+// this much room, what do you take? It must be deterministic and must not
+// keep state between calls other than in the [Context]. An element returns
+// NoFit when it cannot start in the room offered; with AtTop set it reports
+// the overflow itself through [Context.Overflow].
+type Element interface {
+	Layout(ctx *Context, c Constraint) Result
+}
+
+// MinMaxer is implemented by elements that know their intrinsic widths:
+// the narrowest width they can be set in without breaking a word or box
+// (min) and the width of their natural, unwrapped layout (max). Tables and
+// rows use it for automatic widths. An element without it counts as min 0 and
+// max the width it takes when offered [Inf].
+type MinMaxer interface {
+	MinMax(ctx *Context) (min, max float64)
+}
+
+// keepWithNexter is implemented by elements and wrappers that ask to stay on
+// the page of their next sibling.
+type keepWithNexter interface {
+	keepWithNext() bool
+}
+
+// Node is a placed box. X and Y are relative to the parent's top-left corner,
+// y down. The tree is drawn with [Node.Draw] once the page is complete and
+// then dropped.
+type Node struct {
+	X, Y, W, H float64
+	// Name labels the node for debugging.
+	Name string
+	// Tag, when set, wraps the node's painting and children in a structure
+	// element; it is skipped inside an artifact.
+	Tag *Tag
+	// Artifact wraps the node in an artifact of ArtifactKind.
+	Artifact     bool
+	ArtifactKind ArtifactKind
+	// Transform maps the node's own coordinates (origin at its top-left
+	// corner) to the parent's before translation by X, Y.
+	Transform *Matrix
+	// Clip clips painting to the node's box.
+	Clip bool
+	// Alpha, when above 0, sets the constant opacity of the node.
+	Alpha float64
+	// Paint draws the node's own content at the absolute position (x, y) of
+	// its top-left corner (inside a Transform, relative to the transformed
+	// origin).
+	Paint    func(c Canvas, d *DrawState, x, y float64)
+	Children []*Node
+}
+
+// DrawState is what painting knows about the page being drawn.
+type DrawState struct {
+	Page PageInfo
+	// Total is the number of pages of the document and SectionTotal those of
+	// the section; both are known when a page is drawn.
+	Total, SectionTotal int
+	art                 int
+}
+
+// Draw paints the node and its children with the parent's top-left corner at
+// (ox, oy).
+func (n *Node) Draw(c Canvas, d *DrawState, ox, oy float64) {
+	ax, ay := ox+n.X, oy+n.Y
+	switch {
+	case n.Artifact:
+		c.BeginArtifact(n.ArtifactKind)
+		d.art++
+	case n.Tag != nil && d.art == 0:
+		c.BeginTag(n.Tag)
+	}
+	saved := n.Transform != nil || n.Clip || n.Alpha > 0
+	if saved {
+		c.Save()
+		if n.Clip {
+			c.ClipRect(Rect{X: ax, Y: ay, W: n.W, H: n.H})
+		}
+		if n.Alpha > 0 {
+			c.SetOpacity(n.Alpha)
+		}
+		if n.Transform != nil {
+			c.Concat(n.Transform.Mul(Matrix{1, 0, 0, 1, ax, ay}))
+			ax, ay = 0, 0
+		}
+	}
+	if n.Paint != nil {
+		n.Paint(c, d, ax, ay)
+	}
+	for _, ch := range n.Children {
+		ch.Draw(c, d, ax, ay)
+	}
+	if saved {
+		c.Restore()
+	}
+	switch {
+	case n.Artifact:
+		d.art--
+		c.EndArtifact()
+	case n.Tag != nil && d.art == 0:
+		c.EndTag()
+	}
+}
+
+// Options tune the engine. The zero value is the default.
+type Options struct {
+	// Widows and Orphans are the fewest lines of a split paragraph left on
+	// the next page and kept on the first page. Zero means 2 each; use 1 to
+	// switch the rule off.
+	Widows, Orphans int
+	// MaxPages bounds the pages of a document; 0 means 100000.
+	MaxPages int
+	// MaxDepth bounds the nesting of elements during layout; 0 means 256.
+	MaxDepth int
+	// Untagged turns off structure tags: no BeginTag calls are drawn.
+	Untagged bool
+	// MaxDiagnostics bounds the diagnostics kept; 0 means 1000.
+	MaxDiagnostics int
+}
+
+func (o Options) widows() int {
+	if o.Widows <= 0 {
+		return 2
+	}
+	return o.Widows
+}
+func (o Options) orphans() int {
+	if o.Orphans <= 0 {
+		return 2
+	}
+	return o.Orphans
+}
+func (o Options) maxPages() int {
+	if o.MaxPages <= 0 {
+		return 100000
+	}
+	return o.MaxPages
+}
+func (o Options) maxDepth() int {
+	if o.MaxDepth <= 0 {
+		return 256
+	}
+	return o.MaxDepth
+}
+
+// Diagnostic is a note the engine records instead of failing: an element
+// taller than a page that had to split, a table squeezed below its narrowest
+// content.
+type Diagnostic struct {
+	Path    string
+	Message string
+}
+
+type pathEntry struct {
+	name string
+	idx  int
+}
+
+// Context carries the state of one layout run: the paragraph engine, options,
+// the element path for errors and the first error. Elements get it in
+// Layout. A Context is not safe for concurrent use.
+type Context struct {
+	// Engine is the paragraph engine for this run.
+	Engine *Engine
+	opts   Options
+
+	path  []pathEntry
+	depth int
+	err   error
+	dir   Direction
+	diags []Diagnostic
+	page  PageInfo
+
+	texts     map[*TextBlock]*textCache
+	tags      map[any]*Tag
+	noPara    int
+	totals    bool
+	listDepth int
+	warnings  []string
+	tableSt   map[*Table]*tableState
+}
+
+// NewContext returns a context for laying out elements outside a Document.
+func NewContext(e *Engine, o Options) *Context {
+	return &Context{Engine: e, opts: o, texts: map[*TextBlock]*textCache{}, tags: map[any]*Tag{}, tableSt: map[*Table]*tableState{}}
+}
+
+// Options returns the options of the run.
+func (ctx *Context) Options() Options { return ctx.opts }
+
+// Direction returns the base direction of the content being laid out; never
+// Auto.
+func (ctx *Context) Direction() Direction {
+	if ctx.dir == RTL {
+		return RTL
+	}
+	return LTR
+}
+
+// Err returns the first error recorded in this run.
+func (ctx *Context) Err() error { return ctx.err }
+
+// Fail records the first error of the run; elements then return NoFit and
+// layout stops.
+func (ctx *Context) Fail(err error) {
+	if ctx.err == nil {
+		ctx.err = err
+	}
+}
+
+// Note records a diagnostic at the current element path.
+func (ctx *Context) Note(format string, args ...any) {
+	limit := ctx.opts.MaxDiagnostics
+	if limit <= 0 {
+		limit = 1000
+	}
+	if len(ctx.diags) >= limit {
+		return
+	}
+	ctx.diags = append(ctx.diags, Diagnostic{Path: ctx.pathString(), Message: fmt.Sprintf(format, args...)})
+}
+
+// Diagnostics returns the notes recorded so far.
+func (ctx *Context) Diagnostics() []Diagnostic { return ctx.diags }
+
+// Overflow records an [OverflowError] for the current element path: the
+// element needed needW x needH and was offered c.
+func (ctx *Context) Overflow(c Constraint, needW, needH float64) {
+	ctx.Fail(&OverflowError{Path: ctx.pathString(), AvailW: c.W, AvailH: c.H, NeedW: needW, NeedH: needH})
+}
+
+func (ctx *Context) pathString() string {
+	var b strings.Builder
+	for i, p := range ctx.path {
+		if i > 0 {
+			b.WriteString(" > ")
+		}
+		b.WriteString(p.name)
+		if p.idx >= 0 {
+			b.WriteByte(' ')
+			b.WriteString(strconv.Itoa(p.idx))
+		}
+	}
+	return b.String()
+}
+
+// namer is implemented by elements that name themselves in error paths.
+type namer interface{ name() string }
+
+// enter pushes the label of the slot an element sits in (skipped when empty)
+// and the element's own name, and reports how many entries it pushed; -1
+// means the depth limit was hit.
+func (ctx *Context) enter(label string, idx int, e Element) int {
+	if ctx.depth >= ctx.opts.maxDepth() {
+		ctx.Fail(fmt.Errorf("%w: elements nested deeper than %d (%s)", ErrLimit, ctx.opts.maxDepth(), ctx.pathString()))
+		return -1
+	}
+	ctx.depth++
+	n := 0
+	if label != "" {
+		ctx.path = append(ctx.path, pathEntry{label, idx})
+		n++
+	}
+	if nm, ok := e.(namer); ok {
+		ctx.path = append(ctx.path, pathEntry{nm.name(), -1})
+		n++
+	}
+	return n
+}
+
+func (ctx *Context) leave(n int) {
+	ctx.depth--
+	ctx.path = ctx.path[:len(ctx.path)-n]
+}
+
+// Layout lays out a child. label names the slot the child sits in ("Item",
+// "Header"; empty for none) and idx its number or -1; the element adds its own
+// name. Container elements call it for every child so that errors name the
+// element and nesting depth is bounded.
+func (ctx *Context) Layout(label string, idx int, e Element, c Constraint) Result {
+	if ctx.err != nil || e == nil {
+		return Result{Status: NoFit}
+	}
+	n := ctx.enter(label, idx, e)
+	if n < 0 {
+		return Result{Status: NoFit}
+	}
+	r := e.Layout(ctx, c)
+	ctx.leave(n)
+	if ctx.err != nil {
+		return Result{Status: NoFit}
+	}
+	return r
+}
+
+// minMax returns the intrinsic widths of an element.
+func (ctx *Context) minMax(label string, idx int, e Element) (mn, mx float64) {
+	if e == nil || ctx.err != nil {
+		return 0, 0
+	}
+	if m, ok := e.(MinMaxer); ok {
+		n := ctx.enter(label, idx, e)
+		if n < 0 {
+			return 0, 0
+		}
+		mn, mx = m.MinMax(ctx)
+		ctx.leave(n)
+		return mn, mx
+	}
+	r := ctx.Layout(label, idx, e, Constraint{W: Inf, H: Inf})
+	return 0, r.W
+}
+
+// tagFor returns the one tag of an element, so the pieces of an element that
+// splits over pages share it. It returns nil when tagging is off or the
+// element sits inside a structure element that owns its text.
+func (ctx *Context) tagFor(key any, role string) *Tag {
+	if ctx.opts.Untagged {
+		return nil
+	}
+	if t := ctx.tags[key]; t != nil {
+		return t
+	}
+	t := &Tag{Role: role}
+	ctx.tags[key] = t
+	return t
+}
+
+// newTag returns a fresh tag, or nil when tagging is off.
+func (ctx *Context) newTag(role string) *Tag {
+	if ctx.opts.Untagged {
+		return nil
+	}
+	return &Tag{Role: role}
+}
+
+func isKeepWithNext(e Element) bool {
+	if k, ok := e.(keepWithNexter); ok {
+		return k.keepWithNext()
+	}
+	return false
+}
+
+// contResult wraps a child's result for a wrapper element: size, node
+// adjustments and continuation are filled by the caller.
+func finite(f float64) bool { return f < 1e300 }
+
+func clampf(v, lo, hi float64) float64 {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}

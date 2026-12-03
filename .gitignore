@@ -11,3 +11,5 @@
 !/internal/
 !/testdata/
 !/device/
+!/layout/
+!/go.sum

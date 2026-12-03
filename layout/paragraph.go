@@ -1,0 +1,707 @@
+package layout
+
+import (
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"recursiveai.org/go/onefont"
+)
+
+// MaxParagraphChars is the longest paragraph the engine accepts, in
+// characters after normalisation.
+const MaxParagraphChars = 1 << 24
+
+const (
+	scriptScale = 0.65
+	// fitEps absorbs rounding in sums of advances when deciding whether a
+	// line fits.
+	fitEps = 1e-9
+)
+
+// Engine is the paragraph engine: it shapes styled text with onefont and
+// breaks it into lines. An Engine keeps scratch buffers and a cache of font
+// chains and is not safe for concurrent use; use one per goroutine. The
+// Fonts it was made with must not change while it is in use.
+type Engine struct {
+	fonts  *Fonts
+	shaper onefont.Shaper
+	seg    onefont.Segmenter
+	bidi   onefont.Bidi
+	run    onefont.Run
+	chains map[string]*chainEntry
+	// Defaults is the style every paragraph's own style is merged over.
+	Defaults TextStyle
+
+	breaks []onefont.LineBreak
+	groups []grp
+}
+
+type grp struct{ a, b int }
+
+type chainEntry struct {
+	faces []*FontFace
+	chain *onefont.FallbackChain
+}
+
+// NewEngine returns a paragraph engine over a font registry.
+func NewEngine(f *Fonts) *Engine {
+	if f == nil {
+		f = NewFonts()
+	}
+	return &Engine{fonts: f, chains: map[string]*chainEntry{}}
+}
+
+// Fonts returns the registry the engine resolves families against.
+func (e *Engine) Fonts() *Fonts { return e.fonts }
+
+func (e *Engine) chainFor(st *TextStyle) (*chainEntry, error) {
+	var kb strings.Builder
+	for _, f := range st.Families {
+		kb.WriteString(f)
+		kb.WriteByte(0)
+	}
+	kb.WriteString("|")
+	kb.WriteString(strconv.Itoa(st.Weight))
+	kb.WriteByte(',')
+	kb.WriteString(strconv.Itoa(st.Width))
+	if st.Italic {
+		kb.WriteByte('i')
+	}
+	key := kb.String()
+	if ce := e.chains[key]; ce != nil {
+		return ce, nil
+	}
+	faces, err := e.fonts.resolve(st.Families, st.Weight, st.Width, st.Italic)
+	if err != nil {
+		return nil, err
+	}
+	fs := make([]onefont.Font, len(faces))
+	for i, f := range faces {
+		fs[i] = f.Font
+	}
+	ce := &chainEntry{faces: faces, chain: onefont.NewFallbackChain(fs...)}
+	e.chains[key] = ce
+	return ce, nil
+}
+
+// glyphRec is one shaped glyph, in points.
+type glyphRec struct {
+	id     uint16
+	adv    float64
+	dx, dy float64 // dy is y up
+}
+
+const (
+	itemHang    = 1 << iota // trailing whitespace hangs
+	itemStretch             // U+0020, U+00A0, U+3000
+)
+
+type item struct {
+	start, end int32 // byte range in the normalised text
+	g0, g1     int32 // glyph range in Shaped.glyphs
+	face       *FontFace
+	span       int32
+	level      uint8
+	flags      uint8
+	size       float64
+	raise      float64
+	adv        float64
+}
+
+type opp struct {
+	item int32
+	hyph bool
+}
+
+type hardLine struct {
+	start, end int // text byte range, without the '\n'
+	i0, i1     int // item range
+	o0, o1     int // opportunity range (the last is the end of the line)
+	rtl        bool
+	emptyFace  *FontFace
+	emptySpan  int
+}
+
+// Shaped is a paragraph that has been normalised, itemised and shaped. It
+// does not depend on the width: [Shaped.Layout] breaks it into lines for any
+// width. A Shaped is immutable once made, except that Layout caches hyphen
+// glyphs, so use one from one goroutine at a time.
+type Shaped struct {
+	p        *Paragraph
+	text     string
+	spanEnds []int
+	styles   []TextStyle
+	items    []item
+	glyphs   []glyphRec
+	opps     []opp
+	hls      []hardLine
+	cum      []float64 // prefix advance sums, one per item boundary of a hard line (indexed i - hardline offset)
+	trim     []int32   // for each item boundary, the index after dropping trailing hanging items
+	hyph     map[hyphKey]hyphGlyph
+	// Warnings lists characters no font of their style had; they are drawn
+	// as the first font's missing-glyph box.
+	Warnings []string
+
+	align  Alignment
+	dir    Direction
+	indent float64
+	jls    bool
+
+	minContent, maxContent float64
+	haveContent            bool
+}
+
+type hyphKey struct {
+	face *FontFace
+	size float64
+}
+type hyphGlyph struct {
+	id  uint16
+	adv float64
+	ok  bool
+}
+
+func isHangSpace(r rune) bool {
+	if r == 0xA0 || r == 0x202F || r == 0x2007 {
+		return false
+	}
+	return r == ' ' || unicode.Is(unicode.Zs, r)
+}
+
+func isStretchSpace(r rune) bool { return r == ' ' || r == 0xA0 || r == 0x3000 }
+
+// normalise applies the paragraph pipeline's first step: line ends become
+// '\n', tabs become spaces, other control characters, U+FFFC and soft
+// hyphens are dropped (the soft hyphen positions are remembered).
+func normalise(spans []Span) (text []byte, ends []int, shy []int) {
+	n := 0
+	for i := range spans {
+		n += len(spans[i].Text)
+	}
+	text = make([]byte, 0, n)
+	ends = make([]int, len(spans))
+	for si := range spans {
+		s := spans[si].Text
+		for i := 0; i < len(s); {
+			r, w := utf8.DecodeRuneInString(s[i:])
+			if r == utf8.RuneError && w == 1 {
+				r = 0xFFFD
+			}
+			i += w
+			switch {
+			case r == '\r':
+				if i < len(s) && s[i] == '\n' {
+					i++
+				}
+				text = append(text, '\n')
+			case r == '\n' || r == 0x2028 || r == 0x2029:
+				text = append(text, '\n')
+			case r == '\t':
+				text = append(text, ' ')
+			case r == 0xAD:
+				shy = append(shy, len(text))
+			case r == 0xFFFC, r < 0x20, r >= 0x7F && r < 0xA0:
+			default:
+				text = utf8.AppendRune(text, r)
+			}
+		}
+		ends[si] = len(text)
+	}
+	return text, ends, shy
+}
+
+func dirOf(d Direction) onefont.Direction {
+	switch d {
+	case LTR:
+		return onefont.DirectionLTR
+	case RTL:
+		return onefont.DirectionRTL
+	}
+	return onefont.DirectionAuto
+}
+
+// groupKey says which spans may be shaped together: same families, weight,
+// width, italic, language, script position and features. Size, colour,
+// spacing and decoration may differ.
+func groupKey(s *TextStyle) string {
+	var b strings.Builder
+	for _, f := range s.Families {
+		b.WriteString(f)
+		b.WriteByte(0)
+	}
+	fmt.Fprintf(&b, "|%d,%d,%v,%s,%d", s.Weight, s.Width, s.Italic, s.Language, s.Script)
+	for _, f := range s.Features {
+		fmt.Fprintf(&b, ",%s=%d", f.Tag, f.Value)
+	}
+	return b.String()
+}
+
+// Shape normalises, itemises and shapes a paragraph. It returns an error
+// wrapping [ErrFontNotRegistered] when a style resolves to no font and
+// [ErrLimit] for a paragraph over [MaxParagraphChars].
+func (e *Engine) Shape(p *Paragraph) (*Shaped, error) {
+	total := 0
+	for i := range p.Spans {
+		total += len(p.Spans[i].Text)
+	}
+	if total > 4*MaxParagraphChars {
+		return nil, fmt.Errorf("%w: paragraph of %d bytes", ErrLimit, total)
+	}
+	textB, ends, shy := normalise(p.Spans)
+	if utf8.RuneCount(textB) > MaxParagraphChars {
+		return nil, fmt.Errorf("%w: paragraph of more than %d characters", ErrLimit, MaxParagraphChars)
+	}
+	sp := &Shaped{p: p, text: string(textB), spanEnds: ends, align: p.Align, dir: p.Direction, indent: p.FirstLineIndent, jls: p.JustifyWithLetterSpacing}
+	base := e.Defaults.merge(&p.Style)
+	sp.items = make([]item, 0, min(len(sp.text)+4, 1<<20))
+	sp.glyphs = make([]glyphRec, 0, min(len(sp.text)+4, 1<<20))
+	sp.styles = make([]TextStyle, len(p.Spans))
+	gids := make([]int, len(p.Spans))
+	keys := map[string]int{}
+	for i := range p.Spans {
+		st := base.merge(&p.Spans[i].Style)
+		st.finish()
+		sp.styles[i] = st
+		k := groupKey(&st)
+		id, ok := keys[k]
+		if !ok {
+			id = len(keys)
+			keys[k] = id
+		}
+		gids[i] = id
+	}
+	if len(p.Spans) == 0 {
+		st := base
+		st.finish()
+		sp.styles = append(sp.styles, st)
+		sp.spanEnds = []int{0}
+		gids = []int{0}
+	}
+
+	// Hard lines.
+	text := sp.text
+	hs := 0
+	for hs <= len(text) {
+		he := strings.IndexByte(text[hs:], '\n')
+		last := he < 0
+		if last {
+			he = len(text)
+		} else {
+			he += hs
+		}
+		if err := e.shapeLine(sp, hs, he, gids, shy); err != nil {
+			return nil, err
+		}
+		if last {
+			break
+		}
+		hs = he + 1
+	}
+	// Prefix sums and trailing-space table, per hard line.
+	sp.cum = make([]float64, len(sp.items)+len(sp.hls)+1)
+	sp.trim = make([]int32, len(sp.items)+len(sp.hls)+1)
+	return sp, sp.finishTables()
+}
+
+// spanAt returns the index of the span holding byte offset pos, searching
+// from hint.
+func (sp *Shaped) spanAt(pos int) int {
+	i := sort.SearchInts(sp.spanEnds, pos+1)
+	if i >= len(sp.spanEnds) {
+		i = len(sp.spanEnds) - 1
+	}
+	return i
+}
+
+func (e *Engine) shapeLine(sp *Shaped, hs, he int, gids []int, shy []int) error {
+	hl := hardLine{start: hs, end: he, i0: len(sp.items), o0: len(sp.opps)}
+	text := sp.text
+	// An empty line, or one that shaped to nothing, has the height of the font
+	// at its position.
+	si0 := sp.spanAt(hs)
+	if hs > 0 && hs == he {
+		si0 = sp.spanAt(hs - 1)
+	}
+	ce0, err := e.chainFor(&sp.styles[si0])
+	if err != nil {
+		return err
+	}
+	hl.emptyFace, hl.emptySpan = ce0.faces[0], si0
+	hl.rtl = sp.dir == RTL
+	if hs == he {
+		hl.i1 = hl.i0
+		sp.opps = append(sp.opps, opp{item: int32(len(sp.items))})
+		hl.o1 = len(sp.opps)
+		sp.hls = append(sp.hls, hl)
+		return nil
+	}
+	line := text[hs:he]
+	e.bidi.Resolve(line, dirOf(sp.dir))
+	hl.rtl = e.bidi.ParagraphLevel()&1 == 1
+	type brun struct {
+		s, e  int
+		level uint8
+	}
+	var bruns []brun
+	for r := range e.bidi.Runs(0, len(line)) {
+		bruns = append(bruns, brun{r.Start, r.End, uint8(r.Level)})
+	}
+	for _, br := range bruns {
+		// Split at group changes of the spans.
+		a := br.s
+		for a < br.e {
+			si := sp.spanAt(hs + a)
+			b := min(sp.spanEnds[si]-hs, br.e)
+			for b < br.e {
+				nsi := sp.spanAt(hs + b)
+				if gids[nsi] != gids[si] {
+					break
+				}
+				b = min(sp.spanEnds[nsi]-hs, br.e)
+			}
+			if b <= a {
+				b = br.e
+			}
+			if err := e.shapePiece(sp, hs, a, b, si, br.level); err != nil {
+				return err
+			}
+			a = b
+		}
+	}
+	hl.i1 = len(sp.items)
+
+	// Break opportunities: UAX #14, then soft hyphens and hyphenator points
+	// where UAX #14 offers none.
+	e.breaks = e.seg.AppendLineBreaks(e.breaks[:0], line)
+	uax := map[int]bool{}
+	for _, b := range e.breaks {
+		uax[b.Pos] = true
+	}
+	var extra []int
+	for _, p := range shy {
+		if p > hs && p < he && !uax[p-hs] {
+			extra = append(extra, p-hs)
+		}
+	}
+	if sp.p.Hyphenator != nil {
+		extra = append(extra, hyphenationPoints(sp, line, hs, uax)...)
+	}
+	sort.Ints(extra)
+	items := sp.items[hl.i0:hl.i1]
+	itemAt := func(pos int) int { // item starting at line offset pos, or -1
+		g := int32(hs + pos)
+		i := sort.Search(len(items), func(k int) bool { return items[k].start >= g })
+		if i < len(items) && items[i].start == g {
+			return hl.i0 + i
+		}
+		return -1
+	}
+	bi, ei := 0, 0
+	last := -1
+	for bi < len(e.breaks) || ei < len(extra) {
+		var pos int
+		hyph := false
+		if ei >= len(extra) || (bi < len(e.breaks) && e.breaks[bi].Pos <= extra[ei]) {
+			pos = e.breaks[bi].Pos
+			bi++
+		} else {
+			pos = extra[ei]
+			ei++
+			hyph = true
+		}
+		if pos >= len(line) {
+			continue
+		}
+		k := itemAt(pos)
+		if k < 0 || k <= last {
+			continue
+		}
+		last = k
+		sp.opps = append(sp.opps, opp{item: int32(k), hyph: hyph})
+	}
+	sp.opps = append(sp.opps, opp{item: int32(hl.i1)})
+	hl.o1 = len(sp.opps)
+	sp.hls = append(sp.hls, hl)
+	return nil
+}
+
+// hyphenationPoints asks the hyphenator about every word of a line.
+func hyphenationPoints(sp *Shaped, line string, hs int, uax map[int]bool) []int {
+	var out []int
+	i := 0
+	for i < len(line) {
+		r, w := utf8.DecodeRuneInString(line[i:])
+		if !(unicode.IsLetter(r) || unicode.IsMark(r)) {
+			i += w
+			continue
+		}
+		j := i
+		for j < len(line) {
+			r, w := utf8.DecodeRuneInString(line[j:])
+			if !(unicode.IsLetter(r) || unicode.IsMark(r)) {
+				break
+			}
+			j += w
+		}
+		word := line[i:j]
+		lang := sp.styles[sp.spanAt(hs+i)].Language
+		prev := 0
+		for _, p := range sp.p.Hyphenator.Hyphenate(word, lang) {
+			if p <= prev || p >= len(word) || !utf8.RuneStart(word[p]) {
+				continue
+			}
+			prev = p
+			if !uax[i+p] {
+				out = append(out, i+p)
+			}
+		}
+		i = j
+	}
+	return out
+}
+
+func featureList(st *TextStyle, extra string) []onefont.Feature {
+	var fs []onefont.Feature
+	for _, f := range st.Features {
+		if t, err := onefont.ParseTag(padTag(f.Tag)); err == nil {
+			fs = append(fs, onefont.Feature{Tag: t, Value: f.Value})
+		}
+	}
+	if extra != "" {
+		if f, err := onefont.ParseFeature(extra); err == nil {
+			fs = append(fs, f)
+		}
+	}
+	return fs
+}
+
+func padTag(s string) string {
+	for len(s) < 4 {
+		s += " "
+	}
+	return s
+}
+
+func (e *Engine) shapePiece(sp *Shaped, hs, a, b, si int, level uint8) error {
+	st := &sp.styles[si]
+	ce, err := e.chainFor(st)
+	if err != nil {
+		return err
+	}
+	piece := sp.text[hs+a : hs+b]
+	dir := onefont.DirectionLTR
+	if level&1 == 1 {
+		dir = onefont.DirectionRTL
+	}
+	for fr := range ce.chain.Runs(piece) {
+		face := ce.faces[fr.Font]
+		sub := piece[fr.Start:fr.End]
+		off := hs + a + fr.Start
+		opts := []onefont.ShapeOption{onefont.WithDirection(dir)}
+		if st.Language != "" {
+			opts = append(opts, onefont.WithLanguage(st.Language))
+		}
+		scale, raise := 1.0, 0.0
+		var feats []onefont.Feature
+		switch st.Script {
+		case Superscript, Subscript:
+			tag := "sups"
+			if st.Script == Subscript {
+				tag = "subs"
+			}
+			plain := featureList(st, "")
+			var base []uint16
+			if err := e.shaper.Shape(&e.run, sub, face.Font, append(opts, onefont.WithFeatures(plain...))...); err != nil {
+				return err
+			}
+			for _, g := range e.run.Glyphs {
+				base = append(base, uint16(g))
+			}
+			feats = featureList(st, tag)
+			if err := e.shaper.Shape(&e.run, sub, face.Font, append(opts, onefont.WithFeatures(feats...))...); err != nil {
+				return err
+			}
+			same := len(base) == len(e.run.Glyphs)
+			for i := 0; same && i < len(base); i++ {
+				same = base[i] == uint16(e.run.Glyphs[i])
+			}
+			if same {
+				// No font forms: scale and shift.
+				scale = scriptScale
+				m := face.Font.Metrics()
+				upem := float64(face.Font.UnitsPerEm())
+				if st.Script == Superscript {
+					y := float64(m.SuperscriptYOffset)
+					if y == 0 {
+						y = 0.35 * upem
+					}
+					raise = y / upem * st.Size
+				} else {
+					y := float64(m.SubscriptYOffset)
+					if y == 0 {
+						y = 0.14 * upem
+					}
+					raise = -y / upem * st.Size
+					if raise > 0 {
+						raise = -raise
+					}
+				}
+				if err := e.shaper.Shape(&e.run, sub, face.Font, append(opts, onefont.WithFeatures(plain...))...); err != nil {
+					return err
+				}
+			}
+		default:
+			if len(st.Features) > 0 {
+				opts = append(opts, onefont.WithFeatures(featureList(st, "")...))
+			}
+			if err := e.shaper.Shape(&e.run, sub, face.Font, opts...); err != nil {
+				return err
+			}
+		}
+		e.itemsFromRun(sp, face, off, len(sub), si, level, scale, raise)
+	}
+	return nil
+}
+
+// itemsFromRun cuts a shaped run into one item per cluster, in logical
+// order, and records the glyphs of each cluster in display order.
+func (e *Engine) itemsFromRun(sp *Shaped, face *FontFace, off, n, si int, level uint8, scale, raise float64) {
+	run := &e.run
+	ng := run.Len()
+	if ng == 0 {
+		return
+	}
+	upem := float64(face.Font.UnitsPerEm())
+	rtl := level&1 == 1
+	// Group boundaries in array order.
+	groups := e.groups[:0]
+	for i := 0; i < ng; {
+		j := i + 1
+		for j < ng && run.Clusters[j] == run.Clusters[i] {
+			j++
+		}
+		groups = append(groups, grp{i, j})
+		i = j
+	}
+	e.groups = groups
+	nGroups := len(groups)
+	logical := func(k int) grp {
+		if rtl {
+			return groups[nGroups-1-k]
+		}
+		return groups[k]
+	}
+	sIdx := si
+	for k := 0; k < nGroups; k++ {
+		g := logical(k)
+		cs := run.Clusters[g.a]
+		ce := n
+		if k+1 < nGroups {
+			ce = run.Clusters[logical(k+1).a]
+		}
+		if ce <= cs {
+			continue
+		}
+		start := off + cs
+		for sIdx < len(sp.spanEnds)-1 && sp.spanEnds[sIdx] <= start {
+			sIdx++
+		}
+		st := &sp.styles[sIdx]
+		size := st.Size * scale
+		it := item{start: int32(start), end: int32(off + ce), g0: int32(len(sp.glyphs)), face: face, span: int32(sIdx), level: level, size: size, raise: raise}
+		r, _ := utf8.DecodeRuneInString(sp.text[start:])
+		if isHangSpace(r) {
+			it.flags |= itemHang
+		}
+		if isStretchSpace(r) {
+			it.flags |= itemStretch
+		}
+		var adv float64
+		for i := g.a; i < g.b; i++ {
+			gl := glyphRec{id: uint16(run.Glyphs[i]),
+				adv: float64(run.AdvanceX[i]) * size / upem,
+				dx:  float64(run.OffsetX[i]) * size / upem,
+				dy:  float64(run.OffsetY[i]) * size / upem}
+			if gl.id == 0 && !isInvisibleRune(r) {
+				sp.warnMissing(sp.text[start:off+ce], r)
+			}
+			adv += gl.adv
+			sp.glyphs = append(sp.glyphs, gl)
+		}
+		if st.LetterSpacing != 0 {
+			adv += st.LetterSpacing
+			sp.glyphs[len(sp.glyphs)-1].adv += st.LetterSpacing
+		}
+		it.g1 = int32(len(sp.glyphs))
+		it.adv = adv
+		sp.items = append(sp.items, it)
+	}
+}
+
+func isInvisibleRune(r rune) bool {
+	return r == 0x200B || r == 0x200C || r == 0x200D || r == 0x2060 || r == 0xFEFF
+}
+
+func (sp *Shaped) warnMissing(s string, r rune) {
+	msg := fmt.Sprintf("no font has U+%04X", r)
+	for _, w := range sp.Warnings {
+		if w == msg {
+			return
+		}
+	}
+	if len(sp.Warnings) < 64 {
+		sp.Warnings = append(sp.Warnings, msg)
+	}
+}
+
+// finishTables fills the prefix sums and the trailing-space table.
+// Index space: item boundary i of hard line h is stored at i + h (each hard
+// line has i1-i0+1 boundaries).
+func (sp *Shaped) finishTables() error {
+	for h := range sp.hls {
+		hl := &sp.hls[h]
+		base := hl.i0 + h
+		sp.cum[base] = 0
+		sp.trim[base] = int32(hl.i0)
+		for i := hl.i0; i < hl.i1; i++ {
+			sp.cum[base+(i-hl.i0)+1] = sp.cum[base+(i-hl.i0)] + sp.items[i].adv
+			if sp.items[i].flags&itemHang != 0 {
+				sp.trim[base+(i-hl.i0)+1] = sp.trim[base+(i-hl.i0)]
+			} else {
+				sp.trim[base+(i-hl.i0)+1] = int32(i + 1)
+			}
+		}
+	}
+	return nil
+}
+
+func (sp *Shaped) hyphenFor(face *FontFace, size float64) hyphGlyph {
+	k := hyphKey{face, size}
+	if sp.hyph == nil {
+		sp.hyph = map[hyphKey]hyphGlyph{}
+	}
+	if g, ok := sp.hyph[k]; ok {
+		return g
+	}
+	var hg hyphGlyph
+	f := face.Font
+	for _, r := range []rune{0x2010, '-'} {
+		if id := f.GlyphIndex(r); id != 0 {
+			hg = hyphGlyph{id: uint16(id), adv: float64(f.Advance(id)) * size / float64(f.UnitsPerEm()), ok: true}
+			break
+		}
+	}
+	sp.hyph[k] = hg
+	return hg
+}
+
+// hyphenWidth is the width of the hyphen drawn when a line ends before item
+// idx at a hyphenation point.
+func (sp *Shaped) hyphenWidth(idx int) float64 {
+	it := &sp.items[idx-1]
+	return sp.hyphenFor(it.face, it.size).adv
+}

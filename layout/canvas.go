@@ -1,0 +1,246 @@
+package layout
+
+// Canvas is what the engine draws on. A PDF writer, a display list or a test
+// recorder implements it; the engine never writes bytes itself.
+//
+// Coordinates are page coordinates in points: the origin is the top-left
+// corner of the page and y grows downwards. A consumer that draws into a PDF
+// content stream maps a point to user space with y' = pageHeight - y. Sizes
+// of glyphs and strokes are in points as well.
+//
+// Calls arrive in painting order. Save and Restore bracket graphics state
+// (Concat, clipping, opacity) and are always balanced within a page, as are
+// BeginTag/EndTag and BeginArtifact/EndArtifact. Tags nest; an artifact
+// contains no tags (the engine suppresses them inside one).
+//
+// Everything passed by pointer or slice is valid for that call only: copy
+// what you keep. Fonts are shared: the same *FontFace means the same font, so
+// it is a good cache key for embedding and subsetting.
+type Canvas interface {
+	// GlyphRun draws shaped glyphs at their positions. See [GlyphRun].
+	GlyphRun(r *GlyphRun)
+	// FillRect fills the rectangle with a colour, at the current opacity.
+	FillRect(r Rect, c Color)
+	// FillRoundedRect fills a rectangle with the same corner radius on every
+	// corner (radius is at most half the shorter side).
+	FillRoundedRect(r Rect, radius float64, c Color)
+	// StrokeRoundedRect strokes the outline of a rounded rectangle; the
+	// stroke lies inside r.
+	StrokeRoundedRect(r Rect, radius, width float64, c Color)
+	// Line strokes a straight line with a width and dash style. Butt caps.
+	Line(x0, y0, x1, y1, width float64, c Color, style LineStyle)
+	// Image draws a caller-supplied image source scaled into the rectangle.
+	// Source is whatever the caller put in the [Image] element.
+	Image(source any, r Rect)
+
+	// Save and Restore push and pop the graphics state.
+	Save()
+	Restore()
+	// Concat multiplies the current transformation by m: a point (x, y) of
+	// later calls is mapped to (A*x + C*y + E, B*x + D*y + F) in the
+	// coordinates before the call.
+	Concat(m Matrix)
+	// ClipRect and ClipRoundedRect intersect the clip with a rectangle.
+	ClipRect(r Rect)
+	ClipRoundedRect(r Rect, radius float64)
+	// SetOpacity sets the constant alpha, 0 to 1, for later painting. It is
+	// reset by Restore.
+	SetOpacity(a float64)
+
+	// BeginTag opens a structure element; every call with the same *Tag, on
+	// this page or a later one, belongs to the same element (an element that
+	// splits over pages calls BeginTag once per piece). Children are tags
+	// opened before the matching EndTag.
+	BeginTag(t *Tag)
+	EndTag()
+	// BeginArtifact opens decoration that has no structure: backgrounds,
+	// borders, rules, headers and footers.
+	BeginArtifact(kind ArtifactKind)
+	EndArtifact()
+
+	// Link adds a link annotation over r (page coordinates, before any
+	// Concat is applied: the engine records none inside a transform).
+	Link(r Rect, l Link)
+	// Anchor records a named destination at the point (x, y) of the page.
+	Anchor(name string, x, y float64)
+	// Bookmark adds an outline entry that points at (x, y) of the page.
+	// Levels start at 1.
+	Bookmark(title string, level int, x, y float64)
+}
+
+// Target receives pages one after another. [Document.Render] calls BeginPage,
+// draws the page on the returned canvas, then calls EndPage. Pages come in
+// order and a page is complete when EndPage is called, so a streaming writer
+// can finish it.
+type Target interface {
+	BeginPage(p PageInfo) Canvas
+	EndPage() error
+}
+
+// PageInfo describes a page when it begins.
+type PageInfo struct {
+	Index   int    // zero-based position in the document
+	Section int    // zero-based section
+	Number  int    // displayed number in the section's numbering style
+	Label   string // displayed number as text, with the section's prefix
+	Width   float64
+	Height  float64
+	// Direction is the section's base direction.
+	Direction Direction
+	// LabelStart is true when the page starts a run of page labels, that is
+	// when numbering does not simply continue from the previous page (ISO
+	// 32000-2 12.4.2). The label style and prefix of the section are given
+	// by NumberStyle and LabelPrefix.
+	LabelStart  bool
+	NumberStyle NumberStyle
+	LabelPrefix string
+	// StartNumber is the number of this page when LabelStart is true.
+	StartNumber int
+}
+
+// GlyphRun is a run of glyphs in one font, size and colour, positioned
+// absolutely. It maps onto a PDF text object: draw glyph IDs of Font at Size,
+// each at its own X, on the baseline Y. For a Type 0 font with Identity-H,
+// Glyphs[i].ID is the CID.
+//
+// Glyphs are in display order, left to right. Text is the run's characters in
+// logical order, so extraction returns logical text even for right-to-left
+// runs. Clusters ties the two together: each cluster is a stretch of Text and
+// the glyphs drawn for it, which is the data a /ToUnicode map and /ActualText
+// need.
+type GlyphRun struct {
+	Font  *FontFace
+	Size  float64
+	Color Color
+	// Y is the baseline in page coordinates.
+	Y      float64
+	Glyphs []Glyph
+	Text   string
+	// Clusters lists the clusters in logical order.
+	Clusters []Cluster
+	// RTL is true for a run set right to left (odd bidi level).
+	RTL bool
+	// Hyphen is true for the hyphen drawn at the end of a line that broke at
+	// a hyphenation point. Text is then U+00AD, as tagged PDF asks for an
+	// incidental hyphen (ISO 32000-2 14.8.2.2.3).
+	Hyphen bool
+	// Raise is how far the baseline was lifted for superscript, in points
+	// (already part of Y).
+	Raise float64
+}
+
+// Glyph is one positioned glyph of a [GlyphRun].
+type Glyph struct {
+	ID uint16
+	// X is the left edge of the glyph's origin in page coordinates, offsets
+	// of the shaper included.
+	X float64
+	// Y is the vertical offset from the run's baseline, y down (0 for most
+	// glyphs; a mark placed above its base has a negative value).
+	Y float64
+	// Advance is the pen movement after the glyph in points, letter spacing
+	// and justification included. The next glyph's pen position is the
+	// previous pen position plus Advance.
+	Advance float64
+}
+
+// Cluster ties a stretch of a run's Text to the glyphs drawn for it.
+type Cluster struct {
+	// TextStart and TextEnd are byte offsets in the run's Text.
+	TextStart, TextEnd int
+	// GlyphStart and GlyphEnd index the run's Glyphs, in display order.
+	GlyphStart, GlyphEnd int
+	// Simple is true when the cluster is one character drawn as one glyph,
+	// which /ToUnicode expresses exactly. Otherwise (a ligature, a mark
+	// drawn separately, a reordered or split Indic cluster) the run needs
+	// /ActualText for the cluster.
+	Simple bool
+}
+
+// Rect is a rectangle in page coordinates, y down.
+type Rect struct{ X, Y, W, H float64 }
+
+// Matrix is an affine transform in the PDF convention.
+type Matrix struct{ A, B, C, D, E, F float64 }
+
+// Identity is the transform that changes nothing.
+var Identity = Matrix{1, 0, 0, 1, 0, 0}
+
+// Mul returns the transform that applies m first and then n.
+func (m Matrix) Mul(n Matrix) Matrix {
+	return Matrix{
+		A: float64(m.A*n.A) + float64(m.B*n.C),
+		B: float64(m.A*n.B) + float64(m.B*n.D),
+		C: float64(m.C*n.A) + float64(m.D*n.C),
+		D: float64(m.C*n.B) + float64(m.D*n.D),
+		E: float64(m.E*n.A) + float64(m.F*n.C) + n.E,
+		F: float64(m.E*n.B) + float64(m.F*n.D) + n.F,
+	}
+}
+
+// Apply maps a point.
+func (m Matrix) Apply(x, y float64) (float64, float64) {
+	return float64(m.A*x) + float64(m.C*y) + m.E, float64(m.B*x) + float64(m.D*y) + m.F
+}
+
+// Color is an sRGB colour with 8 bits per channel.
+type Color struct{ R, G, B uint8 }
+
+// Common colours.
+var (
+	Black = Color{0, 0, 0}
+	White = Color{255, 255, 255}
+)
+
+// LineStyle is how a border or rule is stroked.
+type LineStyle uint8
+
+// Line styles. Solid is the zero value.
+const (
+	Solid LineStyle = iota
+	Dashed
+	Dotted
+)
+
+// ArtifactKind says what an artifact is (ISO 32000-2 14.8.2.2.2).
+type ArtifactKind uint8
+
+// Artifact kinds.
+const (
+	// ArtifactLayout is decoration: backgrounds, borders, rules, markers
+	// that carry no text.
+	ArtifactLayout ArtifactKind = iota
+	// ArtifactPagination is a header, footer or other repeated page content.
+	ArtifactPagination
+	// ArtifactBackground is a page background or watermark.
+	ArtifactBackground
+)
+
+// Tag is a structure element the engine opens around content. Role names
+// are the standard structure types: "P", "H1" to "H6", "Table", "THead",
+// "TBody", "TFoot", "TR", "TH", "TD", "L", "LI", "Lbl", "LBody", "Figure",
+// "Link", "Div".
+//
+// A Tag is a pointer so that the pieces of an element that splits over pages
+// can be recognised as one element.
+type Tag struct {
+	Role string
+	// Alt is the alternate text of a figure.
+	Alt string
+	// Lang is a BCP 47 tag when it differs from the surrounding content.
+	Lang string
+	// Scope is "Column", "Row" or "" for a table header cell.
+	Scope string
+	// ColSpan and RowSpan are set when above 1 for table cells.
+	ColSpan, RowSpan int
+	// Parent is the tag this one nests in, when the engine knows it; the
+	// order of BeginTag/EndTag calls carries the same information.
+	Parent *Tag
+}
+
+// Link is the target of a link annotation: a URI, or a named destination
+// recorded with [Canvas.Anchor].
+type Link struct {
+	URI    string
+	Anchor string
+}

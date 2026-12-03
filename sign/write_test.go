@@ -73,7 +73,7 @@ func signedBy(tb testing.TB, p *testPKI, base []byte, opts ...SignOption) ([]byt
 
 func mustValid(t *testing.T, p *testPKI, file []byte, n int) *Verification {
 	t.Helper()
-	rep := Verify(openPDF(t, file), p.opts()...)
+	rep := verifyAll(openPDF(t, file), p.opts()...)
 	if len(rep.Signatures) <= n {
 		t.Fatalf("%d signatures, want more than %d", len(rep.Signatures), n)
 	}
@@ -138,7 +138,7 @@ func TestSignDetectsTamperingAfterwards(t *testing.T) {
 	p := newTestPKI(t, false)
 	out, _ := signedBy(t, p, signBase())
 	bad := bytes.Replace(out, []byte("/MediaBox[0 0 200 200]/Contents"), []byte("/MediaBox[0 0 200 201]/Contents"), 1)
-	v := Verify(openPDF(t, bad), p.opts()...).Signatures[0]
+	v := verifyAll(openPDF(t, bad), p.opts()...).Signatures[0]
 	if v.IsValid || v.Integrity != CheckInvalid {
 		t.Fatalf("a changed byte went unnoticed: %v %v", v.IsValid, v.Integrity)
 	}
@@ -151,7 +151,7 @@ func TestSignTwiceChainsSignatures(t *testing.T) {
 	if !bytes.HasPrefix(second, first) {
 		t.Fatal("the first signature's bytes changed")
 	}
-	rep := Verify(openPDF(t, second), p.opts()...)
+	rep := verifyAll(openPDF(t, second), p.opts()...)
 	if len(rep.Signatures) != 2 {
 		t.Fatalf("%d signatures", len(rep.Signatures))
 	}
@@ -439,9 +439,9 @@ func TestTwoPhase(t *testing.T) {
 	if strings.Trim(string(file[ph.HoleStart+1:ph.HoleEnd-1]), "0") != "" {
 		t.Fatal("the hole is not zeros")
 	}
-	d, err := ComputeDigest(bytes.NewReader(file), int64(len(file)), ph.HoleStart, ph.HoleEnd, ph.Hash)
-	if err != nil || !bytes.Equal(d, ph.Digest) {
-		t.Fatalf("ComputeDigest %x, %v; want %x", d, err, ph.Digest)
+	d, err := ph.Digest(bytes.NewReader(file), int64(len(file)))
+	if err != nil || !bytes.Equal(d, ph.ByteRangeDigest) {
+		t.Fatalf("Digest %x, %v; want %x", d, err, ph.ByteRangeDigest)
 	}
 	covered := append(append([]byte(nil), file[:ph.HoleStart]...), file[ph.HoleEnd:]...)
 	cmsDER := p.buildCMS(t, covered, nil)
@@ -449,7 +449,7 @@ func TestTwoPhase(t *testing.T) {
 	// Offsets that are not the hole, a CMS that does not fit, and a short digest range are refused, and write nothing.
 	mem := &memFile{b: append([]byte(nil), file...)}
 	var se *SigningError
-	if err := Fill(mem, int64(len(file)), ph.HoleStart+3, ph.HoleEnd, cmsDER); !errors.As(err, &se) || se.Reason != ReasonBadHole {
+	if err := FillHole(mem, int64(len(file)), ph.HoleStart+3, ph.HoleEnd, cmsDER); !errors.As(err, &se) || se.Reason != ReasonBadHole {
 		t.Errorf("wrong start: %v", err)
 	}
 	if err := ph.Fill(mem, int64(len(file)), make([]byte, 6001)); !errors.As(err, &se) || se.Reason != ReasonContentsTooSmall || se.RequiredBytes != 6001 {

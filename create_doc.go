@@ -12,6 +12,7 @@ type createState struct {
 	mu        sync.Mutex
 	shared    map[string]Ref // streams every page may share: "q" and the runs of "Q"
 	finishers []func() error // work to do before a save (embedded fonts are cut down then)
+	stdFonts  map[int]bool   // the standard fonts AddStandardFont made, by object number
 }
 
 func (d *Document) createState() *createState {
@@ -92,6 +93,13 @@ func (d *Document) AddStandardFont(name string) (CreatedFont, error) {
 	if f.ref, err = d.AddObject(f.fontDict()); err != nil {
 		return nil, err
 	}
+	cs := d.createState()
+	cs.mu.Lock()
+	if cs.stdFonts == nil {
+		cs.stdFonts = map[int]bool{}
+	}
+	cs.stdFonts[f.ref.Number] = true
+	cs.mu.Unlock()
 	return f, nil
 }
 

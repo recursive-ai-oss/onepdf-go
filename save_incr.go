@@ -32,6 +32,9 @@ func (d *Document) SaveIncremental(w io.Writer, opts ...SaveOption) error {
 func (d *Document) SaveIncrementalContext(ctx context.Context, w io.Writer, opts ...SaveOption) (err error) {
 	defer recoverSave(&err)
 	cfg := newSaveConfig(opts)
+	if cfg.pdfa != nil {
+		return argErr("a PDF/A save rewrites the whole file: use Save, not SaveIncremental")
+	}
 	out := newSaveOut(w)
 	if err := d.saveIncremental(ctx, out, cfg); err != nil {
 		return err

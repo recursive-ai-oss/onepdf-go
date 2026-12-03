@@ -39,6 +39,7 @@ type Document struct {
 	cache      map[objKey]Object
 	cacheLen   int64
 	objstms    map[objKey]*objStream
+	latinNames map[int]bool // objects that held a name read as Latin-1 (guarded by mu)
 	stmLen     int64
 	diags      []Diagnostic
 	version    string

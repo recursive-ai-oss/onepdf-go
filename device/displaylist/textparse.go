@@ -561,6 +561,12 @@ func (p *parser) spaceFromName(s string) (device.ColorSpace, error) {
 	}
 	if strings.HasPrefix(s, "icc") {
 		parts := strings.Split(s[3:], ":")
+		if len(parts) == 1 {
+			// icc<N> alone: an image or shading space, profile not stated.
+			if n, err := strconv.Atoi(parts[0]); err == nil && n >= 1 && n <= 4 {
+				return device.ColorSpace{Kind: device.ICC, Profile: &device.ICCProfile{N: n}}, nil
+			}
+		}
 		if len(parts) == 3 {
 			n, e1 := strconv.Atoi(parts[0])
 			size, e2 := strconv.Atoi(parts[1])
@@ -697,7 +703,10 @@ func (p *parser) gs(f *frame, rest []string) error {
 		}
 	}
 	if v, ok := kv["ri"]; ok {
-		st.Intent, _ = device.ParseRenderingIntent(v)
+		var known bool
+		if st.Intent, known = device.ParseRenderingIntent(v); !known {
+			st.IntentName = unescapeName(v)
+		}
 	}
 	if v, ok := kv["bm"]; ok {
 		st.Blend, _ = device.ParseBlendMode(v)

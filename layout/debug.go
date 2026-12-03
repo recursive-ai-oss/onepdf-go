@@ -1,0 +1,42 @@
+package layout
+
+// debugLabel is the shaped name drawn on a debug box.
+type debugLabel struct{ pl *ParagraphLayout }
+
+var debugRed = Color{R: 255}
+
+// addDebug adds the debug overlay to a placed element: its box outline and
+// its name, drawn last so they lie over the content.
+func (ctx *Context) addDebug(r *Result, name string) {
+	if name == "" {
+		name = r.Node.Name
+	}
+	if r.W <= 0 || r.H <= 0 || name == "" {
+		return
+	}
+	lbl := ctx.debug[name]
+	if lbl == nil {
+		if ctx.debug == nil {
+			ctx.debug = map[string]*debugLabel{}
+		}
+		lbl = &debugLabel{}
+		red := debugRed
+		p := Paragraph{Spans: []Span{{Text: name, Style: TextStyle{Size: 5, Color: &red}}}}
+		if sp, err := ctx.Engine.Shape(&p); err == nil {
+			lbl.pl = sp.Layout(Inf)
+		}
+		ctx.debug[name] = lbl
+	}
+	w, h := r.W, r.H
+	r.Node.Children = append(r.Node.Children, &Node{W: w, H: h, Artifact: true, ArtifactKind: ArtifactLayout, Name: "Debug",
+		Paint: func(cv Canvas, d *DrawState, x, y float64) {
+			const lw = 0.25
+			cv.Line(x, y, x+w, y, lw, debugRed, Solid)
+			cv.Line(x+w, y, x+w, y+h, lw, debugRed, Solid)
+			cv.Line(x+w, y+h, x, y+h, lw, debugRed, Solid)
+			cv.Line(x, y+h, x, y, lw, debugRed, Solid)
+			if lbl.pl != nil {
+				lbl.pl.Draw(cv, x+1, y, 0, len(lbl.pl.Lines))
+			}
+		}})
+}

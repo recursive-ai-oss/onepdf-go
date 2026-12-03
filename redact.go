@@ -131,12 +131,10 @@ const redMaxAreas = 1 << 16
 
 // redReg is a validated region.
 type redReg struct {
-	page      int
-	rect      device.Rect
-	fill      []float64
-	text      string
-	textColor []float64
-	size      float64
+	page int
+	rect device.Rect
+	fill []float64
+	text string
 }
 
 // redColorOK reports whether c is a colour with 1, 3 or 4 components in 0..1.
@@ -161,6 +159,12 @@ func redColorOK(c []float64) bool {
 // not exist, an empty or non-finite rectangle or a colour that is not 1, 3 or 4 components in 0..1 is
 // ErrArgument. No regions is a no-op. Call Save afterwards: the removed bytes are only gone from a full
 // save, and SaveIncremental then returns ErrNotEditable.
+//
+// Known gaps. Streams that a page uses through another object are not rewritten: when a soft-mask group, a
+// tiling-pattern cell or a Type 3 glyph procedure draws under an area, the operator that paints with it (the
+// object under the mask, the path or text filled with the pattern, the glyph) is removed whole. A form XObject is
+// different: it is rewritten, in a copy when other pages share it. Removing too much is the safe side; nothing under
+// an area is kept.
 //
 // Redaction fails closed. When a page's content cannot be read completely (an undecodable stream, a form that
 // uses itself, a limit, a text operator whose glyphs do not match its string) the call returns a *RedactError

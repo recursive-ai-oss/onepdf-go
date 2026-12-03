@@ -137,6 +137,18 @@ func (in *interp) showString(s *stream, b []byte) {
 	}
 	tf := fe.tf
 	vert := tf.vertical()
+	// The glyph budget is spent before the glyphs are built, so one string of
+	// millions of characters never allocates them (ISO 32000-2 9.4.3 has no
+	// bound; real pages show far fewer).
+	if in.glyphs >= interpMaxGlyphs {
+		in.err = limitErr("glyphs per page", interpMaxGlyphs)
+		return
+	}
+	cut := false
+	if room := interpMaxGlyphs - in.glyphs; len(b) > room {
+		b, cut = b[:room], true
+	}
+	in.glyphs += len(b)
 	run := &device.GlyphRun{
 		Font: fe.dev, Size: g.size, Mode: g.mode,
 		CharSpacing: g.tc, WordSpacing: g.tw, HScale: g.th, Rise: g.rise,
@@ -179,7 +191,7 @@ func (in *interp) showString(s *stream, b []byte) {
 		run.Glyphs = append(run.Glyphs, gl)
 	}
 	run.AdvX, run.AdvY = x, y
-	if in.hidden == 0 {
+	if in.hidden == 0 && in.spendCall() {
 		in.dev.ShowText(run, &g.st)
 	}
 	if g.mode.Clips() {
@@ -189,6 +201,10 @@ func (in *interp) showString(s *stream, b []byte) {
 		in.type3Glyphs(s, fe, run)
 	}
 	s.tm = device.Translate(x, y).Mul(s.tm)
+	if cut && in.err == nil {
+		// The run's glyphs up to the budget were delivered.
+		in.err = limitErr("glyphs per page", interpMaxGlyphs)
+	}
 }
 
 // type3Glyphs runs the glyph procedures of a Type 3 run (ISO 32000-2 9.6.5).

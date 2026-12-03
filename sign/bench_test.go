@@ -1,6 +1,7 @@
 package sign
 
 import (
+	"bytes"
 	"testing"
 
 	"recursiveai.org/go/onepdf"
@@ -38,5 +39,29 @@ func BenchmarkVerifyRSA(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		Verify(doc, opts...)
+	}
+}
+
+// BenchmarkSign signs a small file with an ECDSA key: building the update, saving it, the digest and the CMS.
+func BenchmarkSign(b *testing.B) {
+	p := newTestPKI(b, false)
+	cred, err := NewCredential(p.leaf, p.key, p.root)
+	if err != nil {
+		b.Fatal(err)
+	}
+	base := signBase()
+	var out bytes.Buffer
+	doc, _ := onepdf.OpenBytes(base, onepdf.WithEditing())
+	if _, err := Sign(doc, &out, cred, WithSigningTime(testEpoch)); err != nil {
+		b.Fatal(err)
+	}
+	if v := Verify(openPDF(b, out.Bytes()), p.opts()...).Signatures[0]; !v.IsValid {
+		b.Fatalf("not valid: %+v", v)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		out.Reset()
+		doc, _ := onepdf.OpenBytes(base, onepdf.WithEditing())
+		Sign(doc, &out, cred, WithSigningTime(testEpoch))
 	}
 }

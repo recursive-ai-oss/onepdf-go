@@ -64,10 +64,10 @@ func redHelveticaWidth(s []byte) float64 {
 
 // install adds the overlay to the page frame's rewrite and resources.
 func (p *redOverlayPlan) install(fr *redFrame, u *redUnit, openMC int) {
-	pre := &contentWriter{}
+	pre := &editWriter{}
 	pre.op("q").line()
 	fr.rw.prefix = pre.b
-	suf := &contentWriter{}
+	suf := &editWriter{}
 	if fr.inText {
 		suf.op("ET").line()
 	}
@@ -111,7 +111,7 @@ func (p *redOverlayPlan) install(fr *redFrame, u *redUnit, openMC int) {
 		}
 		// The label starts at the left edge, a little inside it.
 		tx := it.rect.X0 + math.Min(2, it.rect.Width()/10)
-		ty := it.rect.Y0 + (it.rect.Height()-size*0.72)/2
+		ty := it.rect.Y0 + float64((it.rect.Height()-float64(size*0.72))/2)
 		suf.op("BT").line()
 		suf.color(col, false)
 		suf.name(redOverlayFont).num(size).op("Tf").num(tx).num(ty).op("Td").str(enc).op("Tj").op("ET").line()

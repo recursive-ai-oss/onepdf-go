@@ -103,10 +103,10 @@ func TestRedactTextOperators(t *testing.T) {
 	d := redOpen(t, data)
 	// Courier at 10 points: 6 points per glyph. The lines are at y 80, 65, 36 and 22.
 	res, err := d.Redact([]RedactRegion{
-		redRegion(45, 79, 89, 91), // "SECRET1" on the Tj line: x 46..88
+		redRegion(47, 79, 87, 91), // "SECRET1" on the Tj line: x 46..88; the spaces either side stay (a glyph is hit by any overlap)
 		redRegion(44, 64, 88, 76), // "SECRET2" on the TJ line, 5 points right of where the string alone would put it
-		redRegion(9, 35, 53, 47),  // "SECRET3" on the ' line, one leading below the Td
-		redRegion(9, 21, 53, 33),  // "SECRET4" on the " line, two leadings below
+		redRegion(9, 35, 51, 47),  // "SECRET3" on the ' line, one leading below the Td
+		redRegion(9, 21, 51, 33),  // "SECRET4" on the " line, two leadings below
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -124,3 +124,21 @@ func FuzzParse(f *testing.F) {
 		ParseTSTInfo(b)
 	})
 }
+
+func FuzzParseTimestampAnswer(f *testing.F) {
+	token := der.NewSequence(der.NewOID(OIDSignedData), der.NewContext(0, true, der.NewSequence(der.NewInt(3))))
+	f.Add(der.NewSequence(der.NewSequence(der.NewInt(0)), token))
+	f.Add(der.NewSequence(der.NewSequence(der.NewInt(2))))
+	f.Add(token)
+	f.Add([]byte{0x30, 0x80, 0x30, 0x80, 0x00, 0x00, 0x00, 0x00})
+	f.Add([]byte{})
+	f.Fuzz(func(t *testing.T, b []byte) {
+		tok, err := ParseTimestampAnswer(b)
+		if err == nil && (len(tok) == 0 || len(tok) > len(b)) {
+			t.Fatal("a token that is not part of the answer")
+		}
+		if err != nil && !errors.Is(err, ErrTimestampRejected) {
+			t.Fatalf("unexpected error %v", err)
+		}
+	})
+}

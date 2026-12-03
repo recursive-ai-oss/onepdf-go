@@ -212,11 +212,16 @@ func visible(it *item, clip *device.Rect) bool {
 // soft masks), so recording costs a copy of the geometry, not of the pixels.
 // A recorder is not safe for concurrent use.
 type Recorder struct {
-	l       *List
-	last    int32
-	stack   []int32
-	base    device.Matrix
-	hasBase bool
+	l     *List
+	last  int32
+	stack []int32
+	// Where each recorded path and glyph run starts in the pooled storage.
+	// Growing a pool leaves earlier tables pointing into its old backing
+	// arrays, which would all stay alive; List re-slices them from the final
+	// arrays so the old ones can go.
+	pathAt, runAt [][2]int32
+	base          device.Matrix
+	hasBase       bool
 }
 
 var (
@@ -233,6 +238,25 @@ func NewRecorder() *Recorder { return &Recorder{l: &List{}, last: -1} }
 // unclosed in the list; replaying delivers them as recorded.
 func (r *Recorder) List() *List {
 	l := r.l
+	for i := range l.paths {
+		v0, p0 := r.pathAt[i][0], r.pathAt[i][1]
+		v1, p1 := int32(len(l.verbs)), int32(len(l.points))
+		if i+1 < len(l.paths) {
+			v1, p1 = r.pathAt[i+1][0], r.pathAt[i+1][1]
+		}
+		l.paths[i].Verbs = l.verbs[v0:v1:v1]
+		l.paths[i].Points = l.points[p0:p1:p1]
+	}
+	for i := range l.runs {
+		c0, g0 := r.runAt[i][0], r.runAt[i][1]
+		c1, g1 := int32(len(l.codes)), int32(len(l.glyphs))
+		if i+1 < len(l.runs) {
+			c1, g1 = r.runAt[i+1][0], r.runAt[i+1][1]
+		}
+		l.runs[i].Codes = l.codes[c0:c1:c1]
+		l.runs[i].Glyphs = l.glyphs[g0:g1:g1]
+	}
+	r.pathAt, r.runAt = r.pathAt[:0], r.runAt[:0]
 	r.l = &List{}
 	r.last = -1
 	r.stack = r.stack[:0]
@@ -258,13 +282,11 @@ func (r *Recorder) add(it item) int32 {
 func (r *Recorder) path(p *device.Path) int32 {
 	l := r.l
 	v0, p0 := len(l.verbs), len(l.points)
+	r.pathAt = append(r.pathAt, [2]int32{int32(v0), int32(p0)})
 	l.verbs = append(l.verbs, p.Verbs...)
 	l.points = append(l.points, p.Points...)
-	v1, p1 := len(l.verbs), len(l.points)
-	l.paths = append(l.paths, device.Path{
-		Verbs:  l.verbs[v0:v1:v1],
-		Points: l.points[p0:p1:p1],
-	})
+	// The slices are filled in by List, from the final arrays.
+	l.paths = append(l.paths, device.Path{})
 	return int32(len(l.paths) - 1)
 }
 
@@ -272,10 +294,10 @@ func (r *Recorder) run(run *device.GlyphRun) int32 {
 	l := r.l
 	c := *run
 	c0, g0 := len(l.codes), len(l.glyphs)
+	r.runAt = append(r.runAt, [2]int32{int32(c0), int32(g0)})
 	l.codes = append(l.codes, run.Codes...)
 	l.glyphs = append(l.glyphs, run.Glyphs...)
-	c.Codes = l.codes[c0:len(l.codes):len(l.codes)]
-	c.Glyphs = l.glyphs[g0:len(l.glyphs):len(l.glyphs)]
+	c.Codes, c.Glyphs = nil, nil // filled in by List
 	l.runs = append(l.runs, c)
 	return int32(len(l.runs) - 1)
 }

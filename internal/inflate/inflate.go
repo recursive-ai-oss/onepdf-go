@@ -332,7 +332,12 @@ func (d *decoder) fail() error {
 }
 
 func (d *decoder) grow(n int) {
+	// Double while small; past 16 MiB grow by a quarter, so a large stream
+	// does not need old and new buffers of nearly twice its size at once.
 	c := cap(d.out)*2 + n
+	if cap(d.out) > 16<<20 {
+		c = cap(d.out) + cap(d.out)/4 + n
+	}
 	if c < 4096 {
 		c = 4096
 	}

@@ -58,6 +58,8 @@ type FontFace struct {
 	Index int
 
 	id int
+
+	colr colorState
 }
 
 // ID is a small number unique within the registry, in registration order.

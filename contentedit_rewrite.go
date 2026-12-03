@@ -189,9 +189,9 @@ func contentStripComments(span []byte) []byte {
 	return out
 }
 
-// contentNumber formats a number for a content stream: no exponent, at most
+// editNumber formats a number for a content stream: no exponent, at most
 // five decimals, no trailing zeros, never "-0".
-func contentNumber(v float64) string {
+func editNumber(v float64) string {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return "0"
 	}
@@ -211,52 +211,52 @@ func contentNumber(v float64) string {
 	return s
 }
 
-// contentWriter builds a run of tokens, one space between them.
-type contentWriter struct{ b []byte }
+// editWriter builds a run of tokens, one space between them.
+type editWriter struct{ b []byte }
 
-func (w *contentWriter) sep() {
+func (w *editWriter) sep() {
 	if n := len(w.b); n > 0 && w.b[n-1] != '\n' && w.b[n-1] != ' ' {
 		w.b = append(w.b, ' ')
 	}
 }
 
 // num writes a number.
-func (w *contentWriter) num(v float64) *contentWriter {
+func (w *editWriter) num(v float64) *editWriter {
 	w.sep()
-	w.b = append(w.b, contentNumber(v)...)
+	w.b = append(w.b, editNumber(v)...)
 	return w
 }
 
 // op writes an operator keyword.
-func (w *contentWriter) op(name string) *contentWriter {
+func (w *editWriter) op(name string) *editWriter {
 	w.sep()
 	w.b = append(w.b, name...)
 	return w
 }
 
 // name writes /name.
-func (w *contentWriter) name(n string) *contentWriter {
+func (w *editWriter) name(n string) *editWriter {
 	w.sep()
 	w.b = writer.AppendName(w.b, n)
 	return w
 }
 
 // str writes a literal string.
-func (w *contentWriter) str(s []byte) *contentWriter {
+func (w *editWriter) str(s []byte) *editWriter {
 	w.sep()
 	w.b = writer.AppendString(w.b, string(s))
 	return w
 }
 
 // raw writes a prepared run of tokens.
-func (w *contentWriter) raw(s string) *contentWriter {
+func (w *editWriter) raw(s string) *editWriter {
 	w.sep()
 	w.b = append(w.b, s...)
 	return w
 }
 
 // line ends the current line.
-func (w *contentWriter) line() *contentWriter {
+func (w *editWriter) line() *editWriter {
 	if n := len(w.b); n > 0 && w.b[n-1] != '\n' {
 		w.b = append(w.b, '\n')
 	}
@@ -265,7 +265,7 @@ func (w *contentWriter) line() *contentWriter {
 
 // contentColorOp returns the colour-setting operands and operator for a 1, 3
 // or 4 component colour (DeviceGray, DeviceRGB, DeviceCMYK).
-func (w *contentWriter) color(c []float64, stroke bool) bool {
+func (w *editWriter) color(c []float64, stroke bool) bool {
 	var op string
 	switch len(c) {
 	case 1:

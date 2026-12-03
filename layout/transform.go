@@ -29,7 +29,7 @@ type Rotate struct {
 func (r Rotate) Layout(ctx *Context, c Constraint) Result {
 	rad := r.Degrees * math.Pi / 180
 	cos, sin := math.Cos(rad), math.Sin(rad)
-	quarter := math.Abs(math.Round(r.Degrees/90)*90-r.Degrees) < 1e-9 && int(math.Round(math.Abs(r.Degrees)/90))%2 == 1
+	quarter := math.Abs(float64(math.Round(r.Degrees/90)*90)-r.Degrees) < 1e-9 && int(math.Round(math.Abs(r.Degrees)/90))%2 == 1
 	offW := c.W
 	if quarter {
 		offW = c.H
@@ -245,10 +245,10 @@ func (im *Image) Layout(ctx *Context, c Constraint) Result {
 		if fit == Cover {
 			// Draw at the cover size, clipped to the box.
 			sc := math.Max(w/iw, h/ih)
-			dw, dh := iw*sc, ih*sc
+			dw, dh := float64(iw*sc), float64(ih*sc)
 			cv.Save()
 			cv.ClipRect(Rect{X: x, Y: y, W: w, H: h})
-			cv.Image(src, Rect{X: x + (w-dw)/2, Y: y + (h-dh)/2, W: dw, H: dh})
+			cv.Image(src, Rect{X: x + float64((w-dw)/2), Y: y + float64((h-dh)/2), W: dw, H: dh})
 			cv.Restore()
 			return
 		}

@@ -69,7 +69,7 @@ func (ro *redObserver) endMC(fr *redFrame) {
 		}
 		nd.Set(k, redCopyRaw(m.props.Raw(k)))
 	}
-	w := &contentWriter{}
+	w := &editWriter{}
 	w.name(m.tag)
 	if m.named != "" {
 		nn := m.named + "Rd" + itoa(len(fr.props)+1)

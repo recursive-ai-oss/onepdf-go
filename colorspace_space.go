@@ -183,16 +183,13 @@ func (in *interp) parseColorSpace(o Object, res *Dict, depth int) *colorSpace {
 			}
 			return cs
 		case "CalGray":
-			return &colorSpace{kind: csCalGray, n: 1, final: device.ColorSpace{Kind: device.CalGray}, canon: canon}
+			return &colorSpace{kind: csCalGray, n: 1, final: device.ColorSpace{Kind: device.CalGray, CIE: in.readCIE(v, device.CalGray)}, canon: canon}
 		case "CalRGB":
-			return &colorSpace{kind: csCalRGB, n: 3, final: device.ColorSpace{Kind: device.CalRGB}, canon: canon}
+			return &colorSpace{kind: csCalRGB, n: 3, final: device.ColorSpace{Kind: device.CalRGB, CIE: in.readCIE(v, device.CalRGB)}, canon: canon}
 		case "Lab":
-			cs := &colorSpace{kind: csLab, n: 3, final: device.ColorSpace{Kind: device.Lab}, canon: canon, rng: []float64{-100, 100, -100, 100}}
-			if dd, ok := d.Resolve(v.Raw(1)).(*Dict); ok {
-				if r := numberList(dd.Array("Range")); len(r) >= 4 {
-					cs.rng = []float64{math.Min(r[0], r[1]), math.Max(r[0], r[1]), math.Min(r[2], r[3]), math.Max(r[2], r[3])}
-				}
-			}
+			cs := &colorSpace{kind: csLab, n: 3, final: device.ColorSpace{Kind: device.Lab, CIE: in.readCIE(v, device.Lab)}, canon: canon}
+			r := cs.final.CIE.Range
+			cs.rng = r[:]
 			return cs
 		case "ICCBased":
 			return in.parseICC(v, canon, res, depth)
@@ -275,12 +272,24 @@ func (in *interp) parseICC(v *Array, canon string, res *Dict, depth int) *colorS
 		}
 		return csDeviceRGB
 	}
-	data, err := stm.Decode()
-	if err != nil && len(data) == 0 {
+	// A profile that cannot be read or does not fit stands in as its
+	// /Alternate when that is a space of the same size that is neither a
+	// pattern, an Indexed nor another ICCBased space (ISO 32000-2 Table 66),
+	// else as the device space with n components.
+	unusable := func() *colorSpace {
+		if alt := dict.Get("Alternate"); alt != nil {
+			if a := in.parseColorSpace(alt, res, depth+1); a != nil && a.n == n && a.kind != csPattern && a.kind != csIndexed && a.kind != csICC {
+				return a
+			}
+		}
 		return dev()
 	}
+	data, err := stm.Decode()
+	if err != nil && len(data) == 0 {
+		return unusable()
+	}
 	if !iccValid(data, n) {
-		return dev()
+		return unusable()
 	}
 	cs := &colorSpace{kind: csICC, n: n, final: device.ColorSpace{Kind: device.ICC, Profile: device.NewICCProfile(n, data)}, canon: canon}
 	if r := numberList(dict.Array("Range")); len(r) == 2*n {
@@ -325,4 +334,55 @@ func (in *interp) namedColorSpace(res *Dict, name string, depth int) *colorSpace
 type csKey struct {
 	dict *Dict
 	name string
+}
+
+// readCIE reads the dictionary of a CalGray, CalRGB or Lab space (ISO 32000-2
+// 8.6.5.2 to 8.6.5.4). Entries that are missing or malformed take the
+// standard's defaults; a Lab /Range is put in ascending order.
+func (in *interp) readCIE(v *Array, kind device.Space) *device.CIE {
+	c := device.DefaultCIE()
+	dd, ok := in.doc.Resolve(v.Raw(1)).(*Dict)
+	if !ok {
+		return &c
+	}
+	if w := numberList(dd.Array("WhitePoint")); len(w) >= 3 && finiteAll(w[:3]) && w[1] > 0 && w[0] >= 0 && w[2] >= 0 {
+		copy(c.WhitePoint[:], w)
+	}
+	if b := numberList(dd.Array("BlackPoint")); len(b) >= 3 && finiteAll(b[:3]) && b[0] >= 0 && b[1] >= 0 && b[2] >= 0 {
+		copy(c.BlackPoint[:], b)
+	}
+	switch kind {
+	case device.CalGray:
+		switch g := dd.Get("Gamma").(type) {
+		case Int:
+			if g > 0 {
+				c.Gamma = [3]float64{float64(g), float64(g), float64(g)}
+			}
+		case Real:
+			if f := float64(g); f > 0 && finiteAll([]float64{f}) {
+				c.Gamma = [3]float64{f, f, f}
+			}
+		}
+	case device.CalRGB:
+		if g := numberList(dd.Array("Gamma")); len(g) >= 3 && finiteAll(g[:3]) && g[0] > 0 && g[1] > 0 && g[2] > 0 {
+			copy(c.Gamma[:], g)
+		}
+		if m := numberList(dd.Array("Matrix")); len(m) >= 9 && finiteAll(m[:9]) {
+			copy(c.Matrix[:], m)
+		}
+	case device.Lab:
+		if r := numberList(dd.Array("Range")); len(r) >= 4 && finiteAll(r[:4]) {
+			c.Range = [4]float64{math.Min(r[0], r[1]), math.Max(r[0], r[1]), math.Min(r[2], r[3]), math.Max(r[2], r[3])}
+		}
+	}
+	return &c
+}
+
+func finiteAll(v []float64) bool {
+	for _, x := range v {
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return false
+		}
+	}
+	return true
 }

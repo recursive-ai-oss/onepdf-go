@@ -432,7 +432,7 @@ func (c *layoutClass) isScriptOf(run, line *cluster) bool {
 			continue
 		}
 		// First glyph of the line that starts after a's reach.
-		reach := a.x1 + scriptGapTol*a.size
+		reach := a.x1 + float64(scriptGapTol*a.size)
 		p := sort.Search(len(line.items), func(k int) bool { return c.items[line.items[k]].x0 > reach })
 		seen := 0
 		for k := p - 1; k >= 0 && seen < maxCandidates; k-- {

@@ -155,7 +155,14 @@ func TestTextRecords(t *testing.T) {
 			"image /E bytes=0 fnv=cbf29ce484222325 data=encoded:8x2 dict=<</Filter /JBIG2Decode>>\n" +
 			"image /N bytes=0 fnv=cbf29ce484222325 data=none dict=null\n" +
 			"image /L bytes=0 fnv=cbf29ce484222325 data=limit dict=null\n" +
-			"image /P bytes=0 fnv=cbf29ce484222325 data=decoded:1x1:icc3:13:921f7330fb30c730:dfd466d299e427e5 dict=null\n"},
+			"image /P bytes=0 fnv=cbf29ce484222325 data=decoded:1x1:icc3:dfd466d299e427e5 dict=null\n"},
+
+		{"unknown rendering intent", func(rec *displaylist.Recorder) {
+			st := device.NewState()
+			st.IntentName = "No Such"
+			fillWith(rec, rect(0, 0, 10, 10), &st)
+		}, strings.Replace(gsLine(ident, "gray(0)", "gray(0)"), "ri=RelativeColorimetric", "ri=No#20Such", 1) +
+			"fill nonzero M 0 0 L 10 0 L 10 10 L 0 10 Z\n"},
 
 		{"shadings", func(rec *displaylist.Recorder) {
 			st := device.NewState()

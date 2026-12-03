@@ -121,7 +121,6 @@ type redFrame struct {
 	q       int
 	inText  bool
 	mc      []redMC
-	unit    *redUnit
 	child   *redUnit
 	hit     bool
 	changed bool
@@ -137,13 +136,6 @@ type redFrame struct {
 // redCounts are the totals of one page.
 type redCounts struct {
 	glyphs, paths, blanked, removed, alt int
-}
-
-// redPlan is the result of planning one content tree: the root unit and the counts.
-type redPlan struct {
-	root   *redUnit
-	counts redCounts
-	mcids  map[int]bool
 }
 
 // redObserver is the interpreter observer and device of one planning run.
@@ -479,7 +471,7 @@ func (ro *redObserver) clipOutText(ctm device.Matrix, box device.Rect) ([]byte, 
 	if !ok {
 		return nil, false
 	}
-	w := &contentWriter{}
+	w := &editWriter{}
 	w.op("q").line()
 	const big = 1e7
 	ro.areas.each(box, func(a redArea) bool {
@@ -505,12 +497,6 @@ func (ro *redObserver) clipOutText(ctm device.Matrix, box device.Rect) ([]byte, 
 }
 
 // ---- device -------------------------------------------------------------------------------
-
-func (ro *redObserver) mark(hit bool) {
-	if fr := ro.top(); fr != nil && hit {
-		fr.hit = true
-	}
-}
 
 func redStrokeBounds(p *device.Path, st *device.State, stroke bool) device.Rect {
 	b := redBounds(p)
@@ -789,7 +775,7 @@ func (ro *redObserver) textOp(fr *redFrame, idx int) {
 		}
 		return
 	}
-	w := &contentWriter{}
+	w := &editWriter{}
 	w.raw("[")
 	pending := 0.0
 	flush := func() {
@@ -842,7 +828,7 @@ func (ro *redObserver) textOp(fr *redFrame, idx int) {
 	case "'":
 		out = append([]byte("T*\n"), w.b...)
 	case "\"":
-		pre := &contentWriter{}
+		pre := &editWriter{}
 		if len(ops) >= 3 {
 			pre.num(ops[len(ops)-3].f).op("Tw").num(ops[len(ops)-2].f).op("Tc")
 		}

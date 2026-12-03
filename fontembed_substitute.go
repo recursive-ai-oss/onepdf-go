@@ -85,11 +85,11 @@ type SubstituteRequest struct {
 type SubstituteOption func(*substituteConfig)
 
 type substituteConfig struct {
-	only     map[int]bool // when set, only these font objects are considered
 	provider FontProvider
 	widths   WidthPolicy
 	subset   bool
 	face     func(SubstituteRequest) *FontFile
+	only     map[int]bool // when set, only the fonts with these object numbers
 }
 
 // WithSubstituteProvider takes the faces from p for this call, instead of
@@ -177,9 +177,6 @@ func (d *Document) EmbedSubstituteFontsContext(ctx context.Context, opts ...Subs
 	}
 	var cands []cand
 	for n := 1; n < d.ObjectCount(); n++ {
-		if cfg.only != nil && !cfg.only[n] {
-			continue
-		}
 		o, err := d.Object(n)
 		if err != nil {
 			continue
@@ -189,6 +186,9 @@ func (d *Document) EmbedSubstituteFontsContext(ctx context.Context, opts ...Subs
 			continue
 		}
 		if ty, _ := fd.Name("Type"); ty != "Font" {
+			continue
+		}
+		if cfg.only != nil && !cfg.only[n] {
 			continue
 		}
 		switch st, _ := fd.Name("Subtype"); st {
@@ -421,9 +421,4 @@ func fontChooseFace(t *embedTarget, chain []*FontFile, codes []int, mapCP func(i
 		}
 	}
 	return best, bestMap, uni
-}
-
-// substituteOnly limits EmbedSubstituteFonts to the font objects in m.
-func substituteOnly(m map[int]bool) SubstituteOption {
-	return func(c *substituteConfig) { c.only = m }
 }

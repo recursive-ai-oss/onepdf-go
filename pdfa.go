@@ -180,6 +180,43 @@ func (d *Document) pdfaBeforeSave(ctx context.Context, cfg *saveConfig) error {
 	if len(vs) > 0 {
 		return &PDFAError{Violations: vs}
 	}
-	cfg.forceVersion = "1.7"
+	// ISO 19005-2 6.1.2: the header is %PDF-1.n with n at most 7; the family writes exactly 1.7.
+	if cfg.minVersion == "" || versionLess(cfg.minVersion, "1.7") {
+		cfg.minVersion = "1.7"
+	}
+	cfg.capVersion = "1.7"
+	return nil
+}
+
+// conformanceBeforeSave runs the PDF/A and PDF/UA parts of a conformance save, in that order, so that one file
+// can claim both. PDF/UA adds its identification to the packet PDF/A wrote, with the extension schema PDF/A
+// requires for it, and the PDF/A check then runs once more on the final document.
+func (d *Document) conformanceBeforeSave(ctx context.Context, cfg *saveConfig) error {
+	if cfg.pdfa == nil && cfg.ua == nil {
+		return nil
+	}
+	if cfg.pdfa != nil && cfg.ua != nil && cfg.ua.Part.norm() == PDFUA2 {
+		// PDF/A-2 and -3 are PDF 1.7 formats; PDF/UA-2 output is PDF 2.0.
+		return &PDFAError{Violations: []PDFAViolation{{Clause: "6.1.2", Object: -1, Page: -1, Message: "PDF/UA-2 output is PDF 2.0, which PDF/A-2 and PDF/A-3 do not allow"}}}
+	}
+	if cfg.pdfa != nil {
+		if err := d.pdfaBeforeSave(ctx, cfg); err != nil {
+			return err
+		}
+	}
+	if cfg.ua != nil {
+		if err := d.uaBeforeSave(ctx, cfg); err != nil {
+			return err
+		}
+		if cfg.pdfa != nil {
+			vs, err := d.pdfaRun(ctx, *cfg.pdfa, false, cfg.encAction == encRemove, true)
+			if err != nil {
+				return err
+			}
+			if len(vs) > 0 {
+				return &PDFAError{Violations: vs}
+			}
+		}
+	}
 	return nil
 }

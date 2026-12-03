@@ -1,76 +1,82 @@
 package onepdf
 
-import (
-	"bytes"
-	"time"
-)
+import "time"
 
 // pdfaXMP builds the XMP packet of a PDF/A file from the information dictionary and the identification
 // (ISO 19005-2 6.6.2.3, 6.6.4). Only properties the XMP specification itself defines are written, so no extension
 // schema is needed. No clock is read: dates come from the document. The packet is UTF-8 and unfiltered when stored.
 func (d *Document) pdfaXMP(o PDFAOptions) []byte {
+	p := NewXMPPacket()
+	p.Set(XMPNSPDFA, "part", XMPText(string(rune('0'+o.part()))))
+	p.Set(XMPNSPDFA, "conformance", XMPText(o.Conformance.String()))
 	info := d.Info()
-	var b bytes.Buffer
-	esc := func(s string) string {
-		var e bytes.Buffer
-		for _, r := range s {
-			switch {
-			case r == '&':
-				e.WriteString("&amp;")
-			case r == '<':
-				e.WriteString("&lt;")
-			case r == '>':
-				e.WriteString("&gt;")
-			case r == '"':
-				e.WriteString("&quot;")
-			case r < 0x20 && r != '\t' && r != '\n' && r != '\r', r == 0xFFFE, r == 0xFFFF:
-			default:
-				e.WriteRune(r)
-			}
-		}
-		return e.String()
-	}
-	b.WriteString("<?xpacket begin=\"\xef\xbb\xbf\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n")
-	b.WriteString("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n")
-	b.WriteString("<rdf:Description rdf:about=\"\" xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\">\n")
-	b.WriteString("<pdfaid:part>" + string(rune('0'+o.part())) + "</pdfaid:part>\n")
-	b.WriteString("<pdfaid:conformance>" + o.Conformance.String() + "</pdfaid:conformance>\n</rdf:Description>\n")
-	dc := ""
 	if t := info.Title(); t != "" {
-		dc += "<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">" + esc(t) + "</rdf:li></rdf:Alt></dc:title>\n"
+		p.Set(XMPNSDublinCore, "title", XMPLangAlt("x-default", t))
 	}
 	if a := info.Author(); a != "" {
-		dc += "<dc:creator><rdf:Seq><rdf:li>" + esc(a) + "</rdf:li></rdf:Seq></dc:creator>\n"
+		p.Set(XMPNSDublinCore, "creator", XMPSeq(a))
 	}
 	if s := info.Subject(); s != "" {
-		dc += "<dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">" + esc(s) + "</rdf:li></rdf:Alt></dc:description>\n"
+		p.Set(XMPNSDublinCore, "description", XMPLangAlt("x-default", s))
 	}
-	if dc != "" {
-		b.WriteString("<rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\n" + dc + "</rdf:Description>\n")
-	}
-	pdf := ""
 	if k := info.Keywords(); k != "" {
-		pdf += "<pdf:Keywords>" + esc(k) + "</pdf:Keywords>\n"
+		p.Set(XMPNSPDF, "Keywords", XMPText(k))
 	}
-	if p := info.Producer(); p != "" {
-		pdf += "<pdf:Producer>" + esc(p) + "</pdf:Producer>\n"
+	if v := info.Producer(); v != "" {
+		p.Set(XMPNSPDF, "Producer", XMPText(v))
 	}
-	if pdf != "" {
-		b.WriteString("<rdf:Description rdf:about=\"\" xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\">\n" + pdf + "</rdf:Description>\n")
+	if v := info.Creator(); v != "" {
+		p.Set(XMPNSBasic, "CreatorTool", XMPText(v))
 	}
-	xmp := ""
-	if ct := info.Creator(); ct != "" {
-		xmp += "<xmp:CreatorTool>" + esc(ct) + "</xmp:CreatorTool>\n"
-	}
+	// The dates keep the offset the information dictionary gave them.
 	if t, ok := info.CreationDate(); ok {
-		xmp += "<xmp:CreateDate>" + t.Format(time.RFC3339) + "</xmp:CreateDate>\n"
+		p.Set(XMPNSBasic, "CreateDate", XMPText(t.Format(time.RFC3339)))
 	}
 	if t, ok := info.ModDate(); ok {
-		xmp += "<xmp:ModifyDate>" + t.Format(time.RFC3339) + "</xmp:ModifyDate>\n"
+		p.Set(XMPNSBasic, "ModifyDate", XMPText(t.Format(time.RFC3339)))
 	}
-	if xmp != "" {
-		b.WriteString("<rdf:Description rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\">\n" + xmp + "</rdf:Description>\n")
+	return p.Bytes()
+}
+
+// pdfaUAExtension is the extension schema that declares the pdfuaid properties, which ISO 19005-2 6.6.2.3.1
+// requires of every property outside the predefined schemas.
+func pdfaUAExtension() XMPValue {
+	prop := func(name, desc string) []XMPField {
+		return []XMPField{
+			{XMPNSPDFAProperty, "name", XMPText(name)}, {XMPNSPDFAProperty, "valueType", XMPText("Integer")},
+			{XMPNSPDFAProperty, "category", XMPText("internal")}, {XMPNSPDFAProperty, "description", XMPText(desc)},
+		}
 	}
-	b.WriteString("</rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>")
-	return b.Bytes()
+	return XMPBagOfStructs([]XMPField{
+		{XMPNSPDFASchema, "schema", XMPText("PDF/UA identification schema")},
+		{XMPNSPDFASchema, "namespaceURI", XMPText(XMPNSPDFUA)},
+		{XMPNSPDFASchema, "prefix", XMPText("pdfuaid")},
+		{XMPNSPDFASchema, "property", XMPSeqOfStructs(
+			prop("part", "Indicates, which part of ISO 14289 standard is followed"),
+			prop("rev", "Indicates, which revision of ISO 14289 standard is followed"))},
+	})
+}
+
+// xmpDeclaresPDFUA reports whether the packet carries an extension schema for the pdfuaid namespace.
+func xmpDeclaresPDFUA(p *XMPPacket) bool {
+	for _, pr := range p.props {
+		if pr.ns == XMPNSPDFAExtension && pr.name == "schemas" {
+			found := false
+			pr.node.walk(func(n *xnode) bool {
+				if n.name.Space == XMPNSPDFASchema && n.name.Local == "namespaceURI" && n.text.String() == XMPNSPDFUA {
+					found = true
+				}
+				return !found
+			})
+			return found
+		}
+	}
+	return false
+}
+
+// pdfaDeclareUA adds the pdfuaid extension schema to a packet that claims PDF/A and carries pdfuaid properties.
+func pdfaDeclareUA(p *XMPPacket) {
+	if p.Has(XMPNSPDFA, "part") && p.Has(XMPNSPDFUA, "part") && !xmpDeclaresPDFUA(p) && !p.Has(XMPNSPDFAExtension, "schemas") {
+		p.Set(XMPNSPDFAExtension, "schemas", pdfaUAExtension())
+	}
 }

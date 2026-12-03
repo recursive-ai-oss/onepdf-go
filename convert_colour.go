@@ -13,7 +13,7 @@ func (cv *converter) appearances(o PDFAOptions) error {
 			return err
 		}
 		if cv.cfg.substitute {
-			if _, err := d.EmbedSubstituteFontsContext(cv.ctx, append(cv.substituteOptions(), substituteOnly(generated))...); err != nil {
+			if _, err := d.EmbedSubstituteFontsContext(cv.ctx, append(cv.substituteOptions(), func(c *substituteConfig) { c.only = generated })...); err != nil {
 				return pdfaFontErr(err)
 			}
 		}

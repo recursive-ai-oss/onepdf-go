@@ -69,7 +69,7 @@ func (d *Document) pdfaFonts(ctx context.Context, o PDFAOptions, generated map[i
 	d.mu.Unlock()
 	if cs != nil {
 		cs.mu.Lock()
-		for n := range cs.std {
+		for n := range cs.stdFonts {
 			only[n] = true
 		}
 		cs.mu.Unlock()
@@ -80,7 +80,7 @@ func (d *Document) pdfaFonts(ctx context.Context, o PDFAOptions, generated map[i
 	if err := d.pdfaStdWidths(only); err != nil {
 		return err
 	}
-	_, err := d.EmbedSubstituteFontsContext(ctx, substituteOnly(only))
+	_, err := d.EmbedSubstituteFontsContext(ctx, func(c *substituteConfig) { c.only = only })
 	return pdfaFontErr(err)
 }
 

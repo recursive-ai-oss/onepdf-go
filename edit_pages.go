@@ -144,25 +144,3 @@ func (d *Document) InsertBlankPage(index int, width, height float64) error {
 	}
 	return slot.addCount(1)
 }
-
-// RemovePage removes the page at index from the page tree and updates the
-// /Count entries. The page's objects stay in the document until a full save
-// leaves out what nothing refers to. An index out of range is ErrArgument. It
-// needs a document opened with WithEditing.
-func (d *Document) RemovePage(index int) error {
-	if err := d.editCheck(d.newest); err != nil {
-		return err
-	}
-	count := d.PageCount()
-	if index < 0 || index >= count {
-		return argErr("page index %d out of range 0..%d", index, count-1)
-	}
-	slot, ok := d.editFindPage(index)
-	if !ok {
-		return editErr("the page tree cannot be walked")
-	}
-	if err := slot.kids.RemoveAt(slot.at); err != nil {
-		return err
-	}
-	return slot.addCount(-1)
-}

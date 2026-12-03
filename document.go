@@ -44,6 +44,8 @@ type Document struct {
 	rep       repairState
 	closed    bool
 	strictErr error
+	pageTab   pageTable  // the page tree, flattened on first use
+	model     modelCache // lazily read catalog data (labels, names, outlines)
 }
 
 // Diagnostic records something unusual the reader worked around.

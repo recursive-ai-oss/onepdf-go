@@ -162,9 +162,11 @@ func TestLostPages(t *testing.T) {
 	offs[6] = b.obj(6, 0, "42")
 	b.table(offs, "/Size 7/Root 1 0 R")
 	doc := openRepaired(t, b.bytes())
-	pages, err := doc.PageInfos()
-	if err != nil || len(pages) != 1 || pages[0].Rotate != 90 {
-		t.Fatalf("pages %+v, %v", pages, err)
+	if doc.NumPages() != 1 || doc.PageCount() != 1 {
+		t.Fatalf("pages %d / %d", doc.NumPages(), doc.PageCount())
+	}
+	if pg, err := doc.Page(0); err != nil || pg.Rotate() != 90 {
+		t.Fatalf("page 0: %v, %v", pg, err)
 	}
 	var got []string
 	for _, l := range doc.LostPages() {
@@ -175,8 +177,9 @@ func TestLostPages(t *testing.T) {
 		t.Fatalf("lost pages\n got %s\nwant %s", strings.Join(got, " "), want)
 	}
 	strict := mustDoc(t, b.bytes(), WithStrict())
-	if _, err := strict.PageInfos(); !errors.Is(err, ErrFormat) {
-		t.Fatalf("strict: %v", err)
+	strict.NumPages()
+	if !errors.Is(strict.StrictErr(), ErrFormat) {
+		t.Fatalf("strict: %v", strict.StrictErr())
 	}
 }
 
@@ -292,8 +295,8 @@ func FuzzOpenRepair(f *testing.F) {
 				return 0, 0, err
 			}
 			defer doc.Close()
-			pages, _ := doc.PageInfos()
 			doc.LostPages()
+			npages := doc.NumPages()
 			n := doc.ObjectCount()
 			if n > 2000 {
 				n = 2000
@@ -304,7 +307,7 @@ func FuzzOpenRepair(f *testing.F) {
 					s.Decode()
 				}
 			}
-			return len(pages), len(doc.Diagnostics()), nil
+			return npages, len(doc.Diagnostics()), nil
 		}
 		p1, d1, e1 := read()
 		p2, d2, e2 := read()

@@ -172,7 +172,7 @@ func headerBefore(buf []byte, j int) (start, num, gen int, ok bool) {
 	if k == genEnd || genEnd-k > 10 {
 		return
 	}
-	g := atoiSmall(buf[k:genEnd])
+	g := atoiBytes(buf[k:genEnd])
 	sp := k
 	for k > 0 && lex.IsSpace(buf[k-1]) {
 		k--
@@ -187,14 +187,14 @@ func headerBefore(buf []byte, j int) (start, num, gen int, ok bool) {
 	if k == numEnd || numEnd-k > 10 {
 		return
 	}
-	n := atoiSmall(buf[k:numEnd])
+	n := atoiBytes(buf[k:numEnd])
 	if n > math.MaxInt32 || g > math.MaxInt32 {
 		return
 	}
 	return k, int(n), int(g), true
 }
 
-func atoiSmall(b []byte) int64 {
+func atoiBytes(b []byte) int64 {
 	var v int64
 	for _, c := range b {
 		v = v*10 + int64(c-'0')
@@ -239,6 +239,4 @@ type repairState struct {
 	expanded bool
 	winCap   int   // the scan's copy only: the most bytes one object is read through
 	winUsed  int64 // the scan's copy only: bytes read through objects so far
-	ptOnce   sync.Once
-	pt       *pageTree
 }

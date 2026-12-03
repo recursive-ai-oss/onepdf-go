@@ -45,6 +45,7 @@ type interp struct {
 
 	maxOps, maxRec int
 	calls, glyphs  int // device calls and glyphs so far on this page
+	opFree         [][]operand
 
 	csCache  map[csKey]*colorSpace
 	fonts    map[fontKey]*fontEntry
@@ -210,7 +211,19 @@ type stream struct {
 // ignores colour-setting operators.
 func (in *interp) runStream(data []byte, res *Dict, uncolored bool) {
 	s := &stream{res: res, tm: device.Identity, tlm: device.Identity, qBase: len(in.stack), clipBase: in.clipDepth, uncolored: uncolored}
-	s.ops = make([]operand, 0, 16)
+	// Operand buffers are recycled: a page that draws forms millions of times
+	// would otherwise allocate one per draw.
+	if n := len(in.opFree); n > 0 {
+		s.ops, in.opFree = in.opFree[n-1][:0], in.opFree[:n-1]
+	} else {
+		s.ops = make([]operand, 0, 16)
+	}
+	defer func() {
+		clear(s.ops[:cap(s.ops)]) // drop references to objects and strings
+		if cap(s.ops) <= 1<<12 && len(in.opFree) < 64 {
+			in.opFree = append(in.opFree, s.ops[:0])
+		}
+	}()
 	p := newParser(data, in.doc, in.doc.newest)
 	defer p.release()
 	lx := &p.lx

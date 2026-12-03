@@ -484,3 +484,35 @@ func TestOpenSourceUnchangedByEdits(t *testing.T) {
 		t.Error("Source changed after edits")
 	}
 }
+
+// The page table and the page count are cached on first use; an edit must not leave them stale.
+func TestEditsRefreshPageViews(t *testing.T) {
+	d := openEdit(t, editSample())
+	p0, err := d.Page(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.PageCount() != 2 {
+		t.Fatal("count")
+	}
+	if err := d.InsertBlankPage(0, 33, 44); err != nil {
+		t.Fatal(err)
+	}
+	if d.PageCount() != 3 {
+		t.Fatalf("page count %d after an insert", d.PageCount())
+	}
+	first, err := d.Page(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == p0 || first.Dict().Array("MediaBox").Int(2, 0) != 33 {
+		t.Errorf("Page(0) is still the old first page")
+	}
+	if err := d.RemovePage(0); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := d.Page(0)
+	if again.Dict().Array("MediaBox").Int(2, 0) != 200 {
+		t.Errorf("after the removal page 0 is %v", again.Dict().Array("MediaBox"))
+	}
+}

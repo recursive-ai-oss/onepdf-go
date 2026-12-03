@@ -85,8 +85,21 @@ func (d *Document) markDirty(owner int) {
 	case owner == trailerOwner:
 		d.ed.trailer = true
 	}
-	delete(d.pages, d.newest)
 	d.mu.Unlock()
+	d.editInvalidate()
+}
+
+// editInvalidate drops what the document computed from objects that have now changed: the page count,
+// the flattened page tree and the catalog data of the model. They are rebuilt on next use. Pages and
+// other views taken earlier are not refreshed; take them again.
+func (d *Document) editInvalidate() {
+	d.mu.Lock()
+	delete(d.pages, d.newest)
+	d.pageTab = pageTable{}
+	d.mu.Unlock()
+	d.model.mu.Lock()
+	d.model.labels, d.model.labelsDone, d.model.dests = nil, false, nil
+	d.model.mu.Unlock()
 }
 
 // editSetOwner binds o and every container nested in it to document d at
@@ -583,8 +596,8 @@ func (d *Document) editStore(num int, v Object) error {
 	d.ed.pinned[num] = v
 	d.ed.dirty[num] = true
 	delete(d.ed.freed, num)
-	delete(d.pages, d.newest)
 	d.mu.Unlock()
+	d.editInvalidate()
 	return nil
 }
 
@@ -610,7 +623,7 @@ func (d *Document) RemoveObject(num int) error {
 		d.ed.freed[num] = true
 	}
 	delete(d.ed.dirty, num)
-	delete(d.pages, d.newest)
 	d.mu.Unlock()
+	d.editInvalidate()
 	return nil
 }

@@ -161,6 +161,11 @@ func (s *TextStyle) finish() {
 type Span struct {
 	Text  string
 	Style TextStyle
+	// Inline, when set, makes the span one object in the line instead of
+	// text; Text is then ignored. Style still sets the font the line box
+	// and the object's alignment are measured against, and Style.Link links
+	// the object.
+	Inline *InlineObject
 }
 
 // Hyphenator finds the places a word may be broken with a hyphen. Hyphenate
@@ -189,6 +194,13 @@ type Paragraph struct {
 	// JustifyWithLetterSpacing spreads the slack of a justified line that
 	// has no stretchable space between its characters.
 	JustifyWithLetterSpacing bool
+	// Breaking chooses greedy (the default) or Knuth-Plass line breaking;
+	// KnuthPlass holds its options (nil means [DefaultKnuthPlass]). A
+	// paragraph the optimal breaker cannot take on (more than 500000 items
+	// in a line of text, or too many live candidates) is broken greedily and
+	// a warning is added to [Shaped.Warnings].
+	Breaking   LineBreaking
+	KnuthPlass *KnuthPlassOptions
 }
 
 // NewParagraph builds a paragraph of one unstyled span.

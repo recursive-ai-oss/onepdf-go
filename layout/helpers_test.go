@@ -10,13 +10,15 @@ import (
 
 // recorder is a Canvas that keeps what was drawn.
 type recorder struct {
-	runs  []GlyphRun
-	rects []Rect
-	lines int
-	links []Rect
-	depth int
-	tags  []string
-	bal   int
+	runs   []GlyphRun
+	rects  []Rect
+	lines  int
+	paths  []Path
+	styles []PathStyle
+	links  []Rect
+	depth  int
+	tags   []string
+	bal    int
 	// glyph boxes of the text drawn, for overlap checks
 	boxes []Rect
 }
@@ -34,6 +36,12 @@ func (r *recorder) FillRect(rc Rect, c Color) { r.rects = append(r.rects, rc) }
 func (r *recorder) FillRoundedRect(rc Rect, rad float64, c Color) {
 	r.rects = append(r.rects, rc)
 }
+func (r *recorder) FillGradient(rc Rect, rad float64, g *Gradient) { r.rects = append(r.rects, rc) }
+func (r *recorder) DrawPath(p *Path, s *PathStyle) {
+	r.paths = append(r.paths, *p)
+	r.styles = append(r.styles, *s)
+}
+func (r *recorder) ClipPath(p *Path, eo bool)                            {}
 func (r *recorder) StrokeRoundedRect(rc Rect, rad, w float64, c Color)   {}
 func (r *recorder) Line(x0, y0, x1, y1, w float64, c Color, s LineStyle) { r.lines++ }
 func (r *recorder) Image(src any, rc Rect)                               { r.rects = append(r.rects, rc) }

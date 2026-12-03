@@ -382,37 +382,35 @@ func fontChooseFace(t *embedTarget, chain []*FontFile, codes []int, mapCP func(i
 			uni[c] = s
 		}
 	}
-	symbolFont := standard14Name(t.base) == "Symbol"
-	best, bestN := chain[0], -1
+	// A face is chosen by the characters it has as they are; the canonical
+	// equivalents only fill what the chosen face lacks, so Symbol's mu stays
+	// the Latin-1 micro sign when the face has it.
+	best, bestN, bestAll := chain[0], -1, -1
 	var bestMap map[int]int
 	for _, f := range chain {
 		g := map[int]int{}
 		n := 0
 		for _, c := range codes {
-			u, ok := cp[c]
-			if !ok {
-				continue
-			}
-			// ISO 32000-1 Annex D gives Symbol's mu, Delta and Omega as the Greek
-			// letters where the Adobe Glyph List has the sign characters.
-			var gid int
-			alt, hasAlt := fontCanonical[u]
-			if symbolFont && hasAlt {
-				gid = f.GlyphForUnicode(alt)
-			}
-			if gid == 0 {
-				gid = f.GlyphForUnicode(u)
-			}
-			if gid == 0 && hasAlt {
-				gid = f.GlyphForUnicode(alt)
-			}
-			if gid > 0 {
-				g[c] = gid
-				n++
+			if u, ok := cp[c]; ok {
+				if gid := f.GlyphForUnicode(u); gid > 0 {
+					g[c] = gid
+					n++
+				}
 			}
 		}
-		if n > bestN {
-			best, bestN, bestMap = f, n, g
+		all := n
+		for _, c := range codes {
+			if u, ok := cp[c]; ok && g[c] == 0 {
+				if alt, has := fontCanonical[u]; has {
+					if gid := f.GlyphForUnicode(alt); gid > 0 {
+						g[c] = gid
+						all++
+					}
+				}
+			}
+		}
+		if n > bestN || n == bestN && all > bestAll {
+			best, bestN, bestAll, bestMap = f, n, all, g
 		}
 		if n == len(cp) {
 			break

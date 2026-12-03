@@ -2,6 +2,7 @@ package onepdf
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"sort"
 
@@ -459,6 +460,9 @@ func (d *Document) embedFontProgram(ctx context.Context, font *Dict, file *FontF
 		put(t.cidFont, "BaseFont", Name(name))
 		put(font, "BaseFont", Name(name))
 	} else {
+		if t.hasDiffs && !t.symbolic {
+			put(font, "Encoding", fontNameCallerGlyphs(font, t, glyphOf, callerText, text))
+		}
 		put(font, "Subtype", Name("TrueType"))
 		put(font, "BaseFont", Name(name))
 		put(font, "FontDescriptor", descRef)
@@ -577,4 +581,76 @@ func (t *embedTarget) pickGlyph(file *FontFile, code int, cfg *embedConfig) (gid
 		}
 	}
 	return file.GlyphForName(name), text, fromCaller
+}
+
+// fontNameCallerGlyphs returns the font's encoding with a /Differences name
+// the program cannot find replaced for codes the caller gave text for. A
+// reader maps a TrueType font's code to a glyph through the name's Unicode
+// value and the program's (3,1) cmap (ISO 32000-2 9.6.5.4), so a name such as
+// /foo would draw .notdef although the subset holds the glyph.
+func fontNameCallerGlyphs(font *Dict, t *embedTarget, glyphOf map[int]int, callerText map[int]bool, text map[int]string) Object {
+	enc := font.Get("Encoding")
+	ed, ok := enc.(*Dict)
+	if !ok {
+		return font.Raw("Encoding")
+	}
+	diffs := ed.Array("Differences")
+	if diffs == nil {
+		return font.Raw("Encoding")
+	}
+	changed := false
+	names := map[int]Name{}
+	var order []int
+	code := 0
+	for i := 0; i < diffs.Len(); i++ {
+		switch v := diffs.Get(i).(type) {
+		case Int:
+			code = int(v)
+		case Name:
+			if code >= 0 && code < 256 {
+				if _, dup := names[code]; !dup {
+					order = append(order, code)
+				}
+				names[code] = v
+			}
+			code++
+		}
+	}
+	for _, c := range order {
+		if _, ok := glyphOf[c]; !ok || !callerText[c] || fontCodeUnicode(t, c) != 0 {
+			continue
+		}
+		rs := []rune(text[c])
+		if len(rs) != 1 || rs[0] > 0xFFFF {
+			continue
+		}
+		r := rs[0]
+		if r < 128 && (r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z') {
+			names[c] = Name(string(r))
+		} else {
+			names[c] = Name(fmt.Sprintf("uni%04X", r))
+		}
+		changed = true
+	}
+	if !changed {
+		return font.Raw("Encoding")
+	}
+	sort.Ints(order)
+	out := NewArray()
+	next := -1
+	for _, c := range order {
+		if c != next {
+			out.Append(Int(c))
+		}
+		out.Append(names[c])
+		next = c + 1
+	}
+	nd := NewDict()
+	for _, k := range ed.Keys() {
+		if k != "Differences" {
+			nd.Set(k, ed.Raw(k))
+		}
+	}
+	nd.Set("Differences", out)
+	return nd
 }

@@ -37,13 +37,15 @@ type saveOptionFunc func(*saveConfig)
 func (f saveOptionFunc) applySave(c *saveConfig) { f(c) }
 
 type saveConfig struct {
-	xref        XRefFormat
-	objStreams  bool
-	compress    bool
-	minVersion  string
-	id          []byte
-	encAction   encAction
-	encSettings encryptSettings
+	xref         XRefFormat
+	objStreams   bool
+	compress     bool
+	minVersion   string
+	id           []byte
+	encAction    encAction
+	encSettings  encryptSettings
+	pdfa         *PDFAOptions // set by WithPDFA
+	forceVersion string       // the exact header version a PDF/A save writes
 }
 
 // WithXRefFormat sets the cross-reference format. The default is XRefAuto.
@@ -142,6 +144,11 @@ func (d *Document) Save(w io.Writer, opts ...SaveOption) error {
 func (d *Document) SaveContext(ctx context.Context, w io.Writer, opts ...SaveOption) (err error) {
 	defer recoverSave(&err)
 	cfg := newSaveConfig(opts)
+	if cfg.pdfa != nil {
+		if err := d.pdfaBeforeSave(ctx, &cfg); err != nil {
+			return err
+		}
+	}
 	out := newSaveOut(w)
 	if err := d.saveFull(ctx, out, cfg); err != nil {
 		return err
@@ -318,6 +325,9 @@ func (d *Document) saveFull(ctx context.Context, out *saveOut, cfg saveConfig) e
 		if _, ok := parseVersion(cfg.minVersion); ok {
 			version = cfg.minVersion
 		}
+	}
+	if cfg.forceVersion != "" {
+		version = cfg.forceVersion
 	}
 	trailer := d.trailer
 	// Encryption is decided before anything is written: it fixes the version and the identifier,

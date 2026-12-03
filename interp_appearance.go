@@ -389,7 +389,14 @@ func (in *interp) markupAppearance(d *Dict, sub string, rect device.Rect) (*Stre
 			b.color(col, true)
 			b.sb.WriteString(b.num(math.Max(w, 1)) + " w\n")
 		}
-		for q := 0; q+7 < len(quads) && q < 8<<14; q += 8 {
+		maxQuads := int(bound(int64(in.doc.limits.MaxAppearanceItems)))
+		if maxQuads == 0 || maxQuads > 1<<30 {
+			maxQuads = 1 << 30
+		}
+		if len(quads)/8 > maxQuads {
+			in.warn("%s has %d quadrilaterals; the generated appearance draws the first %d (MaxAppearanceItems)", sub, len(quads)/8, maxQuads)
+		}
+		for q := 0; q+7 < len(quads) && q/8 < maxQuads; q += 8 {
 			ulx, uly, urx, ury, llx, lly, lrx, lry := quads[q], quads[q+1], quads[q+2], quads[q+3], quads[q+4], quads[q+5], quads[q+6], quads[q+7]
 			switch sub {
 			case "Highlight":
@@ -785,6 +792,22 @@ func (b *appBuilder) showLines(lines [][]byte, m *textMeasure, fontName string, 
 	b.sb.WriteString("ET\n")
 }
 
+// capText cuts text a generated appearance would show to Limits.MaxAppearanceText
+// characters and records that it did, so a field value of millions of
+// characters cannot make the appearance (or the page) unbounded.
+func (in *interp) capText(text, what string) string {
+	max := int(bound(int64(in.doc.limits.MaxAppearanceText)))
+	if max == 0 || len(text) <= max { // len counts bytes: never fewer than characters
+		return text
+	}
+	r := []rune(text)
+	if len(r) <= max {
+		return text
+	}
+	in.warn("%s is %d characters; the generated appearance shows the first %d (MaxAppearanceText)", what, len(r), max)
+	return string(r[:max])
+}
+
 func (in *interp) freeText(d *Dict, rect device.Rect, b *appBuilder, c []float64, w float64) (*Stream, device.Rect) {
 	if len(c) > 0 {
 		b.color(c, false)
@@ -814,7 +837,7 @@ func (in *interp) freeText(d *Dict, rect device.Rect, b *appBuilder, c []float64
 	m := in.measurer(base)
 	text := ""
 	if s, ok := d.String("Contents"); ok {
-		text = decodeTextString(s)
+		text = in.capText(decodeTextString(s), "a FreeText annotation")
 	}
 	enc, dropped := interpLatin1(text)
 	if dropped > 0 {

@@ -94,6 +94,9 @@ type psFunc struct {
 	rng    []float64
 	code   []psInstr
 	budget int
+	// over is set when the longest path through the program is past budget:
+	// the function may run out of operations, so its outputs cannot be relied on.
+	over bool
 }
 
 func (d *Document) parsePostScript(s *Stream, domain, rng []float64) *psFunc {
@@ -114,6 +117,7 @@ func (d *Document) parsePostScript(s *Stream, domain, rng []float64) *psFunc {
 	if !f.compile(data) {
 		return nil
 	}
+	f.over = f.longestPath() > int64(f.budget)
 	return f
 }
 
@@ -187,6 +191,33 @@ func (f *psFunc) compile(data []byte) bool {
 		}
 	}
 	return true
+}
+
+// longestPath returns the most operations one evaluation can run. Jumps only
+// go forward (a calculator function has no loops), so one backward pass over
+// the code finds the longest path; the budget counts each instruction,
+// branches included, as run does.
+func (f *psFunc) longestPath() int64 {
+	n := len(f.code)
+	l := make([]int64, n+1)
+	at := func(t int) int64 {
+		if t < 0 || t > n {
+			return 0
+		}
+		return l[t]
+	}
+	for pc := n - 1; pc >= 0; pc-- {
+		in := &f.code[pc]
+		switch in.op {
+		case psJz:
+			l[pc] = 1 + max(at(pc+1), at(int(in.target)))
+		case psJmp:
+			l[pc] = 1 + at(int(in.target))
+		default:
+			l[pc] = 1 + l[pc+1]
+		}
+	}
+	return l[0]
 }
 
 func (f *psFunc) eval(in *[8]float64, out *[funcMaxOut]float64, budget int) {

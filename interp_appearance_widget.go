@@ -175,7 +175,7 @@ func (in *interp) widgetFont(b *appBuilder, d *Dict, af *Dict, alias string) (st
 }
 
 func (in *interp) widgetText(b *appBuilder, d *Dict, ft Name, ff int64, m *textMeasure, fontName string, size float64, col []float64, q int, lw, lh, bw float64, bc []float64) {
-	val := widgetValueString(in.fieldAttr(d, "V"))
+	val := in.capText(widgetValueString(in.fieldAttr(d, "V")), "a field value")
 	multiline := ft == "Tx" && ff&(1<<12) != 0
 	password := ft == "Tx" && ff&(1<<13) != 0
 	maxLen := 0

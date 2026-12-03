@@ -108,6 +108,9 @@ func (in *interp) decodeShading(o Object, res *Dict) *device.Shading {
 				in.warn("shading function is not usable")
 				return nil
 			}
+			if in.skipOverBudget(fn, "shading function") {
+				return nil
+			}
 			fns = append(fns, fn)
 		}
 		if len(fns) != cs.n {
@@ -118,6 +121,9 @@ func (in *interp) decodeShading(o Object, res *Dict) *device.Shading {
 		fn := in.doc.parseFunction(dict.Raw("Function"), 0)
 		if fn == nil {
 			in.warn("shading function is not usable")
+			return nil
+		}
+		if in.skipOverBudget(fn, "shading function") {
 			return nil
 		}
 		fns = append(fns, fn)

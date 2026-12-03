@@ -99,7 +99,9 @@ func (d *Document) pagesFlat() *pageTable {
 // not lead to a page is dropped with a warning and listed in lost (see
 // LostPages); a node reached twice, by a cycle or by sharing, counts once. A
 // node with no /Kids is a page when its /Type is /Page, or when it has no
-// /Type and has /Contents, /MediaBox, /Resources or /Parent; a /Type /Pages
+// /Type and has a /Contents, /MediaBox, /Resources or /Parent that resolves to
+// a value (a key whose value is null or dangling is absent, as it is once the
+// file is written and read again, so a plain save never changes the count); a /Type /Pages
 // node without /Kids holds no page, and any other type is not a page.
 func (d *Document) buildPages(t *pageTable) {
 	t.byObj = map[int]int{}
@@ -224,7 +226,7 @@ func (d *Document) buildPages(t *pageTable) {
 		switch {
 		case tp == "Pages":
 			// an interior node with no kids holds no page
-		case tp == "Page", !hasType && (n.Has("Contents") || n.Has("MediaBox") || n.Has("Resources") || n.Has("Parent")):
+		case tp == "Page", !hasType && (n.Get("Contents") != nil || n.Get("MediaBox") != nil || n.Get("Resources") != nil || n.Get("Parent") != nil):
 			if !addPage(n, cinh) {
 				return
 			}

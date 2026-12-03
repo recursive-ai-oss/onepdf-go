@@ -1,0 +1,232 @@
+package onepdf
+
+import (
+	"math"
+
+	"recursiveai.org/go/onepdf/device"
+)
+
+func (in *interp) textOperator(s *stream, op string) {
+	g := &in.gs
+	switch op {
+	case "Tc":
+		if v, ok := s.nums(1); ok {
+			g.tc = v[0]
+		}
+	case "Tw":
+		if v, ok := s.nums(1); ok {
+			g.tw = v[0]
+		}
+	case "Tz":
+		if v, ok := s.nums(1); ok {
+			g.th = v[0] / 100
+		}
+	case "TL":
+		if v, ok := s.nums(1); ok {
+			g.tl = v[0]
+		}
+	case "Ts":
+		if v, ok := s.nums(1); ok {
+			g.rise = v[0]
+		}
+	case "Tr":
+		if v, ok := s.nums(1); ok && v[0] >= 0 && v[0] <= 7 {
+			g.mode = device.RenderMode(v[0])
+		}
+	case "Tf":
+		if len(s.ops) < 2 {
+			return
+		}
+		n, ok := s.name(len(s.ops) - 2)
+		sz := s.ops[len(s.ops)-1]
+		if !ok || sz.kind != opNum || math.IsNaN(sz.f) || math.IsInf(sz.f, 0) {
+			return
+		}
+		fd := s.res.Dict("Font").Dict(n)
+		if fd == nil {
+			in.warn("font %q not found", n)
+			g.font = nil
+		} else {
+			g.font = in.fontFor(fd, n)
+		}
+		g.size = sz.f
+	case "Td":
+		if v, ok := s.nums(2); ok {
+			in.moveText(s, v[0], v[1])
+		}
+	case "TD":
+		if v, ok := s.nums(2); ok {
+			g.tl = -v[1]
+			in.moveText(s, v[0], v[1])
+		}
+	case "Tm":
+		if v, ok := s.nums(6); ok {
+			s.tm = device.Matrix{A: v[0], B: v[1], C: v[2], D: v[3], E: v[4], F: v[5]}
+			s.tlm = s.tm
+		}
+	case "T*":
+		in.moveText(s, 0, -g.tl)
+	case "Tj":
+		if len(s.ops) > 0 && s.ops[len(s.ops)-1].kind == opStr {
+			in.showString(s, s.ops[len(s.ops)-1].b)
+		}
+	case "'":
+		if len(s.ops) > 0 && s.ops[len(s.ops)-1].kind == opStr {
+			in.moveText(s, 0, -g.tl)
+			in.showString(s, s.ops[len(s.ops)-1].b)
+		}
+	case "\"":
+		if len(s.ops) >= 3 && s.ops[len(s.ops)-1].kind == opStr {
+			aw, ac := s.ops[len(s.ops)-3], s.ops[len(s.ops)-2]
+			if aw.kind == opNum && ac.kind == opNum {
+				g.tw, g.tc = aw.f, ac.f
+			}
+			in.moveText(s, 0, -g.tl)
+			in.showString(s, s.ops[len(s.ops)-1].b)
+		}
+	case "TJ":
+		if len(s.ops) == 0 || s.ops[len(s.ops)-1].kind != opObj {
+			return
+		}
+		arr, _ := s.ops[len(s.ops)-1].obj.(*Array)
+		if arr == nil {
+			return
+		}
+		vertical := g.font != nil && g.font.tf.vertical()
+		for i := 0; i < arr.Len(); i++ {
+			switch v := arr.Get(i).(type) {
+			case String:
+				in.showString(s, []byte(v))
+			case Int, Real:
+				n := toReal(v, 0)
+				if math.IsNaN(n) || math.IsInf(n, 0) {
+					continue
+				}
+				if vertical {
+					s.tm = device.Translate(0, -float64(n/1000)*g.size).Mul(s.tm)
+				} else {
+					s.tm = device.Translate(-float64(n/1000)*g.size*g.th, 0).Mul(s.tm)
+				}
+			}
+		}
+	}
+}
+
+func (in *interp) moveText(s *stream, tx, ty float64) {
+	s.tlm = device.Translate(tx, ty).Mul(s.tlm)
+	s.tm = s.tlm
+}
+
+// endText closes a text object: glyphs shown in clipping modes become one
+// clip (ISO 32000-2 9.3.6).
+func (in *interp) endText(s *stream) {
+	s.inText = false
+	if len(s.textClip) > 0 {
+		in.dev.ClipText(s.textClip, &in.gs.st)
+		in.clipDepth++
+		s.textClip = nil
+	}
+}
+
+// showString shows one string with the current font and text state.
+func (in *interp) showString(s *stream, b []byte) {
+	g := &in.gs
+	fe := g.font
+	if fe == nil || len(b) == 0 {
+		return
+	}
+	tf := fe.tf
+	vert := tf.vertical()
+	run := &device.GlyphRun{
+		Font: fe.dev, Size: g.size, Mode: g.mode,
+		CharSpacing: g.tc, WordSpacing: g.tw, HScale: g.th, Rise: g.rise,
+		Matrix: s.tm, Vertical: vert, Codes: b,
+	}
+	run.Glyphs = make([]device.Glyph, 0, len(b))
+	var x, y float64
+	for i := 0; i < len(b); {
+		code, n := tf.nextCode(b[i:])
+		if n < 1 {
+			n = 1
+		}
+		i += n
+		w0, w1 := tf.advance(code)
+		gl := tf.glyph(code)
+		gl.Code = code
+		gl.Width = w0
+		if !in.cfg.outlines {
+			gl.Outline = nil
+		}
+		space := tf.isWordSpace(code, n)
+		if vert {
+			vx, vy := tf.verticalOrigin(code)
+			gl.VX, gl.VY, gl.W1 = vx, vy, w1
+			gl.X = x - float64(vx*g.size*g.th)
+			gl.Y = y - float64(vy*g.size)
+			dy := float64(w1*g.size) + g.tc
+			if space {
+				dy += g.tw
+			}
+			y += dy
+		} else {
+			gl.X, gl.Y = x, y
+			dx := float64(w0*g.size) + g.tc
+			if space {
+				dx += g.tw
+			}
+			x += float64(dx * g.th)
+		}
+		run.Glyphs = append(run.Glyphs, gl)
+	}
+	run.AdvX, run.AdvY = x, y
+	if in.hidden == 0 {
+		in.dev.ShowText(run, &g.st)
+	}
+	if g.mode.Clips() {
+		s.textClip = append(s.textClip, run)
+	}
+	if fe.type3 && g.mode != device.TextInvisible && in.hidden == 0 && in.cfg.outlines {
+		in.type3Glyphs(s, fe, run)
+	}
+	s.tm = device.Translate(x, y).Mul(s.tm)
+}
+
+// type3Glyphs runs the glyph procedures of a Type 3 run (ISO 32000-2 9.6.5).
+func (in *interp) type3Glyphs(s *stream, fe *fontEntry, run *device.GlyphRun) {
+	saved := in.gs
+	ctm := saved.st.CTM
+	for i := range run.Glyphs {
+		if in.err != nil {
+			break
+		}
+		gl := &run.Glyphs[i]
+		proc, fm, res, ok := fe.tf.type3(gl.Code)
+		if !ok || proc == nil {
+			continue
+		}
+		if in.depth >= in.maxRec || in.active[proc] {
+			in.warn("Type 3 glyph procedure is too deep or calls itself")
+			continue
+		}
+		data, err := proc.Decode()
+		if err != nil && len(data) == 0 {
+			continue
+		}
+		in.active[proc] = true
+		in.depth++
+		in.gs = saved
+		in.gs.st.CTM = fm.Mul(run.GlyphMatrix(i, ctm))
+		if res == nil {
+			res = s.res
+		}
+		in.dev.BeginType3Glyph(&device.Type3Glyph{
+			Font: fe.dev, Code: int(gl.Code), Name: type3GlyphName(fe.dict, gl.Code),
+			Advance: gl.Width, Unicode: gl.Unicode,
+		}, &in.gs.st)
+		in.runStream(data, res, false)
+		in.dev.EndType3Glyph()
+		in.depth--
+		delete(in.active, proc)
+	}
+	in.gs = saved
+}

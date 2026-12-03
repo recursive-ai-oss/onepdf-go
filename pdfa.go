@@ -132,8 +132,10 @@ func (e *PDFAError) Is(target error) bool { return target == ErrPDFA }
 
 // CheckPDFA reports every violation of the flavour o names that the library can verify from the file's
 // structure, without changing the document; it works on a document opened read-only. A clean result is not
-// proof of conformance: the library is not a validator, and the clauses it does not check are listed in its
-// documentation. Violations come in document order.
+// proof of conformance: the library is not a validator. Clauses it does not check: that every glyph shown is
+// present in an embedded font program it did not write (ISO 19005-2 6.2.11.4.1), the accuracy of /CharSet and
+// /CIDSet (6.2.11.4.2), and the PKCS#7 contents of existing signatures (6.4.3). Violations come in document
+// order.
 func (d *Document) CheckPDFA(o PDFAOptions) []PDFAViolation {
 	vs, _ := d.CheckPDFAContext(context.Background(), o)
 	return vs

@@ -73,6 +73,10 @@ type TextGlyph struct {
 	Span          int
 	ActualText    string
 	HasActualText bool
+	// SourceIndex numbers the glyph among the glyph slots its page shows, in content order
+	// (one slot per glyph of every text-showing operator, including glyphs that make no
+	// character). Tagging uses it to find the glyph again in the content stream.
+	SourceIndex int
 }
 
 // Size is the em size in points.
@@ -108,7 +112,7 @@ func (g TextGlyph) toLayout() *textlayout.Glyph {
 		Advance: g.Advance, Ascent: g.Ascent, Descent: g.Descent,
 		Vertical: g.Vertical, RenderMode: g.RenderMode, Invisible: g.Invisible, Clipped: g.Clipped,
 		Color: g.Color, MCID: g.MCID, FontID: g.FontID, Font: g.Font,
-		Span: g.Span, ActualText: g.ActualText, HasActualText: g.HasActualText,
+		Span: g.Span, ActualText: g.ActualText, HasActualText: g.HasActualText, Source: g.SourceIndex,
 	}
 }
 
@@ -122,7 +126,7 @@ func textGlyphFrom(g *textlayout.Glyph) TextGlyph {
 		Matrix:  device.Matrix{A: g.M[0], B: g.M[1], C: g.M[2], D: g.M[3], E: g.M[4], F: g.M[5]},
 		Advance: g.Advance, Ascent: asc, Descent: desc,
 		Vertical: g.Vertical, RenderMode: g.RenderMode, Invisible: g.Invisible, Clipped: g.Clipped,
-		Color: g.Color, MCID: g.MCID, Span: g.Span, ActualText: g.ActualText, HasActualText: g.HasActualText,
+		Color: g.Color, MCID: g.MCID, Span: g.Span, ActualText: g.ActualText, HasActualText: g.HasActualText, SourceIndex: g.Source,
 	}
 }
 
@@ -209,6 +213,8 @@ type PageText struct {
 	content  string
 	layout   string
 	reread   func() ([]TextGlyph, error)
+	doc      *Document // the document the page came from; nil for AnalyzeGlyphs
+	slots    int       // glyph slots the page showed (see TextGlyph.SourceIndex)
 }
 
 // Glyphs returns the glyphs that took part in extraction: clipped and

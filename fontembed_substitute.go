@@ -89,6 +89,7 @@ type substituteConfig struct {
 	widths   WidthPolicy
 	subset   bool
 	face     func(SubstituteRequest) *FontFile
+	only     map[int]bool // when set, only the fonts with these object numbers
 }
 
 // WithSubstituteProvider takes the faces from p for this call, instead of
@@ -185,6 +186,9 @@ func (d *Document) EmbedSubstituteFontsContext(ctx context.Context, opts ...Subs
 			continue
 		}
 		if ty, _ := fd.Name("Type"); ty != "Font" {
+			continue
+		}
+		if cfg.only != nil && !cfg.only[n] {
 			continue
 		}
 		switch st, _ := fd.Name("Subtype"); st {

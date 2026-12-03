@@ -907,7 +907,6 @@ func tablePiece(ctx *Context, c Constraint, st *tableState, next int, rowCont []
 					status, cont = Complete, nil
 				}
 			}
-			r = st.nb // leave the loop
 			break
 		}
 		if !placedBody {

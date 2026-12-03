@@ -4,24 +4,21 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 )
 
 // recorder is a Canvas that keeps what was drawn.
 type recorder struct {
-	runs   []GlyphRun
-	rects  []Rect
-	lines  int
-	links  []Rect
-	events []string
-	depth  int
-	tags   []string
-	bal    int
+	runs  []GlyphRun
+	rects []Rect
+	lines int
+	links []Rect
+	depth int
+	tags  []string
+	bal   int
 	// glyph boxes of the text drawn, for overlap checks
 	boxes []Rect
-	cur   Matrix
 }
 
 func (r *recorder) GlyphRun(g *GlyphRun) {
@@ -126,24 +123,6 @@ func (r *recorder) text() string {
 	return strings.Join(parts, "|")
 }
 
-func sortedBoxes(b []Rect) []Rect {
-	c := append([]Rect(nil), b...)
-	sort.Slice(c, func(i, j int) bool {
-		if c[i].Y != c[j].Y {
-			return c[i].Y < c[j].Y
-		}
-		return c[i].X < c[j].X
-	})
-	return c
-}
-
 func approx(a, b float64) bool { d := a - b; return d < 1e-6 && d > -1e-6 }
-
-func mustf(t testing.TB, ok bool, format string, args ...any) {
-	t.Helper()
-	if !ok {
-		t.Fatalf(format, args...)
-	}
-}
 
 var _ = fmt.Sprint

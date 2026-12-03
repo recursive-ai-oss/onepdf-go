@@ -204,7 +204,7 @@ func (sp *Shaped) emptyBox(hl *hardLine) (asc, desc float64) {
 	st := &sp.styles[hl.emptySpan]
 	asc, desc = faceBox(hl.emptyFace, st.Size)
 	if st.LineHeight > 0 {
-		extra := (st.LineHeight*st.Size - (asc + desc)) / 2
+		extra := (float64(st.LineHeight*st.Size) - (asc + desc)) / 2
 		asc, desc = asc+extra, desc+extra
 	}
 	return
@@ -228,7 +228,7 @@ func (sp *Shaped) box(l *Line) {
 		st := &sp.styles[it.span]
 		a, d := faceBox(it.face, it.size)
 		if st.LineHeight > 0 {
-			extra := (st.LineHeight*st.Size - (a + d)) / 2
+			extra := (float64(st.LineHeight*st.Size) - (a + d)) / 2
 			a, d = a+extra, d+extra
 		} else {
 			a += it.raise
@@ -241,7 +241,7 @@ func (sp *Shaped) box(l *Line) {
 		st := &sp.styles[it.span]
 		a, d := faceBox(it.face, it.size)
 		if st.LineHeight > 0 {
-			extra := (st.LineHeight*st.Size - (a + d)) / 2
+			extra := (float64(st.LineHeight*st.Size) - (a + d)) / 2
 			a, d = a+extra, d+extra
 		}
 		add(a, d)

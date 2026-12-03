@@ -394,13 +394,3 @@ func isKeepWithNext(e Element) bool {
 // contResult wraps a child's result for a wrapper element: size, node
 // adjustments and continuation are filled by the caller.
 func finite(f float64) bool { return f < 1e300 }
-
-func clampf(v, lo, hi float64) float64 {
-	if v < lo {
-		return lo
-	}
-	if v > hi {
-		return hi
-	}
-	return v
-}

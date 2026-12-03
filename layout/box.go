@@ -330,10 +330,9 @@ func (b *Box) Layout(ctx *Context, c Constraint) Result {
 	}
 	// Content.
 	if r.Node != nil {
-		cx := bx + g.bl.Width + g.pl
 		cy := by + top
 		ch := r.Node
-		cx = bx + g.bl.Width + g.pl + alignOffset(b.AlignH, rtl, inW, r.W)
+		cx := bx + g.bl.Width + g.pl + alignOffset(b.AlignH, rtl, inW, r.W)
 		if b.AlignV != VTop && !partial {
 			avail := bh - top - bot
 			switch b.AlignV {

@@ -91,7 +91,6 @@ type Run struct {
 	ctx    *Context
 	total  int
 	secTot []int
-	err    error
 }
 
 // Start prepares a layout run. Nothing is laid out until Pages is ranged
@@ -228,7 +227,6 @@ func (r *Run) Pages() iter.Seq2[*Page, error] {
 				// Header and footer are laid out first: their height decides
 				// the room for the content. The content node goes between
 				// them in drawing order.
-				hdrNodes := len(page.roots)
 				hh, ok := 0.0, true
 				if h := pick(sec.FirstHeader, sec.EvenHeader, sec.Header); h != nil {
 					if hh, ok = place("Header", h, mt, ArtifactPagination); !ok {
@@ -248,7 +246,6 @@ func (r *Run) Pages() iter.Seq2[*Page, error] {
 						page.roots[nb].Y = size.H - mb - fh
 					}
 				}
-				_ = hdrNodes
 				contentH := size.H - mt - mb - hh - fh
 				if contentH <= 0 {
 					ctx.Fail(fmt.Errorf("%w: header and footer leave no room for content on a %.2f pt page", ErrInvalid, size.H))

@@ -244,3 +244,65 @@ type Link struct {
 	URI    string
 	Anchor string
 }
+
+// CanvasBase implements [Canvas] with calls that do nothing. Embed it in a
+// canvas and override what matters; calls added to the interface later get a
+// no-op.
+type CanvasBase struct{}
+
+// GlyphRun does nothing.
+func (CanvasBase) GlyphRun(*GlyphRun) {}
+
+// FillRect does nothing.
+func (CanvasBase) FillRect(Rect, Color) {}
+
+// FillRoundedRect does nothing.
+func (CanvasBase) FillRoundedRect(Rect, float64, Color) {}
+
+// StrokeRoundedRect does nothing.
+func (CanvasBase) StrokeRoundedRect(Rect, float64, float64, Color) {}
+
+// Line does nothing.
+func (CanvasBase) Line(x0, y0, x1, y1, width float64, c Color, style LineStyle) {}
+
+// Image does nothing.
+func (CanvasBase) Image(any, Rect) {}
+
+// Save does nothing.
+func (CanvasBase) Save() {}
+
+// Restore does nothing.
+func (CanvasBase) Restore() {}
+
+// Concat does nothing.
+func (CanvasBase) Concat(Matrix) {}
+
+// ClipRect does nothing.
+func (CanvasBase) ClipRect(Rect) {}
+
+// ClipRoundedRect does nothing.
+func (CanvasBase) ClipRoundedRect(Rect, float64) {}
+
+// SetOpacity does nothing.
+func (CanvasBase) SetOpacity(float64) {}
+
+// BeginTag does nothing.
+func (CanvasBase) BeginTag(*Tag) {}
+
+// EndTag does nothing.
+func (CanvasBase) EndTag() {}
+
+// BeginArtifact does nothing.
+func (CanvasBase) BeginArtifact(ArtifactKind) {}
+
+// EndArtifact does nothing.
+func (CanvasBase) EndArtifact() {}
+
+// Link does nothing.
+func (CanvasBase) Link(Rect, Link) {}
+
+// Anchor does nothing.
+func (CanvasBase) Anchor(string, float64, float64) {}
+
+// Bookmark does nothing.
+func (CanvasBase) Bookmark(string, int, float64, float64) {}

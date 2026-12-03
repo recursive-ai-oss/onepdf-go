@@ -26,6 +26,12 @@ type FontRequest struct {
 	Ordering string
 	// Vertical is true for a font used in vertical writing mode.
 	Vertical bool
+	// AnyFace is set when the font is being drawn, not embedded: a provider
+	// may then answer a name it does not know with a generic face chosen by
+	// the descriptor flags (ISO 32000-2 9.6.2.2, 9.8.2): serif, fixed pitch,
+	// else sans serif. Embedding leaves it unset, so a font with no
+	// metric-compatible face stays without one.
+	AnyFace bool
 }
 
 // A Substitute is a font program a [FontProvider] offers for a font the
@@ -67,8 +73,8 @@ var (
 // [Document.EmbedSubstituteFonts] when the document has no provider of its
 // own. Registering a provider that is already registered changes nothing.
 // With no provider such fonts keep their widths and Unicode but have no
-// outlines. The library never reads installed fonts: a caller that wants
-// them registers a provider that does.
+// outlines. The library reads installed fonts only when the caller turns
+// them on with [UseSystemFonts] or registers [SystemFontProvider].
 func RegisterFontProvider(p FontProvider) {
 	if p == nil {
 		return
@@ -94,27 +100,53 @@ func fontProviderEqual(a, b FontProvider) (eq bool) {
 	return a == b
 }
 
-// chainProvider asks its providers in order.
-type chainProvider []FontProvider
+// defaultProvider is what [DefaultFontProvider] returns: the registered
+// providers in registration order, with installed fonts around them when
+// [UseSystemFonts] is on: a close match by name first, a generic family by
+// the flags last.
+type defaultProvider struct {
+	registered []FontProvider
+	system     *systemFonts
+}
 
-func (c chainProvider) FindFont(req FontRequest) (*Substitute, bool) {
-	for _, p := range c {
+func (c defaultProvider) FindFont(req FontRequest) (*Substitute, bool) {
+	if c.system != nil {
+		if f, ok := c.system.closeMatch(req); ok {
+			if s, ok := c.system.substitute(f); ok {
+				return s, true
+			}
+		}
+	}
+	for _, p := range c.registered {
 		if s, ok := p.FindFont(req); ok && s != nil && len(s.Data) > 0 {
 			return s, true
 		}
 	}
+	if c.system != nil && req.AnyFace {
+		return c.system.findGeneric(req)
+	}
 	return nil, false
 }
 
-// DefaultFontProvider returns the registered providers as one, asked in
-// registration order, or nil when none is registered.
+// DefaultFontProvider returns the providers every document without one of
+// its own uses, as one: the registered providers in registration order and,
+// when [UseSystemFonts] is on, installed fonts (see there for the order). It
+// is nil when there are none.
 func DefaultFontProvider() FontProvider {
 	providerMu.RLock()
 	defer providerMu.RUnlock()
-	if len(providers) == 0 {
+	return defaultProviderLocked()
+}
+
+func defaultProviderLocked() FontProvider {
+	var sys *systemFonts
+	if SystemFontsEnabled() {
+		sys, _ = SystemFontProvider().(*systemFonts)
+	}
+	if len(providers) == 0 && sys == nil {
 		return nil
 	}
-	return chainProvider(append([]FontProvider(nil), providers...))
+	return defaultProvider{append([]FontProvider(nil), providers...), sys}
 }
 
 // SetFontProvider sets the provider this document asks first, before the
@@ -141,15 +173,17 @@ func findSubstitute(d *Document, req FontRequest) *fontProgram {
 			ps = append(ps, p)
 		}
 	}
-	providerMu.RLock()
-	ps = append(ps, providers...)
-	providerMu.RUnlock()
+	if p := DefaultFontProvider(); p != nil {
+		ps = append(ps, p)
+	}
 	if req.Family == "" {
 		req.Family = req.Name
 	}
+	req.AnyFace = true
 	for _, p := range ps {
 		if sub, ok := p.FindFont(req); ok && sub != nil && len(sub.Data) > 0 {
 			if prog, err := parseFontProgramFace(sub.Data, sub.FaceIndex); err == nil {
+				prog.mapCP, prog.fbSubs = sub.MapCodePoint, sub.Fallbacks
 				return prog
 			}
 		}

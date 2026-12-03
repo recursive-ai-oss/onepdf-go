@@ -19,6 +19,13 @@ type fontProgram struct {
 	t1 *type1.Font
 	cf *cff.Font
 	tt *truetype.Font
+
+	// A stand-in from a provider may name more faces for characters it lacks
+	// and a mapping applied to Unicode values before its character map.
+	mapCP     func(int) int
+	fbSubs    []*Substitute
+	fbOnce    sync.Once
+	fallbacks []*fontProgram
 }
 
 // parseFontProgram reads a program by looking at its bytes, not at what the
@@ -202,4 +209,49 @@ func reverseUnicodeMap(tt *truetype.Font) map[int]uint32 {
 		}
 	}
 	return out
+}
+
+// byUnicode finds the glyph a stand-in has for a character: the provider's
+// mapping is applied first, then the face's own Unicode map, then each
+// fallback face in order. The glyph index is the primary face's, or -1 for
+// a glyph of a fallback face.
+func (p *fontProgram) byUnicode(r int) (int, glyphOutline, bool) {
+	if p.mapCP != nil {
+		r = p.mapCP(r)
+	}
+	if gid, g, ok := p.unicodeGlyph(r); ok {
+		return gid, g, true
+	}
+	p.fbOnce.Do(func() {
+		for _, s := range p.fbSubs {
+			if s == nil || len(s.Data) == 0 {
+				continue
+			}
+			if fp, err := parseFontProgramFace(s.Data, s.FaceIndex); err == nil {
+				p.fallbacks = append(p.fallbacks, fp)
+			}
+		}
+	})
+	for _, fb := range p.fallbacks {
+		if _, g, ok := fb.unicodeGlyph(r); ok {
+			return -1, g, true
+		}
+	}
+	return -1, glyphOutline{}, false
+}
+
+func (p *fontProgram) unicodeGlyph(r int) (int, glyphOutline, bool) {
+	if p.tt == nil {
+		return -1, glyphOutline{}, false
+	}
+	c := p.tt.UnicodeCMap()
+	if c == nil {
+		return -1, glyphOutline{}, false
+	}
+	gid := c.Lookup(uint32(r))
+	if gid == 0 {
+		return -1, glyphOutline{}, false
+	}
+	g, ok := p.outlineByGID(gid)
+	return gid, g, ok
 }

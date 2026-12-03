@@ -271,6 +271,18 @@ func (provider) FindFont(req onepdf.FontRequest) (*onepdf.Substitute, bool) {
 		chain := chainOf(fam, b || req.Bold, i || req.Italic)
 		return substituteOf(chain, fam), true
 	}
+	// An unknown name drawn from a descriptor: its flags pick the face. A
+	// symbolic font or a CID collection has no Latin stand-in.
+	if req.AnyFace && !req.Symbolic && req.Ordering == "" {
+		fam := famSans
+		switch {
+		case req.FixedPitch:
+			fam = famMono
+		case req.Serif:
+			fam = famSerif
+		}
+		return substituteOf(chainOf(fam, req.Bold, req.Italic), fam), true
+	}
 	return nil, false
 }
 

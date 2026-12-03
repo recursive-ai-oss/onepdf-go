@@ -27,13 +27,6 @@ type tagMCStats struct {
 	changed  bool
 }
 
-func (s *tagMCStats) add(o tagMCStats) {
-	s.mcid += o.mcid
-	s.artifact += o.artifact
-	s.actual += o.actual
-	s.changed = s.changed || o.changed
-}
-
 // tagMCRewrite applies decide to the sequences of data and returns the new bytes.
 func (d *Document) tagMCRewrite(data []byte, res *Dict, decide tagMCDecide) ([]byte, tagMCStats) {
 	type open struct {

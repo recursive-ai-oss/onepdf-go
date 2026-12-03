@@ -138,8 +138,6 @@ type tagObserver struct {
 	problems string
 	root     *tagUnit
 	dupe     string // a mark that two areas claim
-	artCount int
-	t3       int
 }
 
 func (ro *tagObserver) top() *tagFrame {
@@ -602,11 +600,17 @@ func (ro *tagObserver) textRec(fr *tagFrame, idx int, hidden bool) {
 	tj := c.name == "TJ"
 	w := &editWriter{}
 	curOwner, curCref, open := 0, 0, false
+	// Kerning numbers before the first string move the first glyph, so the first piece keeps them.
+	var lead []string
 	startPiece := func(p tagPiece) {
 		curOwner, curCref, open = p.owner, p.cref, true
 		w = &editWriter{}
 		if tj {
 			w.raw("[")
+			for _, n := range lead {
+				w.raw(n)
+			}
+			lead = nil
 		}
 	}
 	endPiece := func() {
@@ -629,6 +633,8 @@ func (ro *tagObserver) textRec(fr *tagFrame, idx int, hidden bool) {
 			if it.isNo {
 				if open {
 					w.raw(tagNum(it.num))
+				} else if gi == 0 {
+					lead = append(lead, tagNum(it.num))
 				}
 			} else if open {
 				w.raw(tagStr(it.str))

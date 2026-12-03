@@ -105,15 +105,9 @@ func (d *Document) tagCheckOps(u *tagUnit) error {
 	if lim <= 0 {
 		return nil
 	}
-	count := 0
-	var walk func(u *tagUnit) bool
-	walk = func(u *tagUnit) bool {
-		n := 0
-		tagScan(d, u.data, func(*tagOp) bool { n++; return n <= lim })
-		count += n
-		return count <= lim
-	}
-	if !walk(u) {
+	n := 0
+	tagScan(d, u.data, func(*tagOp) bool { n++; return n <= lim })
+	if n > lim {
 		return limitErr("MaxOperators", int64(lim))
 	}
 	return nil
@@ -405,7 +399,7 @@ func (d *Document) tagWrite(plan *TagPlan, claims map[int]*tagPageClaims, units 
 		}
 	}
 	if len(plan.top) > 0 {
-		nd, _ := d.resolveAt(docRef, d.newest).(*Dict)
+		nd := NewDict()
 		nd.Set("Type", Name("StructElem"))
 		nd.Set("S", Name("Document"))
 		nd.Set("P", rootRef)
@@ -584,10 +578,8 @@ func (w *tagOut) formCopy(u *tagUnit, page int) (Ref, error) {
 // element fills in the dictionary of one planned element.
 func (w *tagOut) element(e *TagElement, docRef Ref) error {
 	d := w.d
-	nd, _ := d.resolveAt(w.refs[e.id], d.newest).(*Dict)
-	if nd == nil {
-		return editErr("a structure element could not be stored")
-	}
+	// A fresh dictionary: SetObject attaches its nested arrays and dictionaries to the document.
+	nd := NewDict()
 	nd.Set("Type", Name("StructElem"))
 	nd.Set("S", Name(string(e.Role)))
 	if e.parent != nil {
@@ -707,9 +699,8 @@ func (w *tagOut) objr(e *TagElement, c TagContent, pg Ref) (Object, error) {
 	if live, ok := d.resolveAt(ref, d.newest).(*Dict); ok {
 		a = live
 	}
-	key, seen := w.annotKey[a]
-	if !seen {
-		key = w.nextKey()
+	if _, seen := w.annotKey[a]; !seen {
+		key := w.nextKey()
 		w.annotKey[a] = key
 		if err := a.Put("StructParent", Int(key)); err != nil {
 			return nil, err

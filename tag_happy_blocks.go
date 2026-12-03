@@ -363,7 +363,6 @@ type tagAnnotText struct {
 	device.Base
 	cur *tagAnnotKey
 	out map[tagAnnotKey]string
-	n   map[tagAnnotKey]int
 }
 
 func (t *tagAnnotText) BeginAnnotation(a *device.Annotation) {

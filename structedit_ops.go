@@ -305,9 +305,6 @@ func (t *StructTree) remove(it *structItem, mode StructRemoval) error {
 				return err
 			}
 		}
-		if err := t.clearElemOwner(it.elem); err != nil {
-			return err
-		}
 	default:
 		t.detach(it)
 		it.removed = true
@@ -317,9 +314,6 @@ func (t *StructTree) remove(it *structItem, mode StructRemoval) error {
 	}
 	return t.writeK(parent)
 }
-
-// clearElemOwner drops the parent-tree entries that name a removed element as the owner of a single object.
-func (t *StructTree) clearElemOwner(e *StructElem) error { return nil }
 
 // subtree lists the entry and everything below it, in document order.
 func (t *StructTree) subtree(it *structItem) ([]*structItem, error) {

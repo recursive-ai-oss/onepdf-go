@@ -261,7 +261,6 @@ type tagPager struct {
 	table   *TagElement
 	rows    int // rows the current table has
 	links   map[int][]*tagLink
-	err     error
 }
 
 // PlanTags builds a plan from the roles the function gives each block, without changing

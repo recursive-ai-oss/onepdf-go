@@ -13,7 +13,7 @@ import (
 )
 
 // KeyType is the kind of key a signature is made with.
-type KeyType int
+type KeyType uint8
 
 // Key types.
 const (
@@ -33,7 +33,7 @@ func (k KeyType) String() string {
 }
 
 // RSAPadding selects the RSA signature scheme.
-type RSAPadding int
+type RSAPadding uint8
 
 // RSA signature schemes. The zero value is PKCS#1 v1.5.
 const (

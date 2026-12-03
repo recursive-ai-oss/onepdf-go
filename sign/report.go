@@ -8,101 +8,132 @@ import (
 )
 
 // ByteRangeStatus is the result of checking /ByteRange (ISO 32000-2 12.8.1).
-type ByteRangeStatus string
+// The zero value is ByteRangeMissing, so an unchecked signature never reads as valid.
+type ByteRangeStatus uint8
 
 // Byte range results.
 const (
-	// ByteRangeValid means four non-negative numbers [0 b c d] whose gap is exactly the /Contents string and which end where a revision ends.
-	ByteRangeValid ByteRangeStatus = "valid"
 	// ByteRangeMissing means /ByteRange is absent or null.
-	ByteRangeMissing ByteRangeStatus = "missing"
+	ByteRangeMissing ByteRangeStatus = iota
+	// ByteRangeValid means four non-negative numbers [0 b c d] whose gap is exactly the /Contents string and which end where a revision ends.
+	ByteRangeValid
 	// ByteRangeMalformed means it is not a direct array of four non-negative integers, or /Contents is indirect.
-	ByteRangeMalformed ByteRangeStatus = "malformed"
+	ByteRangeMalformed
 	// ByteRangeDoesNotStartAtZero means the first range does not start at the beginning of the file.
-	ByteRangeDoesNotStartAtZero ByteRangeStatus = "does_not_start_at_zero"
+	ByteRangeDoesNotStartAtZero
 	// ByteRangeOverlapOrGap means the second range starts inside the first or leaves no room for the /Contents string.
-	ByteRangeOverlapOrGap ByteRangeStatus = "overlap_or_gap"
+	ByteRangeOverlapOrGap
 	// ByteRangeOutsideFile means a range reaches past the end of the file.
-	ByteRangeOutsideFile ByteRangeStatus = "outside_file"
+	ByteRangeOutsideFile
 	// ByteRangeContentsMismatch means the bytes in the gap are not exactly the /Contents string.
-	ByteRangeContentsMismatch ByteRangeStatus = "contents_mismatch"
+	ByteRangeContentsMismatch
 	// ByteRangeDoesNotCoverRevision means the signed bytes do not end where a revision ends.
-	ByteRangeDoesNotCoverRevision ByteRangeStatus = "does_not_cover_revision"
+	ByteRangeDoesNotCoverRevision
 )
 
-// Check is the result of one verification step.
-type Check string
+// Check is the result of one verification step. The zero value is CheckNotChecked.
+type Check uint8
 
 // Check results.
 const (
-	CheckValid      Check = "valid"
-	CheckInvalid    Check = "invalid"
-	CheckNotChecked Check = "not_checked"
+	// CheckNotChecked means the step could not run.
+	CheckNotChecked Check = iota
+	// CheckValid means the step ran and passed.
+	CheckValid
+	// CheckInvalid means the step ran and failed.
+	CheckInvalid
 )
 
 // ChainStatus is the result of validating a certificate chain (RFC 5280 6).
-type ChainStatus string
+// The zero value is ChainNotChecked.
+type ChainStatus uint8
 
 // Chain results.
 const (
-	ChainTrusted       ChainStatus = "trusted"
-	ChainUntrustedRoot ChainStatus = "untrusted_root"
-	ChainExpired       ChainStatus = "expired"
-	ChainNotYetValid   ChainStatus = "not_yet_valid"
-	ChainIncomplete    ChainStatus = "incomplete"
-	ChainRevoked       ChainStatus = "revoked"
-	ChainInvalid       ChainStatus = "invalid"
-	ChainNotChecked    ChainStatus = "not_checked"
+	// ChainNotChecked means no chain was validated (no signer certificate).
+	ChainNotChecked ChainStatus = iota
+	// ChainTrusted means the chain leads to a trust anchor at the validation time.
+	ChainTrusted
+	// ChainUntrustedRoot means the chain ends at a certificate that is not a trust anchor.
+	ChainUntrustedRoot
+	// ChainExpired means a certificate of the chain had expired at the validation time.
+	ChainExpired
+	// ChainNotYetValid means a certificate of the chain was not yet valid at the validation time.
+	ChainNotYetValid
+	// ChainIncomplete means an issuer certificate is missing.
+	ChainIncomplete
+	// ChainRevoked means the revocation callback reported a certificate of the chain as revoked.
+	ChainRevoked
+	// ChainInvalid means the chain failed for another reason (signature, constraints).
+	ChainInvalid
 )
 
 // RevocationStatus is what a revocation callback says about a certificate.
-type RevocationStatus string
+// The zero value is RevocationNotChecked.
+type RevocationStatus uint8
 
 // Revocation results.
 const (
-	RevocationNotChecked RevocationStatus = "not_checked"
-	RevocationGood       RevocationStatus = "good"
-	RevocationRevoked    RevocationStatus = "revoked"
-	RevocationUnknown    RevocationStatus = "unknown"
+	// RevocationNotChecked means no answer was asked for.
+	RevocationNotChecked RevocationStatus = iota
+	// RevocationGood means the certificate is not revoked.
+	RevocationGood
+	// RevocationRevoked means the certificate is revoked.
+	RevocationRevoked
+	// RevocationUnknown means the callback could not tell.
+	RevocationUnknown
 )
 
 // Coverage says how much of the current file the signature covers.
-type Coverage string
+// The zero value is CoverageUnknown.
+type Coverage uint8
 
 // Coverage results.
 const (
-	// CoverageWholeDocument means nothing follows the signed bytes.
-	CoverageWholeDocument Coverage = "whole_document"
-	// CoverageAllowedChanges means later revisions changed only what the permission level allows.
-	CoverageAllowedChanges Coverage = "earlier_revision_allowed_changes"
-	// CoverageDisallowedChanges means a later change is not allowed.
-	CoverageDisallowedChanges Coverage = "earlier_revision_disallowed_changes"
 	// CoverageUnknown means the byte range is not valid, so no comparison was made.
-	CoverageUnknown Coverage = "unknown"
+	CoverageUnknown Coverage = iota
+	// CoverageWholeDocument means nothing follows the signed bytes.
+	CoverageWholeDocument
+	// CoverageAllowedChanges means later revisions changed only what the permission level allows.
+	CoverageAllowedChanges
+	// CoverageDisallowedChanges means a later change is not allowed.
+	CoverageDisallowedChanges
 )
 
 // TimeSource says where a validation time came from.
-type TimeSource string
+// The zero value is TimeNow.
+type TimeSource uint8
 
 // Validation time sources.
 const (
-	TimeExplicit    TimeSource = "explicit"
-	TimeTimestamp   TimeSource = "timestamp"
-	TimeSigningTime TimeSource = "signing_time"
-	TimeNow         TimeSource = "now"
+	// TimeNow means the clock's current time.
+	TimeNow TimeSource = iota
+	// TimeExplicit means the time given with WithValidationTime.
+	TimeExplicit
+	// TimeTimestamp means the time of a verified time-stamp token.
+	TimeTimestamp
+	// TimeSigningTime means the signer's claimed signing time.
+	TimeSigningTime
 )
 
 // ChangeCategory says what kind of object a later revision changed.
-type ChangeCategory string
+// The zero value is ChangeOther.
+type ChangeCategory uint8
 
 // Change categories.
 const (
-	ChangeFormFieldValue ChangeCategory = "form_field_value"
-	ChangeNewSignature   ChangeCategory = "new_signature"
-	ChangeAnnotation     ChangeCategory = "annotation"
-	ChangePageContent    ChangeCategory = "page_content"
-	ChangeValidationData ChangeCategory = "validation_data"
-	ChangeOther          ChangeCategory = "other"
+	// ChangeOther is a change that fits no other category.
+	ChangeOther ChangeCategory = iota
+	// ChangeFormFieldValue is a form field's value or appearance.
+	ChangeFormFieldValue
+	// ChangeNewSignature is a signature field or signature added.
+	ChangeNewSignature
+	// ChangeAnnotation is an annotation added, changed or removed.
+	ChangeAnnotation
+	// ChangePageContent is a page's content, resources or tree.
+	ChangePageContent
+	// ChangeValidationData is certificate, CRL or OCSP data added for long-term validation.
+	ChangeValidationData
 )
 
 // Change is one difference between the signed revision and a later one.
@@ -221,7 +252,7 @@ func (r *Report) Summary() string {
 }
 
 // TimePolicy chooses the validation time when none is given explicitly.
-type TimePolicy int
+type TimePolicy uint8
 
 const (
 	// TimeAuto uses the time of a verified time-stamp, then the signer's claimed signing time, then now.
@@ -250,55 +281,85 @@ type config struct {
 	maxCompares int
 }
 
-// Option configures Verify.
-type Option interface{ apply(*config) }
+// VerifyOption configures Verify. Values come from the With... constructors;
+// the interface is sealed.
+type VerifyOption interface{ applyVerify(*config) }
 
 type optionFunc func(*config)
 
-func (f optionFunc) apply(c *config) { f(c) }
+func (f optionFunc) applyVerify(c *config) { f(c) }
 
 // WithTrustAnchors sets the certificates a chain may end at. Without anchors
 // (and without WithSystemRoots) no chain is trusted.
-func WithTrustAnchors(certs ...*x509.Certificate) Option {
+func WithTrustAnchors(certs ...*x509.Certificate) VerifyOption {
 	return optionFunc(func(c *config) { c.anchors = append(c.anchors, certs...) })
 }
 
 // WithExtraCertificates adds intermediate certificates to those embedded in the signature, for chain building.
-func WithExtraCertificates(certs ...*x509.Certificate) Option {
+func WithExtraCertificates(certs ...*x509.Certificate) VerifyOption {
 	return optionFunc(func(c *config) { c.extra = append(c.extra, certs...) })
 }
 
 // WithSystemRoots also trusts the operating system's root store. It is off by default.
-func WithSystemRoots() Option { return optionFunc(func(c *config) { c.system = true }) }
+func WithSystemRoots() VerifyOption { return optionFunc(func(c *config) { c.system = true }) }
 
 // WithKeyUsageRequired sets whether a signer certificate that may not sign documents makes the signature invalid. Default true.
 // With false, the problem is still reported in Verification.KeyUsage and the warnings.
-func WithKeyUsageRequired(required bool) Option {
+func WithKeyUsageRequired(required bool) VerifyOption {
 	return optionFunc(func(c *config) { c.needKU = required })
 }
 
 // WithChangeAnalysis sets whether later revisions are compared with the signed one. Default true.
-func WithChangeAnalysis(on bool) Option { return optionFunc(func(c *config) { c.analyze = on }) }
+func WithChangeAnalysis(on bool) VerifyOption { return optionFunc(func(c *config) { c.analyze = on }) }
 
 // WithTimePolicy chooses how the validation time is found when WithValidationTime is not given. Default TimeAuto.
-func WithTimePolicy(p TimePolicy) Option { return optionFunc(func(c *config) { c.policy = p }) }
+func WithTimePolicy(p TimePolicy) VerifyOption { return optionFunc(func(c *config) { c.policy = p }) }
 
 // WithValidationTime fixes the time chains are validated at, over any other source.
-func WithValidationTime(t time.Time) Option {
+func WithValidationTime(t time.Time) VerifyOption {
 	return optionFunc(func(c *config) { c.at, c.hasAt = t.UTC(), true })
 }
 
 // WithRevocation supplies the revocation answers. Without it revocation is reported as not checked.
-func WithRevocation(f RevocationFunc) Option { return optionFunc(func(c *config) { c.revocation = f }) }
+func WithRevocation(f RevocationFunc) VerifyOption {
+	return optionFunc(func(c *config) { c.revocation = f })
+}
 
-// WithClock replaces time.Now as the source of "now", for tests and reproducible runs.
-func WithClock(now func() time.Time) Option { return optionFunc(func(c *config) { c.clock = now }) }
+// ClockOption is the option WithClock returns. It is accepted by Verify and
+// by every signing call.
+type ClockOption interface {
+	VerifyOption
+	SignOption
+}
 
-func newConfig(opts []Option) *config {
+type clockOption func() time.Time
+
+func (f clockOption) applyVerify(c *config) {
+	if f != nil {
+		c.clock = f
+	}
+}
+
+func (f clockOption) applySign(c *signConfig) {
+	if f != nil {
+		c.clock = f
+	}
+}
+
+func (f clockOption) applyPlaceholder(c *signConfig) { f.applySign(c) }
+
+// WithClock replaces time.Now as the source of "now", for tests and
+// reproducible runs. Verify uses it as the validation time when nothing
+// better is known; a signing call uses it for /M and the signingTime
+// attribute when WithSigningTime is not given. The default is time.Now.
+// A nil function leaves the default.
+func WithClock(now func() time.Time) ClockOption { return clockOption(now) }
+
+func newConfig(opts []VerifyOption) *config {
 	c := &config{needKU: true, analyze: true, clock: time.Now, ctx: context.Background(), maxChanges: 1 << 20, maxCompares: 1 << 18}
 	for _, o := range opts {
 		if o != nil {
-			o.apply(c)
+			o.applyVerify(c)
 		}
 	}
 	return c

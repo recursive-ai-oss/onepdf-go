@@ -41,7 +41,6 @@ func SignContext(ctx context.Context, doc *onepdf.Document, w io.Writer, cred *C
 		return nil, argument("nil writer")
 	}
 	cfg := newSignConfig(opts)
-	cfg.subFilter = "" // the format decides; only a placeholder may name another
 	u, err := buildUpdate(ctx, doc, kindApproval, cfg, cred)
 	if err != nil {
 		return nil, err
@@ -65,7 +64,7 @@ func signCMS(u *update, cred *Credential, cfg *signConfig) (cmsDER []byte, stamp
 	if cfg.format == FormatPKCS7 {
 		t := cfg.signingTime
 		if !cfg.hasTime {
-			t = time.Now()
+			t = cfg.clock()
 		}
 		attrs.SigningTime = t.UTC().Truncate(time.Second)
 	} else {

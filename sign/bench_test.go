@@ -16,12 +16,12 @@ func BenchmarkVerifyOne(b *testing.B) {
 		b.Fatal(err)
 	}
 	opts := p.opts()
-	if v := Verify(doc, opts...).Signatures[0]; !v.IsValid {
+	if v := verifyAll(doc, opts...).Signatures[0]; !v.IsValid {
 		b.Fatalf("not valid: %+v", v)
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		Verify(doc, opts...)
+		verifyAll(doc, opts...)
 	}
 }
 
@@ -33,12 +33,12 @@ func BenchmarkVerifyRSA(b *testing.B) {
 		b.Fatal(err)
 	}
 	opts := p.opts()
-	if v := Verify(doc, opts...).Signatures[0]; !v.IsValid {
+	if v := verifyAll(doc, opts...).Signatures[0]; !v.IsValid {
 		b.Fatalf("not valid: %+v", v)
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		Verify(doc, opts...)
+		verifyAll(doc, opts...)
 	}
 }
 
@@ -55,7 +55,7 @@ func BenchmarkSign(b *testing.B) {
 	if _, err := Sign(doc, &out, cred, WithSigningTime(testEpoch)); err != nil {
 		b.Fatal(err)
 	}
-	if v := Verify(openPDF(b, out.Bytes()), p.opts()...).Signatures[0]; !v.IsValid {
+	if v := verifyAll(openPDF(b, out.Bytes()), p.opts()...).Signatures[0]; !v.IsValid {
 		b.Fatalf("not valid: %+v", v)
 	}
 	b.ReportAllocs()

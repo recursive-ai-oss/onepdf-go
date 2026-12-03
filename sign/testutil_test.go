@@ -221,8 +221,8 @@ func openPDF(tb testing.TB, b []byte) *onepdf.Document {
 	return doc
 }
 
-func (p *testPKI) opts(extra ...Option) []Option {
-	return append([]Option{WithTrustAnchors(p.root), WithValidationTime(testEpoch.AddDate(0, 0, 1))}, extra...)
+func (p *testPKI) opts(extra ...VerifyOption) []VerifyOption {
+	return append([]VerifyOption{WithTrustAnchors(p.root), WithValidationTime(testEpoch.AddDate(0, 0, 1))}, extra...)
 }
 
 // appendUpdate adds an incremental update with the objects (number to body) to a file.
@@ -258,4 +258,13 @@ func reissue(tb testing.TB, p *testPKI, ku x509.KeyUsage) *x509.Certificate {
 	}
 	c, _ := x509.ParseCertificate(der)
 	return c
+}
+
+// verifyAll is Verify for tests that expect no error.
+func verifyAll(doc *onepdf.Document, opts ...VerifyOption) *Report {
+	rep, err := Verify(doc, opts...)
+	if err != nil {
+		panic(err)
+	}
+	return rep
 }

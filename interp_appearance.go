@@ -648,7 +648,7 @@ func (m *textMeasure) width(s []byte) float64 {
 
 // latin1 encodes text for a WinAnsi font; characters the font cannot show are
 // dropped and counted.
-func latin1(s string) (out []byte, dropped int) {
+func interpLatin1(s string) (out []byte, dropped int) {
 	for _, r := range s {
 		switch {
 		case r < 256:
@@ -816,7 +816,7 @@ func (in *interp) freeText(d *Dict, rect device.Rect, b *appBuilder, c []float64
 	if s, ok := d.String("Contents"); ok {
 		text = decodeTextString(s)
 	}
-	enc, dropped := latin1(text)
+	enc, dropped := interpLatin1(text)
 	if dropped > 0 {
 		in.warn("%d characters of a FreeText annotation could not be encoded", dropped)
 	}

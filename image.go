@@ -205,6 +205,19 @@ func (s *Stream) decodeImage(opt ImageOptions, asMask bool) (*Image, error) {
 			}
 			img.Globals = s.globals(rest[0])
 			img.Semantics = s.semantics(bpc)
+			if !asMask {
+				// Masks that are not codec data themselves travel as finished
+				// planes beside the encoded samples.
+				if sm := d.Stream("SMask"); sm != nil {
+					if mi, err := sm.decodeImage(ImageOptions{}, true); err == nil && mi.Kind == ImageDecoded && mi.Space.Components == 1 {
+						img.Alpha = &ImagePlane{Width: mi.Width, Height: mi.Height, Pix: mi.Samples}
+					}
+				} else if mm := d.Stream("Mask"); mm != nil {
+					if mi, err := mm.decodeImage(ImageOptions{}, true); err == nil && mi.Kind == ImageStencil {
+						img.Alpha = &ImagePlane{Width: mi.Width, Height: mi.Height, Pix: mi.Coverage}
+					}
+				}
+			}
 			if why != "" {
 				s.note(DiagWarning, "%s", why)
 			}

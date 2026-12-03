@@ -112,7 +112,7 @@ func (in *interp) runPage(p *Page) error {
 	in.initOC()
 	in.initialState(in.pageInfo.Base)
 	in.dev.BeginPage(&in.pageInfo)
-	res, _ := p.inherited("Resources").(*Dict)
+	res := p.Resources()
 	if res == nil {
 		res = NewDict()
 	}

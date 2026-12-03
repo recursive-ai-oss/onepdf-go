@@ -9,93 +9,6 @@ import (
 	"recursiveai.org/go/onepdf/device/displaylist"
 )
 
-// Page is one page of a document: its dictionary and what it inherits from
-// the page tree.
-type Page struct {
-	doc   *Document
-	dict  *Dict
-	index int
-}
-
-// Page returns the page at the zero-based index in the newest revision's
-// page tree, or an error matching ErrFormat when there is no such page.
-func (d *Document) Page(index int) (*Page, error) {
-	if index < 0 {
-		return nil, formatErr(0, 0, "page index %d out of range", index)
-	}
-	leaf := d.pageLeaf(index)
-	if leaf == nil {
-		return nil, formatErr(0, 0, "page index %d out of range (%d pages)", index, d.PageCount())
-	}
-	return &Page{doc: d, dict: leaf, index: index}, nil
-}
-
-// Index is the page's zero-based position in the page tree.
-func (p *Page) Index() int { return p.index }
-
-// Dict returns the page dictionary.
-func (p *Page) Dict() *Dict { return p.dict }
-
-// pageLeaf finds the index'th leaf with the same walk PageCount uses: an
-// explicit stack, each node visited once.
-func (d *Document) pageLeaf(index int) *Dict {
-	cat := d.Catalog()
-	if cat == nil {
-		return nil
-	}
-	top, ok := cat.Get("Pages").(*Dict)
-	if !ok {
-		return nil
-	}
-	visited := map[int]bool{}
-	if r, ok := cat.Raw("Pages").(Ref); ok {
-		visited[r.Number] = true
-	}
-	stack := []*Dict{top}
-	count := 0
-	for len(stack) > 0 {
-		n := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		kids, _ := n.Get("Kids").(*Array)
-		if !n.Has("Kids") || kids == nil {
-			if t, ok := n.Name("Type"); ok && t == "Pages" {
-				continue
-			}
-			if count == index {
-				return n
-			}
-			count++
-			continue
-		}
-		for i := kids.Len() - 1; i >= 0; i-- {
-			raw := kids.Raw(i)
-			if r, ok := raw.(Ref); ok {
-				if visited[r.Number] {
-					continue
-				}
-				visited[r.Number] = true
-			}
-			if k, ok := d.Resolve(raw).(*Dict); ok {
-				stack = append(stack, k)
-			}
-		}
-	}
-	return nil
-}
-
-// inherited returns the value of key on the page or its nearest ancestor
-// (ISO 32000-2 7.7.3.4), following /Parent with a cycle bound.
-func (p *Page) inherited(key string) Object {
-	n := p.dict
-	for i := 0; i < 64 && n != nil; i++ {
-		if n.Has(key) {
-			return n.Get(key)
-		}
-		n, _ = n.Get("Parent").(*Dict)
-	}
-	return nil
-}
-
 // AnnotationMode says which annotations Interpret draws.
 type AnnotationMode uint8
 
@@ -224,87 +137,18 @@ func (p *Page) InterpretToList(opts ...InterpretOption) (*displaylist.List, erro
 	return rec.List(), err
 }
 
-// pageBoxRect returns the effective box (ISO 32000-2 14.11.2, Table 31):
-// media box default Letter, crop box defaults to the media box, the print
-// boxes to the crop box, each clipped to the media box.
-func (p *Page) pageBoxRect(name device.PageBox) device.Rect {
-	media := p.rectOf("MediaBox")
-	if media.Empty() || !media.IsFinite() {
-		media = device.Rect{X0: 0, Y0: 0, X1: 612, Y1: 792}
-	}
-	clip := func(r device.Rect) (device.Rect, bool) {
-		if r.Empty() || !r.IsFinite() {
-			return r, false
-		}
-		c := r.Intersect(media)
-		if c.Empty() || c.Width() <= 0 || c.Height() <= 0 {
-			return c, false
-		}
-		return c, true
-	}
-	crop, ok := clip(p.rectOf("CropBox"))
-	if !ok {
-		crop = media
-	}
-	switch name {
-	case device.MediaBox:
-		return media
-	case device.CropBox:
-		return crop
-	}
-	if r, ok := clip(p.rectOf(string(name))); ok {
-		return r
-	}
-	return crop
-}
-
-// rectOf reads a rectangle entry (inherited for the media and crop boxes),
-// normalised so the first corner is the lower left; an empty rectangle when
-// the entry is absent or malformed.
-func (p *Page) rectOf(key string) device.Rect {
-	var o Object
-	if key == "MediaBox" || key == "CropBox" {
-		o = p.inherited(key)
-	} else {
-		o = p.dict.Get(key)
-	}
-	a, ok := o.(*Array)
-	if !ok || a.Len() < 4 {
-		return device.EmptyRect
-	}
-	x0, y0, x1, y1 := a.Real(0, math.NaN()), a.Real(1, math.NaN()), a.Real(2, math.NaN()), a.Real(3, math.NaN())
-	r := device.Rect{X0: math.Min(x0, x1), Y0: math.Min(y0, y1), X1: math.Max(x0, x1), Y1: math.Max(y0, y1)}
-	if !r.IsFinite() {
-		return device.EmptyRect
-	}
-	return r
-}
-
-func (p *Page) rotation() int {
-	r := p.inherited("Rotate")
-	var v int64
-	switch n := r.(type) {
-	case Int:
-		v = int64(n)
-	case Real:
-		v = int64(n)
-	}
-	v = ((v % 360) + 360) % 360
-	return int(v/90) * 90
-}
-
 // pageGeometry builds the device.Page description for the options.
 func (p *Page) pageGeometry(cfg *interpConfig) device.Page {
-	box := p.pageBoxRect(cfg.box)
+	pb := map[device.PageBox]PageBox{device.MediaBox: MediaBox, device.CropBox: CropBox, device.BleedBox: BleedBox, device.TrimBox: TrimBox, device.ArtBox: ArtBox}[cfg.box]
+	r := p.Box(pb)
+	box := device.Rect{X0: r.Left, Y0: r.Bottom, X1: r.Right, Y1: r.Top}
 	rot := 0
 	if cfg.rotation {
-		rot = p.rotation()
+		rot = p.Rotate()
 	}
 	unit := 1.0
 	if cfg.userUnit {
-		if u := p.dict.Real("UserUnit", 1); u > 0 && !math.IsInf(u, 0) && !math.IsNaN(u) {
-			unit = u
-		}
+		unit = p.UserUnit()
 	}
 	scale := cfg.scale
 	if cfg.dpi > 0 {

@@ -1,7 +1,6 @@
 package onepdf
 
 import (
-	"errors"
 	"math"
 
 	"recursiveai.org/go/onepdf/device"
@@ -34,53 +33,73 @@ type imageKey struct {
 	name string
 }
 
-// buildImage is the sample path for an image stream. It is the one place the
-// image decoders plug in.
+// buildImage turns an image stream into a finished device image. Stream.DecodeImage
+// applies every PDF image rule (depths, /Decode, masks, soft masks, codecs
+// through the decoder registry); what is left is the colour conversion to the
+// final space (ISO 32000-2 8.6): Indexed lookup, tint transforms, ICC, Lab.
 func (in *interp) buildImage(s *stream, name string, stm *Stream) *device.Image {
 	dict := stm.Dict()
 	img := &device.Image{Name: name, Interpolate: dict.Bool("Interpolate", dict.Bool("I", false)), Dict: canonObject(dict)}
+	if name == "" {
+		// An inline image's dictionary is what the file wrote; the length
+		// entry is added by the stream wrapper.
+		bare := NewDict()
+		for k, v := range dict.All() {
+			if k != "Length" {
+				bare.Set(k, v)
+			}
+		}
+		img.Dict = canonObject(bare)
+	}
 	raw, rerr := stm.Raw()
 	img.Encoded, img.Unreadable = raw, rerr != nil
 	w, h := dict.Int("Width", 0), dict.Int("Height", 0)
-	if w <= 0 || h <= 0 || w > math.MaxInt32 || h > math.MaxInt32 {
+	img.Width, img.Height = int(clampInt32(w)), int(clampInt32(h))
+	opts := ImageOptions{Resources: func(n Name) Object {
+		if s.res == nil {
+			return nil
+		}
+		return s.res.Dict("ColorSpace").Get(string(n))
+	}}
+	if p, ok := in.dev.(device.EncodedPreferrer); ok {
+		opts.PreferEncoded = p.PreferEncoded()
+	}
+	dimg, err := stm.DecodeImage(opts)
+	if err != nil || dimg == nil {
+		if err != nil {
+			in.warn("image %q could not be read: %v", name, err)
+		}
 		img.Kind = device.ImageNone
 		return img
 	}
-	img.Width, img.Height = int(w), int(h)
-	if limit := in.doc.limits.MaxImagePixels; limit > 0 && w*h > limit {
+	if dimg.Kind == ImageDecoded || dimg.Kind == ImageStencil {
+		img.Width, img.Height = dimg.Width, dimg.Height
+	}
+	switch dimg.Kind {
+	case ImageNone:
+		img.Kind = device.ImageNone
+		return img
+	case ImageLimit:
 		img.Kind = device.ImageLimit
 		return img
-	}
-	isMask := dict.Bool("ImageMask", false)
-	data, rest, err := stm.DecodePartial()
-	if len(rest) > 0 || errors.Is(err, ErrUnsupported) {
-		return in.encodedImage(s, img, stm, rest)
-	}
-	if err != nil && len(data) == 0 {
-		in.warn("image %q data could not be decoded: %v", name, err)
-		img.Kind = device.ImageNone
+	case ImageEncoded:
+		img = in.encodedImage(s, img, stm)
+		if dimg.Alpha != nil {
+			img.Alpha = &device.Plane{Width: dimg.Alpha.Width, Height: dimg.Alpha.Height, Pix: dimg.Alpha.Pix}
+		}
 		return img
-	}
-	if isMask {
+	case ImageStencil:
 		img.Kind = device.ImageStencil
-		img.Coverage = stencilCoverage(data, int(w), int(h), imageDecode(dict) == 1)
+		img.Coverage = dimg.Coverage
 		return img
 	}
-	cs := in.imageSpace(s, dict)
+	cs := in.decodedSpace(s, dimg.Space)
 	if cs == nil {
 		in.warn("image %q has no usable colour space", name)
 		img.Kind = device.ImageNone
 		return img
 	}
-	bpc := int(dict.Int("BitsPerComponent", 8))
-	switch bpc {
-	case 1, 2, 4, 8, 16:
-	default:
-		img.Kind = device.ImageNone
-		return img
-	}
-	dec := imageDecodeArray(dict, cs, bpc)
-	samples, ok := in.imageSamples(data, int(w), int(h), cs, bpc, dec)
+	samples, ok := in.finalSamples(dimg, cs)
 	if !ok {
 		img.Kind = device.ImageLimit
 		return img
@@ -88,25 +107,17 @@ func (in *interp) buildImage(s *stream, name string, stm *Stream) *device.Image 
 	img.Kind = device.ImageDecoded
 	img.Space = cs.final
 	img.Samples = samples
-	switch m := dict.Get("Mask").(type) {
-	case *Array:
-		img.Alpha = colorKeyAlpha(data, int(w), int(h), cs.n, bpc, numberList(m))
-	case *Stream:
-		img.Alpha = in.maskPlane(s, m, false)
-	}
-	if sm, ok := dict.Get("SMask").(*Stream); ok {
-		img.Alpha = in.maskPlane(s, sm, true)
+	if dimg.Alpha != nil {
+		img.Alpha = &device.Plane{Width: dimg.Alpha.Width, Height: dimg.Alpha.Height, Pix: dimg.Alpha.Pix}
 	}
 	return img
 }
 
-func (in *interp) encodedImage(s *stream, img *device.Image, stm *Stream, rest []Filter) *device.Image {
+func (in *interp) encodedImage(s *stream, img *device.Image, stm *Stream) *device.Image {
 	dict := stm.Dict()
 	img.Kind = device.ImageEncoded
 	enc := &device.Encoding{AdobeTransform: -1, BitsPerComponent: int(dict.Int("BitsPerComponent", 0)), SMaskInData: int(dict.Int("SMaskInData", 0))}
-	if len(rest) > 0 {
-		enc.Filter = string(rest[len(rest)-1].Name)
-	} else if fs := stm.Filters(); len(fs) > 0 {
+	if fs := stm.Filters(); len(fs) > 0 {
 		enc.Filter = string(fs[len(fs)-1].Name)
 	}
 	if cs := in.imageSpace(s, dict); cs != nil {
@@ -121,10 +132,6 @@ func (in *interp) encodedImage(s *stream, img *device.Image, stm *Stream, rest [
 		}
 	}
 	img.Encoding = enc
-	switch enc.Filter {
-	case "DCTDecode", "JPXDecode", "JBIG2Decode":
-		in.warn("no decoder is registered for %s; the image is passed on encoded", enc.Filter)
-	}
 	return img
 }
 
@@ -140,145 +147,87 @@ func (in *interp) imageSpace(s *stream, dict *Dict) *colorSpace {
 	return cs
 }
 
-// imageDecode reports 1 when an image mask's /Decode is [1 0].
-func imageDecode(dict *Dict) int {
-	if d := numberList(dict.Array("Decode")); len(d) >= 2 && d[0] > d[1] {
-		return 1
+// decodedSpace finds the interpreter's colour space for the space DecodeImage
+// reported: the file's own object when there is one, else the device space
+// of its family (a decoder that changed the component count).
+func (in *interp) decodedSpace(s *stream, sp ImageSpace) *colorSpace {
+	var cs *colorSpace
+	if sp.Object != nil {
+		cs = in.parseColorSpace(sp.Object, s.res, 0)
 	}
-	return 0
-}
-
-func stencilCoverage(data []byte, w, h int, invert bool) []byte {
-	cov := make([]byte, w*h)
-	row := (w + 7) / 8
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			var bit byte
-			if i := y*row + x>>3; i < len(data) {
-				bit = data[i] >> uint(7-x&7) & 1
-			}
-			// Sample 0 paints with the default decode (8.9.6.2).
-			if (bit == 0) != invert {
-				cov[y*w+x] = 255
-			}
+	if cs == nil {
+		switch sp.Family {
+		case "DeviceGray":
+			cs = csDeviceGray
+		case "DeviceRGB":
+			cs = csDeviceRGB
+		case "DeviceCMYK":
+			cs = csDeviceCMYK
 		}
 	}
-	return cov
+	if cs == nil || cs.kind == csPattern || cs.n != sp.Components {
+		return nil
+	}
+	return cs
 }
 
-func imageDecodeArray(dict *Dict, cs *colorSpace, bpc int) []float64 {
-	n := cs.n
-	if d := numberList(dict.Array("Decode")); len(d) >= 2*n {
-		return d[:2*n]
-	}
-	d := make([]float64, 2*n)
-	for i := 0; i < n; i++ {
-		d[2*i+1] = 1
-		switch cs.kind {
-		case csIndexed:
-			d[1] = float64(uint32(1)<<uint(bpc) - 1)
-		case csLab:
-			switch i {
-			case 0:
-				d[1] = 100
-			case 1:
-				d[2], d[3] = cs.rng[0], cs.rng[1]
-			case 2:
-				d[4], d[5] = cs.rng[2], cs.rng[3]
-			}
-		case csICC:
-			if len(cs.rng) >= 2*n {
-				d[2*i], d[2*i+1] = cs.rng[2*i], cs.rng[2*i+1]
-			}
-		}
-	}
-	return d
-}
-
-type bitRow struct {
-	data []byte
-	bpc  int
-}
-
-func (b bitRow) at(row, idx int, rowBytes int) uint32 {
-	base := row * rowBytes
-	switch b.bpc {
-	case 8:
-		if i := base + idx; i < len(b.data) {
-			return uint32(b.data[i])
-		}
-		return 0
-	case 16:
-		if i := base + 2*idx; i+1 < len(b.data) {
-			return uint32(b.data[i])<<8 | uint32(b.data[i+1])
-		}
-		return 0
-	}
-	bit := idx * b.bpc
-	i := base + bit>>3
-	if i >= len(b.data) {
-		return 0
-	}
-	shift := uint(8 - b.bpc - bit&7)
-	return uint32(b.data[i]>>shift) & (1<<uint(b.bpc) - 1)
-}
-
-// imageSamples converts raw samples to 8-bit samples in the space's final
-// colour space.
-func (in *interp) imageSamples(data []byte, w, h int, cs *colorSpace, bpc int, dec []float64) ([]byte, bool) {
+// finalSamples converts DecodeImage's 8-bit samples, which stand for the
+// space's range, to 8-bit components of the final space.
+func (in *interp) finalSamples(img *Image, cs *colorSpace) ([]byte, bool) {
 	n := cs.n
 	fn := cs.final.NumComps()
 	if fn == 0 {
 		fn = n
 	}
-	rowBytes := (w*n*bpc + 7) / 8
-	if limit := in.doc.limits.MaxDecodedStream; limit > 0 && (int64(w)*int64(h)*int64(fn) > limit || int64(rowBytes)*int64(h) > limit) {
+	w, h := img.Width, img.Height
+	if limit := in.doc.limits.MaxDecodedStream; limit > 0 && int64(w)*int64(h)*int64(fn) > limit {
 		return nil, false
 	}
-	out := make([]byte, w*h*fn)
-	br := bitRow{data, bpc}
-	maxRaw := float64(uint32(1)<<uint(bpc) - 1)
-	identity := true
-	for i := 0; i < n; i++ {
-		lo, hi := 0.0, 1.0
-		if cs.kind == csICC && len(cs.rng) >= 2*n {
-			lo, hi = cs.rng[2*i], cs.rng[2*i+1]
-		}
-		if dec[2*i] != lo || dec[2*i+1] != hi {
-			identity = false
-		}
+	if len(img.Samples) < w*h*n {
+		return nil, false
 	}
 	switch cs.kind {
-	case csGray, csRGB, csCMYK, csCalGray, csCalRGB, csICC:
-		if identity && bpc == 8 && len(data) >= rowBytes*h {
-			copy(out, data[:w*h*n])
-			return out, true
+	case csGray, csRGB, csCMYK, csCalGray, csCalRGB:
+		// The default range is 0..1, and the final space is the device space.
+		if fn == n {
+			return img.Samples[:w*h*n], true
 		}
 	}
-	// Indexed images look their palette up once per index.
-	var palette [][4]byte
-	if cs.kind == csIndexed && bpc <= 8 {
-		palette = make([][4]byte, 1<<uint(bpc))
-		for i := range palette {
-			palette[i] = in.finalBytes(cs, []float64{dec[0] + float64(float64(i)*(dec[1]-dec[0]))/maxRaw})
+	lo, span := [8]float64{}, [8]float64{}
+	for i := 0; i < n; i++ {
+		l, hi := 0.0, 1.0
+		if len(img.Space.Range) >= 2*i+2 {
+			l, hi = img.Space.Range[2*i], img.Space.Range[2*i+1]
 		}
+		lo[i], span[i] = l, hi-l
+	}
+	out := make([]byte, w*h*fn)
+	if cs.kind == csIndexed {
+		palette := make([][4]byte, 256)
+		for i := range palette {
+			palette[i] = in.finalBytes(cs, []float64{float64(i)})
+		}
+		for i := 0; i < w*h; i++ {
+			p := palette[img.Samples[i]]
+			copy(out[i*fn:i*fn+fn], p[:fn])
+		}
+		return out, true
 	}
 	var comps [8]float64
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			o := (y*w + x) * fn
-			if palette != nil {
-				p := palette[br.at(y, x, rowBytes)]
-				copy(out[o:o+fn], p[:fn])
-				continue
+	var last [8]byte
+	var lastOut [4]byte
+	have := false
+	for i := 0; i < w*h; i++ {
+		px := img.Samples[i*n : i*n+n]
+		if !have || string(px) != string(last[:n]) {
+			for c := 0; c < n; c++ {
+				comps[c] = lo[c] + float64(float64(px[c])*span[c])/255
 			}
-			for i := 0; i < n; i++ {
-				raw := float64(br.at(y, x*n+i, rowBytes))
-				comps[i] = dec[2*i] + float64(raw*(dec[2*i+1]-dec[2*i]))/maxRaw
-			}
-			p := in.finalBytes(cs, comps[:n])
-			copy(out[o:o+fn], p[:fn])
+			lastOut = in.finalBytes(cs, comps[:n])
+			copy(last[:], px)
+			have = true
 		}
+		copy(out[i*fn:i*fn+fn], lastOut[:fn])
 	}
 	return out, true
 }
@@ -318,68 +267,9 @@ func labRange(cs *colorSpace, axis int) (float64, float64) {
 	return b.rng[2*axis], b.rng[2*axis+1]
 }
 
-// colorKeyAlpha builds the opacity plane of a colour-key mask (8.9.6.4):
-// a pixel whose every raw sample lies in its range is transparent.
-func colorKeyAlpha(data []byte, w, h, n, bpc int, key []float64) *device.Plane {
-	if len(key) < 2*n {
-		return nil
-	}
-	rowBytes := (w*n*bpc + 7) / 8
-	br := bitRow{data, bpc}
-	pix := make([]byte, w*h)
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			masked := true
-			for i := 0; i < n; i++ {
-				v := float64(br.at(y, x*n+i, rowBytes))
-				if v < key[2*i] || v > key[2*i+1] {
-					masked = false
-					break
-				}
-			}
-			if !masked {
-				pix[y*w+x] = 255
-			}
-		}
-	}
-	return &device.Plane{Width: w, Height: h, Pix: pix}
-}
-
-// maskPlane reads an explicit mask (/Mask stencil) or a soft mask (/SMask
-// gray image) into an opacity plane.
-func (in *interp) maskPlane(s *stream, m *Stream, soft bool) *device.Plane {
-	d := m.Dict()
-	w, h := d.Int("Width", 0), d.Int("Height", 0)
-	if w <= 0 || h <= 0 || w > math.MaxInt32 || h > math.MaxInt32 {
-		return nil
-	}
-	if limit := in.doc.limits.MaxImagePixels; limit > 0 && w*h > limit {
-		return nil
-	}
-	data, rest, err := m.DecodePartial()
-	if len(rest) > 0 || (err != nil && len(data) == 0) {
-		return nil
-	}
-	if !soft {
-		return &device.Plane{Width: int(w), Height: int(h), Pix: stencilCoverage(data, int(w), int(h), imageDecode(d) == 1)}
-	}
-	bpc := int(d.Int("BitsPerComponent", 8))
-	switch bpc {
-	case 1, 2, 4, 8, 16:
-	default:
-		return nil
-	}
-	dec := imageDecodeArray(d, csDeviceGray, bpc)
-	px, ok := in.imageSamples(data, int(w), int(h), csDeviceGray, bpc, dec)
-	if !ok {
-		return nil
-	}
-	return &device.Plane{Width: int(w), Height: int(h), Pix: px}
-}
-
 // ---- inline images (ISO 32000-2 8.9.7) ----
 
-var inlineKeys = map[string]string{
+var interpInlineKeys = map[string]string{
 	"BPC": "BitsPerComponent", "CS": "ColorSpace", "D": "Decode", "DP": "DecodeParms", "F": "Filter",
 	"H": "Height", "IM": "ImageMask", "I": "Interpolate", "W": "Width", "L": "Length",
 }
@@ -428,7 +318,7 @@ func (in *interp) inlineImage(s *stream, p *parser) {
 			continue
 		}
 		key := string(tok.Bytes)
-		if full, ok := inlineKeys[key]; ok {
+		if full, ok := interpInlineKeys[key]; ok {
 			key = full
 		}
 		vt := lx.Next()
@@ -511,7 +401,7 @@ data:
 	}
 	lx.SetPos(after)
 	data := append([]byte(nil), buf[start:end]...)
-	stm := NewStream(dict, data)
+	stm := in.doc.NewInlineImage(dict, data)
 	img := in.buildImage(s, "", stm)
 	if img != nil && in.hidden == 0 {
 		in.dev.DrawImage(img, &in.gs.st)

@@ -209,7 +209,7 @@ func (in *interp) widgetText(b *appBuilder, d *Dict, ft Name, ff int64, m *textM
 	b.rect(inset, inset, lw-2*inset, innerH)
 	b.sb.WriteString("W n\n")
 	b.color(col, false)
-	enc, dropped := latin1(val)
+	enc, dropped := interpLatin1(val)
 	if dropped > 0 {
 		in.warn("%d characters of a field value could not be encoded", dropped)
 	}
@@ -233,7 +233,7 @@ func (in *interp) widgetText(b *appBuilder, d *Dict, ft Name, ff int64, m *textM
 				b.sb.WriteString("f\n")
 				b.color(col, false)
 			}
-			e, _ := latin1(opts[i].display)
+			e, _ := interpLatin1(opts[i].display)
 			b.showLines([][]byte{e}, m, fontName, rowSize, x0, x1, top-float64(rowSize*0.9)-float64((row-rowSize)/2), q, row)
 		}
 	case comb:
@@ -360,7 +360,7 @@ func (in *interp) widgetButton(b *appBuilder, d *Dict, mk *Dict, ff int64, m *te
 		}
 	}
 	if push {
-		enc, dropped := latin1(caption)
+		enc, dropped := interpLatin1(caption)
 		if dropped > 0 {
 			in.warn("%d characters of a button caption could not be encoded", dropped)
 		}

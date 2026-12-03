@@ -241,12 +241,19 @@ func (p *meshParams) readVertex(r *bitReader) (device.MeshVertex, bool) {
 }
 
 func (p *meshParams) readColor(r *bitReader) ([4]float64, bool) {
+	out, _, ok := p.readColorRaw(r)
+	return out, ok
+}
+
+// readColorRaw reads one vertex colour and returns it both converted to the
+// final space and as the decoded operands (or parameter) the stream holds.
+func (p *meshParams) readColorRaw(r *bitReader) ([4]float64, [8]float64, bool) {
 	var comps [8]float64
 	cmax := float64(uint64(1)<<uint(p.bpcomp) - 1)
 	for i := 0; i < p.nc; i++ {
 		raw, ok := r.read(p.bpcomp)
 		if !ok {
-			return [4]float64{}, false
+			return [4]float64{}, comps, false
 		}
 		lo, hi := p.decode[4+2*i], p.decode[5+2*i]
 		comps[i] = lo + float64(float64(raw)*(hi-lo))/cmax
@@ -254,10 +261,10 @@ func (p *meshParams) readColor(r *bitReader) ([4]float64, bool) {
 	var out [4]float64
 	if p.hasFn {
 		out[0] = comps[0]
-		return out, true
+		return out, comps, true
 	}
 	p.cs.toFinal(comps[:p.cs.n], &out)
-	return out, true
+	return out, comps, true
 }
 
 func (in *interp) decodeMesh(stm *Stream, dict *Dict, typ int, cs *colorSpace, hasFn bool) *device.Mesh {
@@ -374,6 +381,9 @@ func (in *interp) meshLattice(r *bitReader, p *meshParams, m *device.Mesh, per i
 type patch struct {
 	g [4][4]device.Point
 	c [4][4]float64 // corner colours: (0,0), (0,1), (1,1), (1,0)
+	// raw holds the decoded corner operands in the corner order of the
+	// stream (the first two taken from the previous patch when the flag says so).
+	raw [4][8]float64
 }
 
 // meshPatches decodes Coons (6) and tensor-product (7) patches and
@@ -397,12 +407,14 @@ func (in *interp) meshPatches(r *bitReader, p *meshParams, m *device.Mesh, tenso
 		}
 		var pts [16]device.Point
 		var cols [4][4]float64
+		var raws [4][8]float64
 		start, cstart := 0, 0
 		if flag != 0 {
 			// The new patch shares an edge and two corner colours with the previous one (Table 84).
 			e := prevEdge(&prev, int(flag))
 			copy(pts[:4], e.pts[:])
 			cols[0], cols[1] = e.c0, e.c1
+			raws[0], raws[1] = e.r0, e.r1
 			start, cstart = 4, 2
 		}
 		for i := start; i < nPts; i++ {
@@ -418,14 +430,15 @@ func (in *interp) meshPatches(r *bitReader, p *meshParams, m *device.Mesh, tenso
 			}
 		}
 		for i := cstart; i < 4; i++ {
-			c, ok := p.readColor(r)
+			c, raw, ok := p.readColorRaw(r)
 			if !ok {
 				goto done
 			}
-			cols[i] = c
+			cols[i], raws[i] = c, raw
 		}
 		r.align()
 		prev = buildPatch(&pts, &cols, tensor)
+		prev.raw = raws
 		havePrev = true
 		patches = append(patches, prev)
 	}
@@ -439,6 +452,20 @@ done:
 		div = 4
 	}
 	m.Patches, m.Div = n, div
+	ncomp := p.nc
+	m.PatchPoints = make([]float64, 0, 32*n)
+	m.PatchParameters = make([]float64, 0, 4*ncomp*n)
+	for i := range patches {
+		for r := 0; r < 4; r++ {
+			for c := 0; c < 4; c++ {
+				pt := patches[i].g[r][c]
+				m.PatchPoints = append(m.PatchPoints, pt.X, pt.Y)
+			}
+		}
+		for c := 0; c < 4; c++ {
+			m.PatchParameters = append(m.PatchParameters, patches[i].raw[c][:ncomp]...)
+		}
+	}
 	perPatch := 2 * div * div
 	for _, pt := range patches {
 		if len(m.Triangles)/3+perPatch > meshMaxTriangles {
@@ -455,6 +482,7 @@ done:
 type edge struct {
 	pts    [4]device.Point
 	c0, c1 [4]float64
+	r0, r1 [8]float64
 }
 
 // prevEdge returns the edge of the previous patch a flag 1, 2 or 3 patch
@@ -463,11 +491,11 @@ func prevEdge(p *patch, flag int) edge {
 	g := &p.g
 	switch flag {
 	case 1:
-		return edge{[4]device.Point{g[0][3], g[1][3], g[2][3], g[3][3]}, p.c[1], p.c[2]}
+		return edge{[4]device.Point{g[0][3], g[1][3], g[2][3], g[3][3]}, p.c[1], p.c[2], p.raw[1], p.raw[2]}
 	case 2:
-		return edge{[4]device.Point{g[3][3], g[3][2], g[3][1], g[3][0]}, p.c[2], p.c[3]}
+		return edge{[4]device.Point{g[3][3], g[3][2], g[3][1], g[3][0]}, p.c[2], p.c[3], p.raw[2], p.raw[3]}
 	}
-	return edge{[4]device.Point{g[3][0], g[2][0], g[1][0], g[0][0]}, p.c[3], p.c[0]}
+	return edge{[4]device.Point{g[3][0], g[2][0], g[1][0], g[0][0]}, p.c[3], p.c[0], p.raw[3], p.raw[0]}
 }
 
 // buildPatch arranges the stream's control points into the 4x4 grid

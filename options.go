@@ -10,6 +10,7 @@ type Option interface {
 type config struct {
 	limits   Limits
 	password string
+	decoders *ImageDecoders
 }
 
 type optionFunc func(*config)

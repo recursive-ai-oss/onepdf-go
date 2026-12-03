@@ -48,7 +48,7 @@ func (s *Stream) StoredLength() int64 {
 
 // Raw returns the stored bytes, still filtered. The result must not be modified.
 func (s *Stream) Raw() ([]byte, error) {
-	if s.doc == nil {
+	if s.doc == nil || s.data != nil {
 		return s.data, nil
 	}
 	if s.n > math.MaxInt32 && s.n > int64(math.MaxInt) {

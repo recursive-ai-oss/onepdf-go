@@ -71,8 +71,8 @@ func ExampleDocument_Redact() {
 	// false
 }
 
-// ApplyRedactAnnotations carries out the Redact annotations were marked
-// in the file and removes the annotations.
+// ApplyRedactAnnotations carries out the Redact annotations that
+// the file holds, and removes the annotations.
 func ExampleDocument_ApplyRedactAnnotations() {
 	data := drawingPDF(
 		"BT /F1 10 Tf 10 80 Td (public line) Tj 0 -20 Td (account 1234) Tj ET",

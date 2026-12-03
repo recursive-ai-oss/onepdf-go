@@ -43,6 +43,9 @@ type Gradient struct {
 	Stops  []GradientStop
 	Center *[2]float64
 	Extent float64
+	// Points, when set on a linear gradient, gives the axis explicitly as
+	// (x0, y0, x1, y1), fractions of the box, instead of Angle.
+	Points *[4]float64
 }
 
 // Centre returns the radial centre as fractions of the box, (0.5, 0.5) when
@@ -87,20 +90,25 @@ func (g *Gradient) Validate() error {
 func (g *Gradient) Axis(w, h float64) (x0, y0, x1, y1 float64) {
 	if g.Kind == GradientRadial {
 		cx, cy := g.Centre()
-		x0, y0 = cx*w, cy*h
-		far := math.Hypot(max(x0, w-x0), max(y0, h-y0))
+		x0, y0 = float64(cx*w), float64(cy*h)
+		fx, fy := max(x0, w-x0), max(y0, h-y0)
+		far := math.Sqrt(float64(fx*fx) + float64(fy*fy))
 		ext := g.Extent
 		if ext == 0 {
 			ext = 1
 		}
 		return x0, y0, far * ext, 0
 	}
-	a := g.Angle * math.Pi / 180
+	if g.Points != nil {
+		return g.Points[0] * w, g.Points[1] * h, g.Points[2] * w, g.Points[3] * h
+	}
+	a := float64(g.Angle*math.Pi) / 180
 	dx, dy := math.Cos(a), math.Sin(a)
 	// Half the extent of the box along the axis.
 	half := (math.Abs(float64(dx*w)) + math.Abs(float64(dy*h))) / 2
-	cx, cy := w/2, h/2
-	return cx - float64(dx*half), cy - float64(dy*half), cx + float64(dx*half), cy + float64(dy*half)
+	cx, cy := float64(w/2), float64(h/2)
+	ox, oy := float64(dx*half), float64(dy*half)
+	return cx - ox, cy - oy, cx + ox, cy + oy
 }
 
 // ColorAt returns the gradient's colour at position t (0 to 1), blending
@@ -121,7 +129,7 @@ func (g *Gradient) ColorAt(t float64) Color {
 			}
 			f := (t - s[i-1].Pos) / span
 			mix := func(a, b uint8) uint8 {
-				return uint8(math.Round(float64(a) + float64(float64(b)-float64(a))*f))
+				return uint8(math.Round(float64(a) + float64(float64(float64(b)-float64(a))*f)))
 			}
 			return Color{mix(s[i-1].Color.R, s[i].Color.R), mix(s[i-1].Color.G, s[i].Color.G), mix(s[i-1].Color.B, s[i].Color.B)}
 		}

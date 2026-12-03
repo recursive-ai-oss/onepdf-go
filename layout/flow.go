@@ -280,7 +280,7 @@ func (r *Row) MinMax(ctx *Context) (mn, mx float64) {
 		mn += a
 		mx += b
 	}
-	sp := r.Spacing * float64(max(len(r.Items)-1, 0))
+	sp := float64(r.Spacing * float64(max(len(r.Items)-1, 0)))
 	return mn + sp, mx + sp
 }
 

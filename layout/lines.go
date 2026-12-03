@@ -222,7 +222,7 @@ func faceBox(f *FontFace, size float64) (asc, desc float64) {
 	if m.UseTypoMetrics {
 		a, d, g = float64(m.TypoAscent), float64(m.TypoDescent), float64(m.TypoLineGap)
 	}
-	return (a + g/2) * size / upem, (-d + g/2) * size / upem
+	return float64((a+float64(g/2))*size) / upem, float64((-d+float64(g/2))*size) / upem
 }
 
 func (sp *Shaped) emptyBox(hl *hardLine) (asc, desc float64) {
@@ -230,7 +230,7 @@ func (sp *Shaped) emptyBox(hl *hardLine) (asc, desc float64) {
 	asc, desc = faceBox(hl.emptyFace, st.Size)
 	if st.LineHeight > 0 {
 		extra := (float64(st.LineHeight*st.Size) - (asc + desc)) / 2
-		asc, desc = asc+extra, desc+extra
+		asc, desc = asc+float64(extra), desc+float64(extra)
 	}
 	return
 }
@@ -248,18 +248,47 @@ func (sp *Shaped) box(l *Line) {
 		}
 		set = true
 	}
+	var topH, bottomH float64
 	for i := l.a; i < l.t; i++ {
 		it := &sp.items[i]
 		st := &sp.styles[it.span]
+		if it.flags&itemInline != 0 {
+			obj := sp.p.Spans[it.span].Inline
+			switch obj.Align {
+			case InlineTop:
+				topH = max(topH, obj.Height)
+			case InlineBottom:
+				bottomH = max(bottomH, obj.Height)
+			case InlineMiddle:
+				m := float64(inlineMiddle * it.size)
+				add(float64(obj.Height/2)+m, max(float64(obj.Height/2)-m, 0))
+			default:
+				add(obj.Height, 0)
+			}
+			continue
+		}
 		a, d := faceBox(it.face, it.size)
 		if st.LineHeight > 0 {
 			extra := (float64(st.LineHeight*st.Size) - (a + d)) / 2
-			a, d = a+extra, d+extra
+			a, d = a+float64(extra), d+float64(extra)
 		} else {
 			a += it.raise
 			d = max(0, d-it.raise)
 		}
 		add(a, d)
+	}
+	if topH > 0 || bottomH > 0 {
+		if !set {
+			if hl := &sp.hls[l.h]; hl.emptyFace != nil {
+				asc, desc = sp.emptyBox(hl)
+				set = true
+			}
+		}
+		if t := asc + desc; topH > t {
+			desc += topH - t
+		} else if bottomH > t {
+			asc += bottomH - t
+		}
 	}
 	if l.Hyphen && l.t > l.a {
 		it := &sp.items[l.t-1]
@@ -267,7 +296,7 @@ func (sp *Shaped) box(l *Line) {
 		a, d := faceBox(it.face, it.size)
 		if st.LineHeight > 0 {
 			extra := (float64(st.LineHeight*st.Size) - (a + d)) / 2
-			a, d = a+extra, d+extra
+			a, d = a+float64(extra), d+float64(extra)
 		}
 		add(a, d)
 	}
@@ -346,7 +375,7 @@ func (sp *Shaped) place(l *Line, hl *hardLine, width float64, first bool) {
 	case AlignRight:
 		l.X = r1 - l.Width
 	case AlignCenter:
-		l.X = r0 + (avail-l.Width)/2
+		l.X = r0 + float64((avail-l.Width)/2)
 	}
 }
 
@@ -528,6 +557,26 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 			}
 		}
 		x0 := pen
+		if it.flags&itemInline != 0 {
+			flush()
+			obj := sp.p.Spans[it.span].Inline
+			top := baseY - obj.Height
+			switch obj.Align {
+			case InlineTop:
+				top = lineTop
+			case InlineBottom:
+				top = lineTop + l.Height - obj.Height
+			case InlineMiddle:
+				top = baseY - float64(inlineMiddle*it.size) - float64(obj.Height/2)
+			}
+			obj.draw(c, Rect{X: pen, Y: top, W: obj.Width, H: obj.Height})
+			pen += it.adv
+			if st.Link != nil {
+				lk := st.Link
+				extend(&links, func(s *seg) bool { return s.linkKey == lk }, x0, pen, st, it, lk)
+			}
+			continue
+		}
 		if d.hyph {
 			cur.gr.Glyphs = append(cur.gr.Glyphs, Glyph{ID: d.hg.id, X: pen, Advance: d.hg.adv})
 			cur.gr.Clusters = append(cur.gr.Clusters, Cluster{TextStart: 0, TextEnd: 2, GlyphStart: 0, GlyphEnd: 1, Simple: false})
@@ -587,7 +636,9 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 	}
 	flush()
 	for _, r := range runs {
-		c.GlyphRun(&r.gr)
+		for _, part := range splitColorLayers(&r.gr) {
+			c.GlyphRun(part)
+		}
 	}
 	for _, s := range decor {
 		m := s.it.face.Font.Metrics()
@@ -603,7 +654,7 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 			if m.UnderlinePosition == 0 {
 				pos = -0.1 * s.it.size
 			}
-			c.FillRect(Rect{X: s.x0, Y: by - pos - th/2, W: s.x1 - s.x0, H: th}, *s.st.Color)
+			c.FillRect(Rect{X: s.x0, Y: by - pos - float64(th/2), W: s.x1 - s.x0, H: th}, *s.st.Color)
 		}
 		if s.st.Strike {
 			th := float64(m.StrikeoutSize) * k
@@ -615,7 +666,7 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 			if m.StrikeoutPosition == 0 {
 				pos = 0.3 * s.it.size
 			}
-			c.FillRect(Rect{X: s.x0, Y: by - pos - th/2, W: s.x1 - s.x0, H: th}, *s.st.Color)
+			c.FillRect(Rect{X: s.x0, Y: by - pos - float64(th/2), W: s.x1 - s.x0, H: th}, *s.st.Color)
 		}
 	}
 	for _, s := range links {

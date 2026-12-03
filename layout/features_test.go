@@ -339,3 +339,54 @@ func (c *navCanvas) Bookmark(title string, level int, x, y float64) {
 func (c *navCanvas) Link(r Rect, l Link) {
 	c.t.calls = append(c.t.calls, fmt.Sprintf("link {%s%s} %.1f,%.1f,%.1f,%.1f", l.Anchor, l.URI, r.X, r.Y, r.W, r.H))
 }
+
+func TestInlineObjects(t *testing.T) {
+	e := NewEngine(monoFonts(t))
+	var painted []Rect
+	obj := &InlineObject{Width: 14, Height: 12, Paint: func(c Canvas, r Rect) { painted = append(painted, r) }}
+	spans := func(o *InlineObject) []Span {
+		return []Span{{Text: "ab ", Style: monoStyle(10)}, {Inline: o, Style: monoStyle(10)}, {Text: " cd", Style: monoStyle(10)}}
+	}
+	sp := shapeOK(t, e, Paragraph{Spans: spans(obj)})
+	pl := sp.Layout(Inf)
+	if len(pl.Lines) != 1 || pl.Lines[0].Width != 18+14+18 {
+		t.Fatalf("line width %v, %d lines", pl.Lines[0].Width, len(pl.Lines))
+	}
+	// Baseline alignment: the object is 12 tall on a baseline 8 below the top, so
+	// the line grows from 10 to 12 above the baseline plus 2 below.
+	if !approx(pl.Lines[0].Height, 14) || !approx(pl.Lines[0].Baseline, 12) {
+		t.Errorf("line box %v %v", pl.Lines[0].Height, pl.Lines[0].Baseline)
+	}
+	rec := &recorder{}
+	pl.Draw(rec, 0, 0, 0, 1)
+	if len(painted) != 1 || !approx(painted[0].X, 18) || !approx(painted[0].Y, 0) || !approx(painted[0].W, 14) {
+		t.Errorf("painted %v", painted)
+	}
+	var texts []string
+	for _, r := range rec.runs {
+		texts = append(texts, r.Text)
+	}
+	if strings.Join(texts, "|") != "ab |"+" cd" {
+		t.Errorf("runs %q", texts)
+	}
+	// It wraps like a word: a narrow width puts it on its own line.
+	if n := len(sp.Layout(30).Lines); n < 2 {
+		t.Errorf("narrow layout has %d lines", n)
+	}
+	// Top alignment against the line box.
+	top := &InlineObject{Width: 5, Height: 30, Align: InlineTop}
+	pl = shapeOK(t, e, Paragraph{Spans: spans(top)}).Layout(Inf)
+	if !approx(pl.Lines[0].Height, 30) {
+		t.Errorf("top-aligned object: line height %v", pl.Lines[0].Height)
+	}
+	if _, err := e.Shape(&Paragraph{Spans: []Span{{Inline: &InlineObject{Width: -1}}}}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("bad size: %v", err)
+	}
+	// An element as an inline object.
+	ctx := newCtx(t, monoFonts(t))
+	ctx.Engine.Defaults = monoStyle(10)
+	io, err := InlineElement(ctx, &Box{Padding: All(2), Child: Text("NEW")}, 0, InlineMiddle, "new")
+	if err != nil || !approx(io.Width, 22) || !approx(io.Height, 14) {
+		t.Errorf("inline element %v %+v", err, io)
+	}
+}

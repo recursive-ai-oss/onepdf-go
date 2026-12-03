@@ -159,7 +159,7 @@ func (b *Box) MinMax(ctx *Context) (float64, float64) {
 		mn, mx = min(mn, b.MaxWidth+g.ml+g.mr), min(mx, b.MaxWidth+g.ml+g.mr)
 	}
 	if b.AspectRatio > 0 && b.Height > 0 {
-		w := b.Height*b.AspectRatio + g.ml + g.mr
+		w := float64(b.Height*b.AspectRatio) + g.ml + g.mr
 		return w, w
 	}
 	return mn, mx
@@ -346,7 +346,7 @@ func (b *Box) Layout(ctx *Context, c Constraint) Result {
 			avail := bh - top - bot
 			switch b.AlignV {
 			case VMiddle:
-				cy += (avail - r.H) / 2
+				cy += float64((avail - r.H) / 2)
 			case VBottom:
 				cy += avail - r.H
 			}
@@ -415,15 +415,15 @@ func boxPaint(cv Canvas, x, y, w, h float64, g *boxGeom, bg *Color, grad *Gradie
 		return
 	}
 	if s := g.bt; s.Width > 0 && first {
-		cv.Line(x, y+s.Width/2, x+w, y+s.Width/2, s.Width, s.Color, s.Style)
+		cv.Line(x, y+float64(s.Width/2), x+w, y+float64(s.Width/2), s.Width, s.Color, s.Style)
 	}
 	if s := g.bb; s.Width > 0 && last {
-		cv.Line(x, y+h-s.Width/2, x+w, y+h-s.Width/2, s.Width, s.Color, s.Style)
+		cv.Line(x, y+h-float64(s.Width/2), x+w, y+h-float64(s.Width/2), s.Width, s.Color, s.Style)
 	}
 	if s := g.bl; s.Width > 0 {
-		cv.Line(x+s.Width/2, y, x+s.Width/2, y+h, s.Width, s.Color, s.Style)
+		cv.Line(x+float64(s.Width/2), y, x+float64(s.Width/2), y+h, s.Width, s.Color, s.Style)
 	}
 	if s := g.br; s.Width > 0 {
-		cv.Line(x+w-s.Width/2, y, x+w-s.Width/2, y+h, s.Width, s.Color, s.Style)
+		cv.Line(x+w-float64(s.Width/2), y, x+w-float64(s.Width/2), y+h, s.Width, s.Color, s.Style)
 	}
 }

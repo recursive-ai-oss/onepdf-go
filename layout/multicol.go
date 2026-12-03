@@ -67,7 +67,7 @@ func (m *MultiColumn) flow() Element {
 func (m *MultiColumn) MinMax(ctx *Context) (float64, float64) {
 	n, g := m.counts()
 	mn, mx := ctx.minMax("Flow", -1, m.flow())
-	return mn*float64(n) + g*float64(n-1), mx
+	return float64(mn*float64(n)) + float64(g*float64(n-1)), mx
 }
 
 // trial runs a layout whose failure is not an error: notes and errors it
@@ -146,7 +146,7 @@ func (m *MultiColumn) Layout(ctx *Context, c Constraint) Result {
 	}
 	colW := c.W
 	if n > 1 || finite(c.W) {
-		colW = (c.W - gap*float64(n-1)) / float64(n)
+		colW = (c.W - float64(gap*float64(n-1))) / float64(n)
 	}
 	if finite(c.W) && colW <= 0 {
 		ctx.Fail(fmt.Errorf("%w: %d columns with a gap of %g do not fit in a width of %g", ErrInvalid, n, gap, c.W))
@@ -187,12 +187,15 @@ func (m *MultiColumn) Layout(ctx *Context, c Constraint) Result {
 	if !finite(width) {
 		width = reg.cols[0].W
 	}
+	if !finite(colW) {
+		colW = width // one column in an unbounded width
+	}
 	node := &Node{W: width, H: reg.h, Name: m.name()}
 	rtl := ctx.Direction() == RTL
 	for i, r := range reg.cols {
-		x := float64(i) * (colW + gap)
+		x := float64(float64(i) * (colW + gap))
 		if rtl {
-			x = width - colW - x
+			x = width - colW - x // subtraction only
 		}
 		if r.Node != nil {
 			r.Node.X += x
@@ -205,7 +208,7 @@ func (m *MultiColumn) Layout(ctx *Context, c Constraint) Result {
 			if reg.cols[i].Node == nil || reg.cols[i+1].Node == nil {
 				continue
 			}
-			x := float64(i)*(colW+gap) + colW + gap/2
+			x := float64(float64(i)*(colW+gap)) + colW + float64(gap/2)
 			if rtl {
 				x = width - x
 			}

@@ -63,8 +63,8 @@ func (b *Barcode) geom(ctx *Context) (barcodeGeom, bool) {
 	if b.NoQuietZone {
 		q = 0
 	}
-	g.q = float64(q) * g.ms
-	g.w = float64(sym.Width())*g.ms + 2*g.q
+	g.q = float64(float64(q) * g.ms)
+	g.w = float64(float64(sym.Width())*g.ms) + float64(2*g.q)
 	if b.Symbology == QRCode {
 		g.bh = float64(len(sym.Modules)) * g.ms
 	} else {
@@ -146,9 +146,9 @@ func (b *Barcode) Layout(ctx *Context, c Constraint) Result {
 				ry := oy
 				if isQR {
 					h = ms
-					ry += float64(r) * ms
+					ry += float64(float64(r) * ms)
 				}
-				cv.FillRect(Rect{X: x + q + float64(i)*ms, Y: ry, W: float64(j-i) * ms, H: h}, color)
+				cv.FillRect(Rect{X: x + q + float64(float64(i)*ms), Y: ry, W: float64(j-i) * ms, H: h}, color)
 				i = j
 			}
 		}

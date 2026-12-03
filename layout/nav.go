@@ -266,7 +266,7 @@ func (l *tocLine) Layout(ctx *Context, c Constraint) Result {
 	if gap == 0 {
 		gap = 4
 	}
-	indent := float64(max(l.e.Level-1, 0)) * l.t.Indent
+	indent := float64(float64(max(l.e.Level-1, 0)) * l.t.Indent)
 	numW := num.MaxContent()
 	titleW := max(c.W-indent-numW-gap, 1)
 	tl := title.Layout(titleW)

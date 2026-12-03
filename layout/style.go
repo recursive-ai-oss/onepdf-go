@@ -161,6 +161,11 @@ func (s *TextStyle) finish() {
 type Span struct {
 	Text  string
 	Style TextStyle
+	// Inline, when set, makes the span one object in the line instead of
+	// text; Text is then ignored. Style still sets the font the line box
+	// and the object's alignment are measured against, and Style.Link links
+	// the object.
+	Inline *InlineObject
 }
 
 // Hyphenator finds the places a word may be broken with a hyphen. Hyphenate

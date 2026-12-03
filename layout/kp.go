@@ -110,8 +110,8 @@ func (sp *Shaped) kpBreak(h, a int, first bool, width float64) []int {
 		it := &sp.items[hl.i0+i]
 		ss[i+1], sk[i+1] = ss[i], sk[i]
 		if it.flags&itemStretch != 0 {
-			ss[i+1] += it.adv / 2
-			sk[i+1] += it.adv / 3
+			ss[i+1] += float64(it.adv / 2)
+			sk[i+1] += float64(it.adv / 3)
 		}
 	}
 	for k := hl.o0; k < hl.o1; k++ {
@@ -203,7 +203,7 @@ func (sp *Shaped) kpPass(h, a int, first bool, width float64, opt *KnuthPlassOpt
 					stretch = avail / 4
 				}
 			}
-			stretch += emergency * width
+			stretch += float64(emergency * width)
 			var r float64
 			bad := 0
 			slack := avail - w
@@ -253,9 +253,9 @@ func (sp *Shaped) kpPass(h, a int, first bool, width float64, opt *KnuthPlassOpt
 				cl = 2
 			}
 			d := float64(opt.LinePenalty + bad)
-			d *= d
+			d = float64(d * d)
 			if pen > 0 {
-				d += float64(pen) * float64(pen)
+				d += float64(float64(pen) * float64(pen))
 			}
 			if op.hyph && nd.hyph {
 				d += float64(opt.ConsecutiveHyphenDemerits)
@@ -355,11 +355,11 @@ func kpBadness(r float64) int {
 	if a > 10 {
 		return kpInfBad
 	}
-	b := 100 * a * a * a
+	b := float64(float64(float64(100*a)*a) * a)
 	if b > kpInfBad {
 		return kpInfBad
 	}
-	return int(b + 0.5)
+	return int(float64(b) + 0.5)
 }
 
 func absInt(a int) int {

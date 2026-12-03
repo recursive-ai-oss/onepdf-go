@@ -31,6 +31,11 @@ type Canvas interface {
 	// radius (0 for square corners). The gradient is valid and may be kept
 	// for the duration of the call only.
 	FillGradient(r Rect, radius float64, g *Gradient)
+	// DrawPath fills and strokes a path, at the current opacity and clip.
+	DrawPath(p *Path, s *PathStyle)
+	// ClipPath intersects the clip with a path, by the non-zero rule or, with
+	// evenOdd, the even-odd rule.
+	ClipPath(p *Path, evenOdd bool)
 	// Line strokes a straight line with a width and dash style. Butt caps.
 	Line(x0, y0, x1, y1, width float64, c Color, style LineStyle)
 	// Image draws a caller-supplied image source scaled into the rectangle.
@@ -131,6 +136,10 @@ type GlyphRun struct {
 	// Raise is how far the baseline was lifted for superscript, in points
 	// (already part of Y).
 	Raise float64
+	// Layer is true for a run that paints a further colour layer of the glyphs
+	// of an earlier run (COLR version 0 colour glyphs): it has no text or
+	// clusters of its own, and a tagged writer should not give it structure.
+	Layer bool
 }
 
 // Glyph is one positioned glyph of a [GlyphRun].
@@ -268,6 +277,12 @@ func (CanvasBase) StrokeRoundedRect(Rect, float64, float64, Color) {}
 
 // FillGradient does nothing.
 func (CanvasBase) FillGradient(Rect, float64, *Gradient) {}
+
+// DrawPath does nothing.
+func (CanvasBase) DrawPath(*Path, *PathStyle) {}
+
+// ClipPath does nothing.
+func (CanvasBase) ClipPath(*Path, bool) {}
 
 // Line does nothing.
 func (CanvasBase) Line(x0, y0, x1, y1, width float64, c Color, style LineStyle) {}

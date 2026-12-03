@@ -18,7 +18,8 @@ const objStreamBudget = 128 << 20
 // object, an object stream that sits in another object stream.
 const maxLoadDepth = 8
 
-var errNoObject = errors.New("no object header")
+// errNoObject is the error for a place that holds no object header; it is damage, so it matches ErrFormat.
+var errNoObject error = &FormatError{Object: -1, Offset: -1, Message: "no object header"}
 
 // loadObject returns object number num as revision rev has it. Missing, free
 // and null objects give nil with no error.
@@ -94,8 +95,10 @@ func (d *Document) loadInUse(num int, e xrefEntry, rev, depth int) (Object, erro
 		}
 	}
 	if errors.Is(err, errNoObject) {
-		d.note(DiagWarning, num, e.a+d.base, "object %d is not at its cross-reference offset", num)
-		return nil, d.repairObject(num, err)
+		if werr := d.warn(num, e.a+d.base, "the cross-reference offset does not point at object %d", num); werr != nil {
+			return nil, werr
+		}
+		return d.repairObject(num, rev, depth, err)
 	}
 	if err != nil {
 		return nil, err
@@ -124,6 +127,9 @@ func withIdentity(o Object, r Ref) Object {
 // want is the number the caller expects, or -1 for any. The error wraps
 // errNoObject when no object header is there.
 func (d *Document) readIndirectAt(abs int64, want, rev, depth int) (Object, Ref, error) {
+	if abs < 0 || abs >= d.src.size() {
+		return nil, Ref{}, errNoObject
+	}
 	var (
 		obj      Object
 		ref      Ref
@@ -159,11 +165,25 @@ func (d *Document) readIndirectAt(abs int64, want, rev, depth int) (Object, Ref,
 		}
 		obj = v
 		if p.recovered {
-			d.note(DiagWarning, ref.Number, abs, "object %d is missing a closing delimiter", ref.Number)
+			if werr := d.warn(ref.Number, abs, "object %d has damaged syntax in an array or dictionary (not closed, a stray closer, or a key without a value)", ref.Number); werr != nil {
+				return false, werr
+			}
+		}
+		t := p.lx.Next()
+		isStream := t.Kind == lex.Keyword && string(t.Bytes) == "stream"
+		if _, isDict := v.(*Dict); !isStream || !isDict {
+			// ISO 32000-2 7.3.10: the value is followed by endobj. Anything else is read past.
+			if !(t.Kind == lex.Keyword && string(t.Bytes) == "endobj") && !p.recovered {
+				if p.lx.RanOff() && !atEnd {
+					return true, nil
+				}
+				if werr := d.warn(ref.Number, abs, "object %d is not followed by endobj", ref.Number); werr != nil {
+					return false, werr
+				}
+			}
 		}
 		if dc, ok := v.(*Dict); ok {
-			t := p.lx.Next()
-			if t.Kind == lex.Keyword && string(t.Bytes) == "stream" {
+			if isStream {
 				// ISO 32000-2 7.3.8.1: "stream" is followed by CRLF or LF; a lone CR is accepted too.
 				if t.End+2 > len(buf) && !atEnd {
 					return true, nil
@@ -197,7 +217,11 @@ func (d *Document) readIndirectAt(abs int64, want, rev, depth int) (Object, Ref,
 			// The data lives in an external file, which is never opened (7.3.8.4): the stream is empty.
 			s.n = 0
 		} else {
-			s.n = d.streamLength(dict, dataFrom, rev, depth)
+			n, err := d.streamLength(dict, ref.Number, dataFrom, rev, depth)
+			if err != nil {
+				return nil, Ref{}, err
+			}
+			s.n = n
 		}
 		obj = s
 	}
@@ -217,7 +241,7 @@ func clampInt32(v int64) int64 {
 // streamLength returns the number of data bytes of the stream whose data starts at start.
 // It trusts /Length when "endstream" follows that many bytes (7.3.8.2) and
 // otherwise looks for "endstream" itself.
-func (d *Document) streamLength(dict *Dict, start int64, rev, depth int) int64 {
+func (d *Document) streamLength(dict *Dict, num int, start int64, rev, depth int) (int64, error) {
 	size := d.src.size()
 	length := int64(-1)
 	switch l := dict.Raw("Length").(type) {
@@ -231,9 +255,11 @@ func (d *Document) streamLength(dict *Dict, start int64, rev, depth int) int64 {
 		}
 	}
 	if length >= 0 && start+length <= size && d.endstreamAt(start+length) {
-		return length
+		return length, nil
 	}
-	d.note(DiagWarning, dict.ref.Number, start, "stream length %d does not lead to endstream; scanning for it", length)
+	if err := d.warn(num, start, "the stream's /Length (%d) is wrong; the data ends at the next endstream", length); err != nil {
+		return 0, err
+	}
 	for _, kw := range []string{"endstream", "endobj"} {
 		if pos := d.scanFor(start, kw); pos >= 0 {
 			end := pos
@@ -251,10 +277,10 @@ func (d *Document) streamLength(dict *Dict, start int64, rev, depth int) int64 {
 					end--
 				}
 			}
-			return end - start
+			return end - start, nil
 		}
 	}
-	return size - start
+	return size - start, nil
 }
 
 // endstreamAt reports whether "endstream" (or, for a writer that forgot it, "endobj") follows pos after white space.
@@ -264,7 +290,7 @@ func (d *Document) endstreamAt(pos int64) bool {
 		return false
 	}
 	i := 0
-	for i < len(buf) && lex.IsSpace(buf[i]) {
+	for i < len(buf) && i <= 16 && lex.IsSpace(buf[i]) {
 		i++
 	}
 	return bytes.HasPrefix(buf[i:], []byte("endstream")) || bytes.HasPrefix(buf[i:], []byte("endobj"))
@@ -319,7 +345,7 @@ func (o *objStream) find(num int) int {
 func (d *Document) objStream(container, rev, depth int) (*objStream, error) {
 	e, ok := d.entryAt(container, rev)
 	if !ok || e.kind != 1 {
-		return nil, formatErr(container, -1, "object stream %d is not stored in the file", container)
+		return nil, d.warn(container, -1, "object stream %d is missing; its objects read as null", container)
 	}
 	key := objKey{num: container, rev: rev, e: e}
 	d.mu.Lock()
@@ -334,32 +360,18 @@ func (d *Document) objStream(container, rev, depth int) (*objStream, error) {
 	}
 	s, ok := v.(*Stream)
 	if !ok {
-		return nil, formatErr(container, -1, "object %d is not an object stream", container)
+		return nil, d.warn(container, -1, "object %d is not an object stream; its objects read as null", container)
 	}
 	data, err := s.Decode()
 	if err != nil && len(data) == 0 {
+		if errors.Is(err, ErrLimit) {
+			return nil, err
+		}
+		return nil, d.warn(container, -1, "object stream %d cannot be decoded (%s); its objects read as null", container, causeText(err))
+	}
+	os, err = d.readObjStmHeader(container, data, s.dict.Int("N", -1), s.dict.Int("First", -1))
+	if err != nil {
 		return nil, err
-	}
-	n := s.dict.Int("N", -1)
-	first := s.dict.Int("First", -1)
-	if n < 0 || first < 0 || first > int64(len(data)) || n > first/2+1 {
-		return nil, formatErr(container, -1, "object stream %d has a bad /N or /First", container)
-	}
-	if lim := d.limits.MaxObjects; lim > 0 && n > int64(lim) {
-		return nil, limitErr("MaxObjects", int64(lim))
-	}
-	os = &objStream{data: data, first: int(first), nums: make([]int, 0, n), offs: make([]int, 0, n)}
-	lx := lex.New(data[:first])
-	for i := int64(0); i < n; i++ {
-		a, b := lx.Next(), lx.Next()
-		if a.Kind != lex.Int || b.Kind != lex.Int {
-			break
-		}
-		if a.Int < 0 || b.Int < 0 || a.Int > 1<<31-1 || b.Int > int64(len(data)) {
-			break
-		}
-		os.nums = append(os.nums, int(a.Int))
-		os.offs = append(os.offs, int(b.Int))
 	}
 	d.mu.Lock()
 	if d.objstms == nil || d.stmLen > objStreamBudget {
@@ -377,7 +389,7 @@ func (d *Document) loadCompressed(num int, e xrefEntry, rev, depth int) (Object,
 		return nil, formatErr(num, -1, "object %d is stored in itself", num)
 	}
 	os, err := d.objStream(int(e.a), rev, depth+1)
-	if err != nil {
+	if err != nil || os == nil {
 		return nil, err
 	}
 	idx := int(e.b)

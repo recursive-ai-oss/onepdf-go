@@ -147,7 +147,11 @@ func (p *parser) next() (obj Object, kw string, err error) {
 			if len(p.stack) == 0 {
 				continue // a stray closer is skipped
 			}
-			// A closer of the wrong kind still ends the open container.
+			if (tok.Kind == lex.DictClose) != p.stack[len(p.stack)-1].dict {
+				// "]" in a dictionary and ">>" in an array end nothing: they are skipped.
+				p.recovered = true
+				continue
+			}
 			v = p.closeTop()
 		default:
 			continue // stray ")" ">" "{" "}"
@@ -206,11 +210,14 @@ func (p *parser) makeDict(elems []Object) *Dict {
 		k, ok := elems[i].(Name)
 		if !ok {
 			i++
+			p.recovered = true
 			continue
 		}
 		var v Object
 		if i+1 < len(elems) {
 			v = elems[i+1]
+		} else {
+			p.recovered = true // a key with no value
 		}
 		i += 2
 		if v == nil {

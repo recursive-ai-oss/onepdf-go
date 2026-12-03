@@ -10,6 +10,7 @@ type Option interface {
 type config struct {
 	limits   Limits
 	password string
+	strict   bool
 }
 
 type optionFunc func(*config)
@@ -26,6 +27,14 @@ func WithLimits(l Limits) Option {
 // the user or the owner password; without it the empty user password is tried.
 func WithPassword(password string) Option {
 	return optionFunc(func(c *config) { c.password = password })
+}
+
+// WithStrict makes the document refuse damage instead of repairing it: every
+// repair that would be a warning diagnostic is an error matching ErrFormat,
+// from Open when the damage is in the structure, or from the read that meets
+// it. Informational notes never fail. Limits are never repaired either way.
+func WithStrict() Option {
+	return optionFunc(func(c *config) { c.strict = true })
 }
 
 func newConfig(opts []Option) config {

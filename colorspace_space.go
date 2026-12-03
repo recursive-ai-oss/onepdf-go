@@ -275,12 +275,24 @@ func (in *interp) parseICC(v *Array, canon string, res *Dict, depth int) *colorS
 		}
 		return csDeviceRGB
 	}
-	data, err := stm.Decode()
-	if err != nil && len(data) == 0 {
+	// A profile that cannot be read or does not fit stands in as its
+	// /Alternate when that is a space of the same size that is neither a
+	// pattern, an Indexed nor another ICCBased space (ISO 32000-2 Table 66),
+	// else as the device space with n components.
+	unusable := func() *colorSpace {
+		if alt := dict.Get("Alternate"); alt != nil {
+			if a := in.parseColorSpace(alt, res, depth+1); a != nil && a.n == n && a.kind != csPattern && a.kind != csIndexed && a.kind != csICC {
+				return a
+			}
+		}
 		return dev()
 	}
+	data, err := stm.Decode()
+	if err != nil && len(data) == 0 {
+		return unusable()
+	}
 	if !iccValid(data, n) {
-		return dev()
+		return unusable()
 	}
 	cs := &colorSpace{kind: csICC, n: n, final: device.ColorSpace{Kind: device.ICC, Profile: device.NewICCProfile(n, data)}, canon: canon}
 	if r := numberList(dict.Array("Range")); len(r) == 2*n {

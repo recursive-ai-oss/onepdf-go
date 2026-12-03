@@ -44,8 +44,15 @@ type interp struct {
 	cfg *interpConfig
 
 	maxOps, maxRec int
-	calls, glyphs  int // device calls and glyphs so far on this page
-	opFree         [][]operand
+
+	// For the text-operator hook: where the content being run came from, and
+	// the optional content groups around the operator.
+	src     textSource
+	annotAP bool
+	ocNames []string
+
+	calls, glyphs int // device calls and glyphs so far on this page
+	opFree        [][]operand
 
 	csCache  map[csKey]*colorSpace
 	fonts    map[fontKey]*fontEntry
@@ -122,6 +129,7 @@ func (in *interp) runPage(p *Page) error {
 		res = NewDict()
 	}
 	data := in.pageContent(p)
+	in.src = textSource{kind: textInPage}
 	in.runStream(data, res, false)
 	in.popClips(0)
 	if in.err == nil && in.cfg.annots != AnnotationsNone {
@@ -205,6 +213,8 @@ type stream struct {
 	uncolored bool // colour operators are ignored (uncoloured tiling cell, Type 3 d1 glyph)
 	ops       []operand
 	compat    int
+	opStart   int // offset of the first operand of the operator being read
+	opEnd     int // offset just past its keyword
 }
 
 // runStream executes one content stream. res are its resources. uncolored
@@ -229,6 +239,9 @@ func (in *interp) runStream(data []byte, res *Dict, uncolored bool) {
 	lx := &p.lx
 	for in.err == nil {
 		tok := lx.Next()
+		if len(s.ops) == 0 {
+			s.opStart = tok.Start
+		}
 		switch tok.Kind {
 		case lex.EOF:
 			in.finishStream(s)
@@ -280,6 +293,7 @@ func (in *interp) runStream(data []byte, res *Dict, uncolored bool) {
 			if string(kw) == "BI" {
 				in.inlineImage(s, p)
 			} else {
+				s.opEnd = tok.End
 				in.operator(s, kw)
 			}
 			s.ops = s.ops[:0]

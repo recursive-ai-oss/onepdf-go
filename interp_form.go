@@ -137,7 +137,13 @@ func (in *interp) drawForm(s *stream, stm *Stream) {
 	if res == nil {
 		res = s.res
 	}
+	savedSrc := in.src
+	in.src = textSource{kind: textInForm, stream: stm}
+	if in.annotAP {
+		in.src.kind, in.annotAP = textInAppearance, false
+	}
 	in.runStream(data, res, s.uncolored)
+	in.src = savedSrc
 	in.popClips(clipMark)
 	if report {
 		in.dev.EndGroup()

@@ -49,6 +49,9 @@ type interpConfig struct {
 	// fontShown, when set, hears every code shown (internal: font embedding
 	// finds the codes a document uses).
 	fontShown func(font *Dict, code uint32, run *device.GlyphRun)
+	// textOp, when set, hears every text-showing operator before it runs
+	// (internal: the .notdef text finder).
+	textOp func(*textOpEvent)
 }
 
 // InterpretOption configures Interpret.

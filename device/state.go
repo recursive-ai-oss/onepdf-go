@@ -142,6 +142,11 @@ type State struct {
 	// Flatness is the flatness tolerance (ISO 32000-2 10.6.2).
 	Flatness float64
 	Intent   RenderingIntent
+	// IntentName is the intent name as the file wrote it when it is none of
+	// the four defined ones (ISO 32000-2 8.6.5.8 says to treat it as
+	// RelativeColorimetric, which [State.Intent] then holds). It is empty for
+	// a defined intent.
+	IntentName string
 
 	// FillAlpha and StrokeAlpha are the constant opacities (ca and CA).
 	FillAlpha, StrokeAlpha float64
@@ -189,7 +194,7 @@ func (s *State) Equal(o *State) bool {
 		return false
 	}
 	if !feq(s.LineWidth, o.LineWidth) || s.Cap != o.Cap || s.Join != o.Join || !feq(s.MiterLimit, o.MiterLimit) ||
-		!feq(s.DashPhase, o.DashPhase) || !feq(s.Flatness, o.Flatness) || s.Intent != o.Intent {
+		!feq(s.DashPhase, o.DashPhase) || !feq(s.Flatness, o.Flatness) || s.Intent != o.Intent || s.IntentName != o.IntentName {
 		return false
 	}
 	if len(s.Dash) != len(o.Dash) {

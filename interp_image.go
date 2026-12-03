@@ -64,7 +64,7 @@ func (in *interp) buildImage(s *stream, name string, stm *Stream) *device.Image 
 	if p, ok := in.dev.(device.EncodedPreferrer); ok {
 		opts.PreferEncoded = p.PreferEncoded()
 	}
-	dimg, err := stm.DecodeImage(opts)
+	dimg, err := stm.DecodeImageContext(in.ctx, opts)
 	if err != nil || dimg == nil {
 		if err != nil {
 			in.warn("image %q could not be read: %v", name, err)

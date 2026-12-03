@@ -508,7 +508,7 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 		// follows them closes up; a line aligned to the end or the centre moves by what was saved.
 		saved := 0.0
 		for _, d := range order {
-			if o := sp.p.Spans[d.it.span].Inline; d.it.flags&itemInline != 0 && o != nil && o.Number != nil {
+			if o := sp.p.Spans[d.it.span].Inline; d.it.flags&itemInline != 0 && o != nil && o.Number != nil && sp.exactWidth(o.Number) {
 				_, w := numberGlyphs(d.it.face, d.it.size, o.Number.Kind.text(sp.ds), 0)
 				saved += d.it.adv - w
 			}
@@ -622,7 +622,7 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 			obj := sp.p.Spans[it.span].Inline
 			if obj.Number != nil {
 				room := it.adv
-				if sp.single && sp.ds != nil {
+				if sp.exactWidth(obj.Number) {
 					_, room = numberGlyphs(it.face, it.size, obj.Number.Kind.text(sp.ds), 0)
 				}
 				sp.drawNumber(c, it, st, obj.Number, pen, baseY, room)
@@ -631,7 +631,7 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 			}
 			if obj.Number != nil {
 				room := it.adv
-				if sp.single && sp.ds != nil {
+				if sp.exactWidth(obj.Number) {
 					_, room = numberGlyphs(it.face, it.size, obj.Number.Kind.text(sp.ds), 0)
 				}
 				sp.drawNumber(c, it, st, obj.Number, pen, baseY, room)

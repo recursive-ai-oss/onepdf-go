@@ -100,8 +100,15 @@ func (p *Page) NeedsTotals() bool { return p.needsTotals }
 // Draw paints the page onto c. total is the number of pages of the document
 // and sectionTotal that of the page's section (only needed when
 // [Page.NeedsTotals] is true).
-func (p *Page) Draw(c Canvas, total, sectionTotal int) {
+func (p *Page) Draw(c Canvas, total, sectionTotal int) { p.draw(c, total, sectionTotal, false) }
+
+// draw paints the page; with deferred set the counts are drawn through the
+// canvas's deferred drawings, to be filled in later.
+func (p *Page) draw(c Canvas, total, sectionTotal int, deferred bool) {
 	ds := &DrawState{Page: p.Info, Total: total, SectionTotal: sectionTotal}
+	if _, ok := c.(DeferredCanvas); ok && deferred && p.needsTotals {
+		ds.deferred = true
+	}
 	if cc, ok := c.(*contentsCollector); ok {
 		ds.toc = cc.add
 	}
@@ -427,9 +434,10 @@ func (d *Document) RenderContext(ctx context.Context, t Target) ([]Diagnostic, e
 	run := d.Start()
 	run.ctx.done = ctx
 	var pending []*Page
+	dt, deferred := t.(DeferredTarget)
 	drawPage := func(p *Page, total, sec int) error {
 		c := t.BeginPage(p.Info)
-		p.Draw(c, total, sec)
+		p.draw(c, total, sec, deferred)
 		return t.EndPage()
 	}
 	for p, err := range run.Pages() {
@@ -439,7 +447,7 @@ func (d *Document) RenderContext(ctx context.Context, t Target) ([]Diagnostic, e
 		if err != nil {
 			return run.Diagnostics(), err
 		}
-		if len(pending) > 0 || p.needsTotals {
+		if !deferred && (len(pending) > 0 || p.needsTotals) {
 			pending = append(pending, p)
 			continue
 		}
@@ -449,6 +457,15 @@ func (d *Document) RenderContext(ctx context.Context, t Target) ([]Diagnostic, e
 	}
 	for _, p := range pending {
 		if err := drawPage(p, run.Total(), run.SectionTotal(p.Info.Section)); err != nil {
+			return run.Diagnostics(), err
+		}
+	}
+	if deferred {
+		secs := make([]int, len(d.Sections))
+		for i := range secs {
+			secs[i] = run.SectionTotal(i)
+		}
+		if err := dt.SetCounts(run.Total(), secs); err != nil {
 			return run.Diagnostics(), err
 		}
 	}
@@ -588,7 +605,19 @@ func (p *PageNumberText) Layout(ctx *Context, c Constraint) Result {
 		ctx.totals = true
 	}
 	info := ctx.page
-	return ctx.oneLine(oneLine{name: "PageNumberText", style: p.Style, align: align, noteWhat: "page number text",
+	key := ""
+	if counts {
+		key = fmt.Sprintf("pnt|%p", p)
+		for _, pt := range parts {
+			switch pt.kind {
+			case 1:
+				key += fmt.Sprintf("|page%d", info.Index)
+			case 3:
+				key += fmt.Sprintf("|sec%d", info.Section)
+			}
+		}
+	}
+	return ctx.oneLine(oneLine{name: "PageNumberText", style: p.Style, align: align, noteWhat: "page number text", deferKey: key,
 		measure: p.text(parts, info, 0, 0, reserved, unbounded),
 		text:    func(d *DrawState) string { return p.text(parts, d.Page, d.Total, d.SectionTotal, reserved, false) }}, c)
 }

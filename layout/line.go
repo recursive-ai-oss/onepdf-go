@@ -1,5 +1,7 @@
 package layout
 
+import "fmt"
+
 // oneLine is a single line of text drawn into a box whose width is set by the
 // slot, not by the text: page number text and dynamic text. The text may be
 // known only when the page is drawn.
@@ -13,6 +15,10 @@ type oneLine struct {
 	measure string
 	// text is the text drawn.
 	text func(d *DrawState) string
+	// deferKey, when set, says the text shows a page count: it is drawn
+	// through the canvas's deferred drawing under this key (plus the size of
+	// the box) when the canvas has one.
+	deferKey string
 }
 
 // oneLine lays the line out. In a slot that offers a width the box is that
@@ -47,7 +53,7 @@ func (ctx *Context) oneLine(o oneLine, c Constraint) Result {
 	rtl := ctx.Direction() == RTL
 	path := ctx.pathString()
 	align := o.align
-	node.Paint = func(cv Canvas, d *DrawState, x, y float64) {
+	paint := func(cv Canvas, d *DrawState, x, y float64) {
 		s := o.text(d)
 		sh, err := eng.Shape(mk(s))
 		if err != nil {
@@ -90,6 +96,11 @@ func (ctx *Context) oneLine(o oneLine, c Constraint) Result {
 			}
 		}
 		l.Draw(cv, x+off, y, 0, 1)
+	}
+	node.Paint = paint
+	if o.deferKey != "" {
+		key := fmt.Sprintf("%s|%g|%g", o.deferKey, w, h)
+		node.Paint = func(cv Canvas, d *DrawState, x, y float64) { d.draw(cv, key, Rect{X: x, Y: y, W: w, H: h}, paint) }
 	}
 	return Result{Status: Complete, W: w, H: h, Node: node}
 }

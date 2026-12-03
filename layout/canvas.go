@@ -86,6 +86,32 @@ type Target interface {
 	EndPage() error
 }
 
+// DeferredCanvas is a Canvas that can draw something that depends on the page
+// counts before they are known. The engine uses it for page numbers that show
+// the total, when the target is a [DeferredTarget]; the page can then be
+// finished at once instead of waiting for the last page.
+type DeferredCanvas interface {
+	Canvas
+	// Deferred reserves the box r on the page and has paint draw into it
+	// when the counts are known. paint draws on a canvas whose origin is the
+	// top-left corner of the box, y down, and is given the number of pages of
+	// the document and of each section. Calls with the same key stand for the
+	// same drawing: the canvas may call paint once and show the result in
+	// every box with that key.
+	Deferred(key string, r Rect, paint func(cv Canvas, total int, sections []int))
+}
+
+// DeferredTarget is a [Target] whose canvases are [DeferredCanvas]es. After
+// the last page [Document.Render] calls SetCounts, and the deferred drawings
+// are filled in; a target that is not a DeferredTarget gets pages that show a
+// count only once the count is known, which holds those pages back.
+type DeferredTarget interface {
+	Target
+	// SetCounts gives the number of pages of the document and of each of its
+	// sections.
+	SetCounts(total int, sections []int) error
+}
+
 // PageInfo describes a page when it begins.
 type PageInfo struct {
 	Index   int    // zero-based position in the document
@@ -256,6 +282,10 @@ type Tag struct {
 	// Parent is the tag this one nests in, when the engine knows it; the
 	// order of BeginTag/EndTag calls carries the same information.
 	Parent *Tag
+
+	// final is set while the element's latest layout was its last piece:
+	// no page after the one being drawn has content of this tag.
+	final bool
 }
 
 // Link is the target of a link annotation: a URI, or a named destination

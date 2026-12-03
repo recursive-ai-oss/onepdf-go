@@ -136,6 +136,8 @@ type DrawState struct {
 	Total, SectionTotal int
 	art                 int
 	ctx                 *Context
+	// deferred is true when counts are drawn through [DeferredCanvas.Deferred].
+	deferred bool
 	// toc is set while the page is drawn to collect the table of contents.
 	toc func(ContentsEntry)
 	// stack holds the transforms of the nodes being drawn, outermost first.
@@ -150,12 +152,38 @@ func (d *DrawState) note(path, format string, args ...any) {
 	}
 }
 
+// draw paints a box that shows a page count: at once when the counts are
+// known, otherwise through the canvas's deferred drawing, which calls paint
+// again with the counts (and the page this box is on) when they are. r is the
+// box in the coordinates of cv; paint is given the top-left corner of the box.
+func (d *DrawState) draw(cv Canvas, key string, r Rect, paint func(cv Canvas, d *DrawState, x, y float64)) {
+	if dc, ok := cv.(DeferredCanvas); ok && d.deferred {
+		page, ctx := d.Page, d.ctx
+		dc.Deferred(key, r, func(fcv Canvas, total int, sections []int) {
+			sec := 0
+			if page.Section >= 0 && page.Section < len(sections) {
+				sec = sections[page.Section]
+			}
+			paint(fcv, &DrawState{Page: page, Total: total, SectionTotal: sec, ctx: ctx}, 0, 0)
+		})
+		return
+	}
+	paint(cv, d, r.X, r.Y)
+}
+
 // noLinkCanvas drops the links drawn inside a rotation or scale, with a note.
 type noLinkCanvas struct {
 	Canvas
 	d     *DrawState
 	name  string
 	noted bool
+}
+
+// Deferred passes a deferred drawing on, when the canvas underneath takes one.
+func (c *noLinkCanvas) Deferred(key string, r Rect, paint func(cv Canvas, total int, sections []int)) {
+	if dc, ok := c.Canvas.(DeferredCanvas); ok {
+		dc.Deferred(key, r, paint)
+	}
 }
 
 func (c *noLinkCanvas) Link(Rect, Link) {
@@ -514,6 +542,9 @@ func (ctx *Context) Layout(label string, idx int, e Element, c Constraint) Resul
 	}
 	r := e.Layout(ctx, c)
 	ctx.leave(n)
+	if r.Node != nil && r.Node.Tag != nil {
+		r.Node.Tag.final = r.Status == Complete
+	}
 	if ctx.err != nil {
 		return Result{Status: NoFit}
 	}

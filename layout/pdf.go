@@ -202,10 +202,23 @@ type PDFTarget struct {
 	root   *onepdf.StructNode
 	nodes  map[*Tag]*onepdf.StructNode
 	opened []*onepdf.StructNode
+	ended  map[*onepdf.StructNode]bool
 	info   bool
 	prevBM int
 	bmLvl  int
 	dests  map[string]bool
+
+	// forms holds the drawings of page counts, one form for each distinct
+	// drawing, filled when the counts are known.
+	forms     map[string]*deferredForm
+	formOrder []*deferredForm
+}
+
+// deferredForm is a form reserved for a drawing that shows a page count.
+type deferredForm struct {
+	form  *onepdf.FormXObject
+	w, h  float64
+	paint func(cv Canvas, total int, sections []int)
 }
 
 // NewPDFTarget returns a target that draws on w. The options set the
@@ -302,15 +315,105 @@ func (t *PDFTarget) EndPage() error {
 	return t.err
 }
 
+// SetCounts implements [DeferredTarget]: it fills the forms that were reserved
+// for page counts, drawing each with the counts of the finished document. Call
+// it, or draw through [Document.Render], before Close and before finishing the
+// writer.
+func (t *PDFTarget) SetCounts(total int, sections []int) error {
+	for _, df := range t.formOrder {
+		fc, err := t.w.BeginReservedForm(df.form)
+		if err != nil {
+			t.fail(err)
+			continue
+		}
+		cv := &formCanvas{t: t, b: fc.ContentBuilder, h: df.h}
+		df.paint(cv, total, sections)
+		if _, err := fc.Commit(); err != nil {
+			t.fail(err)
+		}
+	}
+	t.forms, t.formOrder = nil, nil
+	return t.err
+}
+
+// formCanvas draws the text of a deferred drawing into a form: glyph runs and
+// the state around them are all a page count needs.
+type formCanvas struct {
+	CanvasBase
+	t *PDFTarget
+	b *onepdf.ContentBuilder
+	h float64
+}
+
+func (c *formCanvas) GlyphRun(r *GlyphRun) {
+	if len(r.Glyphs) == 0 || r.Size <= 0 || r.Font == nil {
+		return
+	}
+	f, err := c.t.font(r.Font)
+	if err != nil {
+		c.t.fail(err)
+		return
+	}
+	showGlyphRun(c.b, c.h, r, f)
+}
+
+func (c *formCanvas) Save()    { c.b.Save() }
+func (c *formCanvas) Restore() { c.b.Restore() }
+func (c *formCanvas) Concat(m Matrix) {
+	flip := Matrix{1, 0, 0, -1, 0, c.h}
+	n := flip.Mul(m).Mul(flip)
+	c.b.Transform(n.A, n.B, n.C, n.D, n.E, n.F)
+}
+
+// Deferred implements [DeferredCanvas]: the box shows a form that is filled
+// by [PDFTarget.SetCounts], shared by every box with the same key.
+func (c *pdfCanvas) Deferred(key string, r Rect, paint func(cv Canvas, total int, sections []int)) {
+	df := c.t.forms[key]
+	if df == nil {
+		form, err := c.t.w.ReserveForm(onepdf.Rect{Left: 0, Bottom: 0, Right: r.W, Top: r.H})
+		if err != nil {
+			c.t.fail(err)
+			return
+		}
+		df = &deferredForm{form: form, w: r.W, h: r.H, paint: paint}
+		if c.t.forms == nil {
+			c.t.forms = map[string]*deferredForm{}
+		}
+		c.t.forms[key] = df
+		c.t.formOrder = append(c.t.formOrder, df)
+	}
+	c.ensure()
+	c.p.Save()
+	c.p.Transform(1, 0, 0, 1, r.X, c.y(r.Y+r.H))
+	c.p.DrawForm(df.form)
+	c.p.Restore()
+}
+
+// endNode writes a finished structure element.
+func (t *PDFTarget) endNode(tag *Tag, n *onepdf.StructNode) {
+	if t.ended == nil {
+		t.ended = map[*onepdf.StructNode]bool{}
+	}
+	if t.ended[n] {
+		return
+	}
+	t.ended[n] = true
+	delete(t.nodes, tag)
+	t.fail(t.w.EndStructureElementFor(n))
+}
+
 // Close ends the structure elements still open. Call it after the last page
 // and before finishing the writer.
 func (t *PDFTarget) Close() error {
 	for _, n := range t.opened {
+		if t.ended[n] {
+			continue
+		}
 		if err := t.w.EndStructureElementFor(n); err != nil {
 			t.fail(err)
 		}
 	}
-	t.opened = nil
+	t.opened, t.ended = nil, nil
 	if t.root != nil {
 		t.fail(t.w.EndStructureElementFor(t.root))
 		t.root = nil
@@ -503,8 +606,14 @@ func (c *pdfCanvas) GlyphRun(r *GlyphRun) {
 		return
 	}
 	c.ensure()
+	showGlyphRun(c.p.ContentBuilder, c.h, r, f)
+}
+
+// showGlyphRun shows a run of glyphs on a content builder whose page is h
+// points high (the engine's coordinates have y down).
+func showGlyphRun(p *onepdf.ContentBuilder, h float64, r *GlyphRun, f onepdf.CreatedFont) {
 	if r.Font.Standard != "" {
-		c.standardRun(r, f)
+		standardRun(p, h, r, f)
 		return
 	}
 	// Cluster indexes are UTF-16 offsets into the text.
@@ -546,14 +655,14 @@ func (c *pdfCanvas) GlyphRun(r *GlyphRun) {
 		gl[i].Advance = float64(g.Advance) * k
 		pen += g.Advance
 	}
-	c.p.SetFont(f, r.Size)
-	c.p.SetFillRGB(unit(r.Color.R), unit(r.Color.G), unit(r.Color.B))
+	p.SetFont(f, r.Size)
+	p.SetFillRGB(unit(r.Color.R), unit(r.Color.G), unit(r.Color.B))
 	if r.Layer {
 		// A further colour layer repeats glyphs already shown; it adds no text.
-		c.p.BeginSpan(onepdf.SpanOptions{NoText: true})
-		defer c.p.EndMarkedContent()
+		p.BeginSpan(onepdf.SpanOptions{NoText: true})
+		defer p.EndMarkedContent()
 	}
-	c.p.ShowGlyphRun(r.Glyphs[0].X, c.y(r.Y), gl, r.Text)
+	p.ShowGlyphRun(r.Glyphs[0].X, (h - r.Y), gl, r.Text)
 }
 
 func unit(v uint8) float64 { return float64(v) / 255 }
@@ -830,8 +939,14 @@ func (c *pdfCanvas) EndTag() {
 		return
 	}
 	c.closeContent()
+	tag, node := c.tags[len(c.tags)-1], c.nodes[len(c.nodes)-1]
 	c.tags = c.tags[:len(c.tags)-1]
 	c.nodes = c.nodes[:len(c.nodes)-1]
+	if tag.final && node != nil {
+		// No later page has content of this element: write it now, so the
+		// writer does not hold the tree of the whole document.
+		c.t.endNode(tag, node)
+	}
 }
 
 // BeginArtifact implements [Canvas].
@@ -930,20 +1045,20 @@ func (c *pdfCanvas) Bookmark(title string, level int, x, y float64) {
 // so the text itself is shown, at the glyph positions of the layout: as one
 // string when the font's own widths agree with them, otherwise cluster by
 // cluster.
-func (c *pdfCanvas) standardRun(r *GlyphRun, f onepdf.CreatedFont) {
-	c.p.SetFont(f, r.Size)
-	c.p.SetFillRGB(unit(r.Color.R), unit(r.Color.G), unit(r.Color.B))
+func standardRun(p *onepdf.ContentBuilder, h float64, r *GlyphRun, f onepdf.CreatedFont) {
+	p.SetFont(f, r.Size)
+	p.SetFillRGB(unit(r.Color.R), unit(r.Color.G), unit(r.Color.B))
 	if r.Layer || r.Text == "" {
 		return
 	}
 	last := r.Glyphs[len(r.Glyphs)-1]
 	if math.Abs(f.MeasureText(r.Text, r.Size)-(last.X+last.Advance-r.Glyphs[0].X)) < 0.02 {
-		c.p.DrawText(r.Text, r.Glyphs[0].X, c.y(r.Y))
+		p.DrawText(r.Text, r.Glyphs[0].X, (h - r.Y))
 		return
 	}
 	for _, cl := range r.Clusters {
 		if cl.GlyphStart < len(r.Glyphs) && cl.TextStart <= cl.TextEnd && cl.TextEnd <= len(r.Text) {
-			c.p.DrawText(r.Text[cl.TextStart:cl.TextEnd], r.Glyphs[cl.GlyphStart].X, c.y(r.Y))
+			p.DrawText(r.Text[cl.TextStart:cl.TextEnd], r.Glyphs[cl.GlyphStart].X, (h - r.Y))
 		}
 	}
 }

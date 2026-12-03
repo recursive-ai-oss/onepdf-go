@@ -1,6 +1,9 @@
 package layout
 
-import "strconv"
+import (
+	"fmt"
+	"strconv"
+)
 
 // PageNumberKind says which number a page number shows.
 type PageNumberKind uint8
@@ -76,6 +79,13 @@ func numberGlyphs(f *FontFace, size float64, s string, x float64) ([]Glyph, floa
 	return gl, pen - x
 }
 
+// exactWidth reports whether a page number of the paragraph is drawn as wide
+// as its digits: in a paragraph of one line, for a number that is known when
+// the line is drawn.
+func (sp *Shaped) exactWidth(slot *PageNumberSlot) bool {
+	return sp.single && sp.ds != nil && (slot.Kind == CurrentPage || !sp.ds.deferred)
+}
+
 // drawNumber draws a page number of an inline slot in the room that starts
 // at x and is room wide, on the baseline y.
 func (sp *Shaped) drawNumber(c Canvas, it *item, st *TextStyle, slot *PageNumberSlot, x, y, room float64) {
@@ -83,23 +93,33 @@ func (sp *Shaped) drawNumber(c Canvas, it *item, st *TextStyle, slot *PageNumber
 	if d == nil {
 		return
 	}
-	s := slot.Kind.text(d)
-	gl, w := numberGlyphs(it.face, it.size, s, x)
-	if len(gl) == 0 {
-		return
-	}
-	run := &GlyphRun{Font: it.face, Size: it.size, Color: *st.Color, Y: y - it.raise, Raise: it.raise, Glyphs: gl, Text: s,
-		Clusters: []Cluster{{TextStart: 0, TextEnd: len(s), GlyphStart: 0, GlyphEnd: len(gl)}}}
-	if w > room+fitEps && room > 0 {
-		d.note("PageNumber", "page number %q is wider than its room of %d digits and is condensed", s, slot.reserved())
-		k := room / w
-		c.Save()
-		c.Concat(Matrix{A: k, D: 1, E: x * (1 - k)})
+	asc, desc := faceBox(it.face, it.size)
+	paint := func(c Canvas, d *DrawState, bx, by float64) {
+		s := slot.Kind.text(d)
+		gl, w := numberGlyphs(it.face, it.size, s, bx)
+		if len(gl) == 0 {
+			return
+		}
+		run := &GlyphRun{Font: it.face, Size: it.size, Color: *st.Color, Y: by + asc, Raise: it.raise, Glyphs: gl, Text: s,
+			Clusters: []Cluster{{TextStart: 0, TextEnd: len(s), GlyphStart: 0, GlyphEnd: len(gl)}}}
+		if w > room+fitEps && room > 0 {
+			d.note("PageNumber", "page number %q is wider than its room of %d digits and is condensed", s, slot.reserved())
+			k := room / w
+			c.Save()
+			c.Concat(Matrix{A: k, D: 1, E: bx * (1 - k)})
+			c.GlyphRun(run)
+			c.Restore()
+			return
+		}
 		c.GlyphRun(run)
-		c.Restore()
+	}
+	box := Rect{X: x, Y: y - it.raise - asc, W: room, H: asc + desc}
+	if slot.Kind.needsTotals() {
+		key := fmt.Sprintf("slot|%d|%g|%v|%g|%d|%d|%g", it.face.ID(), it.size, *st.Color, it.raise, slot.Kind, d.Page.Section, room)
+		d.draw(c, key, box, paint)
 		return
 	}
-	c.GlyphRun(run)
+	paint(c, d, box.X, box.Y)
 }
 
 // PageNumber is a page number as an element of its own. A current number is
@@ -161,7 +181,7 @@ func (p *PageNumber) Layout(ctx *Context, c Constraint) Result {
 	rtl := ctx.Direction() == RTL
 	path := ctx.pathString()
 	align := p.Align
-	node.Paint = func(cv Canvas, d *DrawState, x, y float64) {
+	paint := func(cv Canvas, d *DrawState, x, y float64) {
 		s := p.Kind.text(d)
 		sh, err := eng.Shape(mk(s))
 		if err != nil {
@@ -206,6 +226,11 @@ func (p *PageNumber) Layout(ctx *Context, c Constraint) Result {
 			off = 0
 		}
 		l.Draw(cv, x+bx+off, y, 0, 1)
+	}
+	node.Paint = paint
+	if p.Kind.needsTotals() {
+		key := fmt.Sprintf("pn|%p|%d|%g|%g", p, ctx.page.Section, w, h)
+		node.Paint = func(cv Canvas, d *DrawState, x, y float64) { d.draw(cv, key, Rect{X: x, Y: y, W: w, H: h}, paint) }
 	}
 	return Result{Status: Complete, W: w, H: h, Node: node}
 }

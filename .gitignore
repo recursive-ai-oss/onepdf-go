@@ -11,6 +11,8 @@
 !/internal/
 !/testdata/
 !/device/
+!/layout/
+!/go.sum
 !/sign/
 !/tools/
 !/THIRD-PARTY-NOTICES.md

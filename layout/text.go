@@ -1,0 +1,369 @@
+package layout
+
+import "sort"
+
+// TextBlock is the paragraph element: styled inline text that fills the width
+// it is offered and splits over pages between lines, by the widow and orphan
+// rules of [Options]. In tagged output it is a "P" unless it sits inside a
+// [Heading], a list marker or another element that owns its text.
+type TextBlock struct {
+	Paragraph Paragraph
+	// Role overrides the structure type ("P" by default).
+	Role string
+	// Alt is not used by text; Lang is the BCP 47 language of the tag when it
+	// differs from the surroundings.
+	Lang string
+	// Name labels the element in error paths.
+	Name string
+}
+
+// Text returns a text element of one unstyled span.
+func Text(s string) *TextBlock { return &TextBlock{Paragraph: NewParagraph(s)} }
+
+type textCache struct {
+	sp *Shaped
+	pl *ParagraphLayout
+}
+
+func (t *TextBlock) shaped(ctx *Context) (*Shaped, bool) {
+	if tc := ctx.texts[t]; tc != nil {
+		return tc.sp, true
+	}
+	p := t.Paragraph
+	if p.Direction == Auto && ctx.Direction() == RTL {
+		p.Direction = RTL
+	}
+	sp, err := ctx.Engine.Shape(&p)
+	if err != nil {
+		ctx.Fail(err)
+		return nil, false
+	}
+	for _, w := range sp.Warnings {
+		if len(ctx.warnings) < 64 && !containsStr(ctx.warnings, w) {
+			ctx.warnings = append(ctx.warnings, w)
+		}
+	}
+	ctx.texts[t] = &textCache{sp: sp}
+	return sp, true
+}
+
+// MinMax implements [MinMaxer].
+func (t *TextBlock) MinMax(ctx *Context) (float64, float64) {
+	sp, ok := t.shaped(ctx)
+	if !ok {
+		return 0, 0
+	}
+	return sp.MinContent(), sp.MaxContent()
+}
+
+// Layout implements [Element].
+func (t *TextBlock) Layout(ctx *Context, c Constraint) Result {
+	sp, ok := t.shaped(ctx)
+	if !ok {
+		return Result{Status: NoFit}
+	}
+	tc := ctx.texts[t]
+	if tc.pl == nil || tc.pl.Width != c.W {
+		tc.pl = sp.Layout(c.W)
+	}
+	return textPiece(ctx, c, t, sp, tc.pl, true)
+}
+
+func (t *TextBlock) name() string {
+	if t.Name != "" {
+		return t.Name
+	}
+	return "Text"
+}
+
+func (t *TextBlock) role() string {
+	if t.Role != "" {
+		return t.Role
+	}
+	return "P"
+}
+
+// textPiece places as many lines of pl as fit and builds the continuation.
+func textPiece(ctx *Context, c Constraint, t *TextBlock, sp *Shaped, pl *ParagraphLayout, firstPiece bool) Result {
+	n := len(pl.Lines)
+	var w float64
+	if finite(c.W) {
+		w = c.W
+	} else {
+		for i := range pl.Lines {
+			w = max(w, pl.Lines[i].X+pl.Lines[i].Width)
+		}
+	}
+	if n == 0 {
+		delete(ctx.texts, t)
+		return Result{Status: Complete, W: w}
+	}
+	k := n
+	if finite(c.H) && pl.Height > c.H+fitEps {
+		k = sort.Search(n, func(i int) bool { return pl.Lines[i].Top+pl.Lines[i].Height > c.H+fitEps })
+		o, wd := ctx.opts.orphans(), ctx.opts.widows()
+		if firstPiece {
+			if n < o+wd {
+				k = 0 // too short to split: all or nothing
+			}
+		}
+		if n-k < wd {
+			k = n - wd
+		}
+		if firstPiece && k < o {
+			k = 0
+		}
+		if k < 1 {
+			if !c.AtTop {
+				return Result{Status: NoFit}
+			}
+			// At the top of a page the rules cannot help: place what fits.
+			k = sort.Search(n, func(i int) bool { return pl.Lines[i].Top+pl.Lines[i].Height > c.H+fitEps })
+			if k < 1 {
+				ctx.Overflow(c, w, pl.Lines[0].Height)
+				return Result{Status: NoFit}
+			}
+		}
+	}
+	first, rest := pl, (*ParagraphLayout)(nil)
+	if k < n {
+		first, rest = pl.Split(k)
+	}
+	node := &Node{W: w, H: first.Height, Name: "Text", Tag: ctx.paraTag(t)}
+	node.Paint = func(cv Canvas, d *DrawState, x, y float64) { first.Draw(cv, x, y, 0, len(first.Lines)) }
+	if rest == nil {
+		delete(ctx.texts, t)
+		delete(ctx.tags, t)
+		return Result{Status: Complete, W: w, H: first.Height, Node: node}
+	}
+	return Result{Status: Partial, W: w, H: first.Height, Node: node, Next: &textCont{t: t, sp: sp, pl: rest}}
+}
+
+func (ctx *Context) paraTag(t *TextBlock) *Tag {
+	if ctx.noPara > 0 && t.Role == "" {
+		return nil
+	}
+	tag := ctx.tagFor(t, t.role())
+	if tag != nil && t.Lang != "" {
+		tag.Lang = t.Lang
+	}
+	return tag
+}
+
+// textCont is the rest of a paragraph after a page break.
+type textCont struct {
+	t  *TextBlock
+	sp *Shaped
+	pl *ParagraphLayout
+}
+
+func (tc *textCont) MinMax(ctx *Context) (float64, float64) { return tc.t.MinMax(ctx) }
+
+func (tc *textCont) Layout(ctx *Context, c Constraint) Result {
+	pl := tc.pl
+	if pl.Width != c.W && len(pl.Lines) > 0 {
+		// A different width: break the rest again from where it starts.
+		pl = tc.sp.layoutFrom(c.W, pl.Lines[0].Start)
+	}
+	return textPiece(ctx, c, tc.t, tc.sp, pl, false)
+}
+
+// Spacer is empty space of a fixed size. A width of 0 takes the width offered.
+type Spacer struct{ W, H float64 }
+
+// Layout implements [Element].
+func (s Spacer) Layout(ctx *Context, c Constraint) Result {
+	w := s.W
+	if w == 0 && finite(c.W) {
+		w = c.W
+	}
+	if finite(c.H) && s.H > c.H+fitEps {
+		if c.AtTop {
+			ctx.Overflow(c, w, s.H)
+		}
+		return Result{Status: NoFit}
+	}
+	return Result{Status: Complete, W: w, H: s.H}
+}
+
+// MinMax implements [MinMaxer].
+func (s Spacer) MinMax(*Context) (float64, float64) { return s.W, s.W }
+
+// PageBreak ends the page. At the top of a page it does nothing.
+type PageBreak struct{}
+
+// Layout implements [Element].
+func (PageBreak) Layout(ctx *Context, c Constraint) Result {
+	if c.AtTop {
+		return Result{Status: Complete}
+	}
+	return Result{Status: Break}
+}
+
+// KeepTogether moves its child to the next page rather than split it. A
+// child taller than a page splits anyway and a diagnostic is recorded.
+type KeepTogether struct{ Child Element }
+
+// Layout implements [Element].
+func (k KeepTogether) Layout(ctx *Context, c Constraint) Result {
+	r := ctx.Layout("KeepTogether", -1, k.Child, c)
+	if r.Status == Partial || r.Status == Break {
+		if !c.AtTop {
+			return Result{Status: NoFit}
+		}
+		ctx.Note("element taller than a page was split although it asks to be kept together")
+	}
+	return r
+}
+
+// MinMax implements [MinMaxer].
+func (k KeepTogether) MinMax(ctx *Context) (float64, float64) {
+	return ctx.minMax("KeepTogether", -1, k.Child)
+}
+func (k KeepTogether) keepWithNext() bool { return isKeepWithNext(k.Child) }
+
+// EnsureSpace starts a new page when less than Height remains, then lays out
+// the child.
+type EnsureSpace struct {
+	Height float64
+	Child  Element
+}
+
+// Layout implements [Element].
+func (e EnsureSpace) Layout(ctx *Context, c Constraint) Result {
+	if !c.AtTop && finite(c.H) && c.H+fitEps < e.Height {
+		return Result{Status: NoFit}
+	}
+	r := ctx.Layout("EnsureSpace", -1, e.Child, c)
+	return r
+}
+
+// MinMax implements [MinMaxer].
+func (e EnsureSpace) MinMax(ctx *Context) (float64, float64) {
+	return ctx.minMax("EnsureSpace", -1, e.Child)
+}
+func (e EnsureSpace) keepWithNext() bool { return isKeepWithNext(e.Child) }
+
+// KeepWithNext asks to be placed on the page of the next sibling: a
+// container places it only if it and the chain of keep-with-next siblings
+// after it, up to the first sibling without the flag, fit whole and that
+// sibling at least begins. At the top of a page the rule cannot help.
+type KeepWithNext struct{ Child Element }
+
+// Layout implements [Element].
+func (k KeepWithNext) Layout(ctx *Context, c Constraint) Result {
+	return ctx.Layout("KeepWithNext", -1, k.Child, c)
+}
+
+// MinMax implements [MinMaxer].
+func (k KeepWithNext) MinMax(ctx *Context) (float64, float64) {
+	return ctx.minMax("KeepWithNext", -1, k.Child)
+}
+func (k KeepWithNext) keepWithNext() bool { return true }
+
+// Heading tags its child as H1 to H6 and keeps it with the next sibling, so a
+// heading never ends a page. Text inside it is the heading's own content.
+type Heading struct {
+	Level int
+	Child Element
+
+	tag *Tag
+}
+
+// Layout implements [Element].
+func (h Heading) Layout(ctx *Context, c Constraint) Result {
+	lvl := clampInt(h.Level, 1, 6)
+	tag := h.tag
+	if tag == nil {
+		tag = ctx.newTag("H" + string(rune('0'+lvl)))
+	}
+	ctx.noPara++
+	r := ctx.Layout("Heading", -1, h.Child, c)
+	ctx.noPara--
+	if r.Node != nil {
+		r.Node = &Node{W: r.W, H: r.H, Tag: tag, Children: []*Node{r.Node}, Name: "Heading"}
+	}
+	if r.Next != nil {
+		r.Next = Heading{Level: h.Level, Child: r.Next, tag: tag}
+	}
+	return r
+}
+
+// MinMax implements [MinMaxer].
+func (h Heading) MinMax(ctx *Context) (float64, float64) { return ctx.minMax("Heading", -1, h.Child) }
+func (h Heading) keepWithNext() bool                     { return true }
+
+func clampInt(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+// Artifact marks its child's content as decoration: no structure, whatever it
+// holds.
+type Artifact struct {
+	Child Element
+	Kind  ArtifactKind
+}
+
+// Layout implements [Element].
+func (a Artifact) Layout(ctx *Context, c Constraint) Result {
+	r := ctx.Layout("Artifact", -1, a.Child, c)
+	if r.Node != nil {
+		r.Node = &Node{W: r.W, H: r.H, Artifact: true, ArtifactKind: a.Kind, Children: []*Node{r.Node}, Name: "Artifact"}
+	}
+	if r.Next != nil {
+		r.Next = Artifact{Child: r.Next, Kind: a.Kind}
+	}
+	return r
+}
+
+// MinMax implements [MinMaxer].
+func (a Artifact) MinMax(ctx *Context) (float64, float64) { return ctx.minMax("Artifact", -1, a.Child) }
+func (a Artifact) keepWithNext() bool                     { return isKeepWithNext(a.Child) }
+
+// Tagged wraps its child in a structure element of the given role, for
+// roles the engine does not derive itself ("Figure" with Alt, "Div", "Link").
+type Tagged struct {
+	Role, Alt, Lang string
+	Child           Element
+
+	tag *Tag
+}
+
+// Layout implements [Element].
+func (t Tagged) Layout(ctx *Context, c Constraint) Result {
+	tag := t.tag
+	if tag == nil {
+		if tag = ctx.newTag(t.Role); tag != nil {
+			tag.Alt, tag.Lang = t.Alt, t.Lang
+		}
+	}
+	ctx.noPara++
+	r := ctx.Layout("Tagged", -1, t.Child, c)
+	ctx.noPara--
+	if r.Node != nil && tag != nil {
+		r.Node = &Node{W: r.W, H: r.H, Tag: tag, Children: []*Node{r.Node}, Name: "Tagged"}
+	}
+	if r.Next != nil {
+		r.Next = Tagged{t.Role, t.Alt, t.Lang, r.Next, tag}
+	}
+	return r
+}
+
+// MinMax implements [MinMaxer].
+func (t Tagged) MinMax(ctx *Context) (float64, float64) { return ctx.minMax("Tagged", -1, t.Child) }
+func (t Tagged) keepWithNext() bool                     { return isKeepWithNext(t.Child) }
+
+func containsStr(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}

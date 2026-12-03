@@ -109,7 +109,13 @@ func (d *Document) uaPrepareXMP(o PDFUAOptions) error {
 	info := d.Info()
 	infoTitle := info.Title()
 	if x != nil && x.WellFormed && x.PDFUAPart == want && (want != 2 || x.PDFUARevision == 2024) && uaHasText(x.Title) {
-		return nil
+		if x.PDFAPart == 0 {
+			return nil
+		}
+		// A PDF/A file must also declare the pdfuaid schema (ISO 19005-2 6.6.2.3.1).
+		if p, err := ParseXMPPacket(x.Raw); err == nil && xmpDeclaresPDFUA(p) {
+			return nil
+		}
 	}
 	var pkt *XMPPacket
 	if x != nil && x.WellFormed {
@@ -130,6 +136,7 @@ func (d *Document) uaPrepareXMP(o PDFUAOptions) error {
 	} else {
 		pkt.Remove(XMPNSPDFUA, "rev")
 	}
+	pdfaDeclareUA(pkt)
 	return d.SetXMP(pkt.Bytes())
 }
 

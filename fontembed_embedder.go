@@ -362,7 +362,13 @@ func (e *FontEmbedder) write(h embedHost, at Ref) (Ref, error) {
 			return Ref{}, embedErr(EmbedUnsupportedProgram, nil, "%v", err)
 		}
 		prog = r.Data
-		cidToGID = make([]byte, 2*(gids[len(gids)-1]+1))
+		// The subsetter keeps components of composite glyphs too, and their
+		// numbers can lie above every glyph asked for.
+		top := gids[len(gids)-1]
+		for old := range r.GID {
+			top = max(top, old)
+		}
+		cidToGID = make([]byte, 2*(top+1))
 		for old, nw := range r.GID {
 			cidToGID[old*2], cidToGID[old*2+1] = byte(nw>>8), byte(nw)
 		}

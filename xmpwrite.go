@@ -52,10 +52,11 @@ type xmpProp struct {
 // XMPValue is the value of an XMP property: simple text, an ordered or unordered array of text, or a language
 // alternative.
 type XMPValue struct {
-	kind  xmpKind
-	text  string
-	items []string
-	langs []string // language tags of items, for a language alternative
+	kind    xmpKind
+	text    string
+	items   []string
+	langs   []string     // language tags of items, for a language alternative
+	structs [][]XMPField // the items of a bag of structures
 }
 
 type xmpKind uint8
@@ -65,6 +66,8 @@ const (
 	xmpSeq
 	xmpBag
 	xmpAlt
+	xmpStructs
+	xmpStructSeq
 )
 
 // XMPText is a simple property: <dc:format>application/pdf</dc:format>.
@@ -80,6 +83,23 @@ func XMPBag(items ...string) XMPValue { return XMPValue{kind: xmpBag, items: sli
 // is "x-default", which dc:title and dc:description should always carry (ISO 16684-1 8.2.2.4).
 func XMPLangAlt(lang, text string) XMPValue {
 	return XMPValue{kind: xmpAlt, items: []string{text}, langs: []string{lang}}
+}
+
+// XMPField is one field of a structure value: the property ns:Name with its value.
+type XMPField struct {
+	NS, Name string
+	Value    XMPValue
+}
+
+// XMPBagOfStructs is an unordered array whose items are structures (rdf:parseType="Resource"), each an ordered
+// list of fields, as the PDF/A extension schema container pdfaExtension:schemas is.
+func XMPBagOfStructs(items ...[]XMPField) XMPValue {
+	return XMPValue{kind: xmpStructs, structs: slices.Clone(items)}
+}
+
+// XMPSeqOfStructs is XMPBagOfStructs as an ordered array (rdf:Seq), as pdfaSchema:property is.
+func XMPSeqOfStructs(items ...[]XMPField) XMPValue {
+	return XMPValue{kind: xmpStructSeq, structs: slices.Clone(items)}
 }
 
 // With returns the alternative with one more item, in the language lang. It applies to a language alternative.
@@ -177,10 +197,30 @@ var xmpStandardPrefixes = []xmpPrefix{
 // Set gives the property ns:name the value v, replacing an existing one in place. The name is the local name
 // without a prefix.
 func (p *XMPPacket) Set(ns, name string, v XMPValue) {
+	p.put(&xmpProp{ns: ns, name: name, node: v.node(ns, name)})
+}
+
+// node builds the element form of the value, named ns:name.
+func (v XMPValue) node(ns, name string) *xnode {
 	n := &xnode{name: xml.Name{Space: ns, Local: name}}
 	switch v.kind {
 	case xmpText:
 		n.text.WriteString(v.text)
+	case xmpStructs, xmpStructSeq:
+		kind := "Bag"
+		if v.kind == xmpStructSeq {
+			kind = "Seq"
+		}
+		arr := &xnode{name: xml.Name{Space: nsRDF, Local: kind}}
+		for _, st := range v.structs {
+			li := &xnode{name: xml.Name{Space: nsRDF, Local: "li"}}
+			li.attrs = append(li.attrs, xml.Attr{Name: xml.Name{Space: nsRDF, Local: "parseType"}, Value: "Resource"})
+			for _, f := range st {
+				li.kids = append(li.kids, f.Value.node(f.NS, f.Name))
+			}
+			arr.kids = append(arr.kids, li)
+		}
+		n.kids = append(n.kids, arr)
 	default:
 		kind := "Seq"
 		switch v.kind {
@@ -204,7 +244,7 @@ func (p *XMPPacket) Set(ns, name string, v XMPValue) {
 		}
 		n.kids = append(n.kids, arr)
 	}
-	p.put(&xmpProp{ns: ns, name: name, node: n})
+	return n
 }
 
 // Remove deletes the property ns:name and reports whether it was there.

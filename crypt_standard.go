@@ -8,6 +8,7 @@ import (
 	"crypto/sha512"
 	"encoding/binary"
 	"fmt"
+	"sync"
 	"unicode/utf8"
 
 	"recursiveai.org/go/onepdf/internal/rc4"
@@ -52,6 +53,9 @@ type standardHandler struct {
 	eff       cryptMethod
 	cfs       map[string]cryptMethod
 	encObjNum int
+
+	dmu     sync.Mutex
+	damaged map[int]bool // objects with a string or stream whose AES data was damaged (a conformance save refuses them)
 }
 
 func newStandardHandler(d *Document) (*standardHandler, error) {
@@ -509,7 +513,16 @@ func (h *standardHandler) decrypt(m cryptMethod, num, gen int, data []byte) []by
 		rc4.New(h.objectKey(num, gen, m)).XORKeyStream(out, data)
 		return out
 	case cmAES128, cmAES256:
-		return aesCBCDecrypt(h.objectKey(num, gen, m), data)
+		out, ok := aesCBCDecryptOK(h.objectKey(num, gen, m), data)
+		if !ok && len(data) > 0 {
+			h.dmu.Lock()
+			if h.damaged == nil {
+				h.damaged = map[int]bool{}
+			}
+			h.damaged[num] = true
+			h.dmu.Unlock()
+		}
+		return out
 	}
 	return data
 }
@@ -518,30 +531,38 @@ func (h *standardHandler) decrypt(m cryptMethod, num, gen int, data []byte) []by
 // PKCS#5 padding (ISO 32000-2 7.6.3). Damaged data is decrypted as far as it
 // goes: a partial last block is dropped, and bad padding is left in place.
 func aesCBCDecrypt(key, data []byte) []byte {
+	out, _ := aesCBCDecryptOK(key, data)
+	return out
+}
+
+// aesCBCDecryptOK is aesCBCDecrypt that also says whether the data was whole: an IV, whole blocks and valid padding.
+func aesCBCDecryptOK(key, data []byte) ([]byte, bool) {
 	if len(data) < 32 {
-		return nil
+		return nil, false
 	}
+	whole := (len(data)-16)%16 == 0
 	ct := data[16:]
 	ct = ct[:len(ct)/16*16]
 	blk, err := aes.NewCipher(key)
 	if err != nil {
-		return data
+		return data, false
 	}
 	out := make([]byte, len(ct))
 	cipher.NewCBCDecrypter(blk, data[:16]).CryptBlocks(out, ct)
+	padOK := false
 	if n := int(out[len(out)-1]); n >= 1 && n <= 16 && n <= len(out) {
-		ok := true
+		padOK = true
 		for _, b := range out[len(out)-n:] {
 			if int(b) != n {
-				ok = false
+				padOK = false
 				break
 			}
 		}
-		if ok {
+		if padOK {
 			out = out[:len(out)-n]
 		}
 	}
-	return out
+	return out, whole && padOK
 }
 
 func (h *standardHandler) decryptString(num, gen int, s String) String {
@@ -655,4 +676,16 @@ func (h *standardHandler) decryptStream(num, gen int, dict *Dict, raw []byte) []
 		return raw
 	}
 	return h.decrypt(m, num, gen, raw)
+}
+
+// cryptDamaged reports whether a string or stream of object num was damaged by decryption: no IV, a partial
+// block or bad padding. It is only known for objects read so far.
+func (d *Document) cryptDamaged(num int) bool {
+	h, ok := d.sec.(*standardHandler)
+	if !ok || h == nil {
+		return false
+	}
+	h.dmu.Lock()
+	defer h.dmu.Unlock()
+	return h.damaged[num]
 }

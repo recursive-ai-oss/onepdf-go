@@ -1,6 +1,7 @@
 package onepdf
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -29,6 +30,16 @@ type ImageRequest struct {
 	// MaxPixels is the most pixels the image may have (0 means no limit). A
 	// decoder should refuse a larger image before allocating it.
 	MaxPixels int64
+	// TargetWidth and TargetHeight, when positive, are the size in pixels the
+	// image will be drawn at: a hint that lets a decoder that can (DCT with
+	// scaled decoding, JPX with fewer resolution levels, JBIG2 by
+	// subsampling) return a smaller image and save work. A decoder may ignore
+	// them and return the full size; if it reduces, it should stay at least as
+	// large as the target. onepdf uses the width and height of the
+	// DecodedImage it gets, and masks and the device fit it to the image
+	// rectangle either way. Both are 0 when the caller did not say, and a
+	// decoder then decodes at full size.
+	TargetWidth, TargetHeight int
 }
 
 // DecodedImage is what a decoder returns: raw samples, with no PDF semantics
@@ -55,6 +66,13 @@ type DecodedImage struct {
 	// marker (0, 1 or 2) when HasAdobe is set. It is reported, not applied.
 	AdobeTransform int
 	HasAdobe       bool
+	// Space is the colour space the codestream itself declares, for a decoder
+	// that knows one: a JPEG 2000 colour specification box (ISO/IEC 15444-1
+	// I.5.3.3), built with [JPXImageSpace], or any ImageSpace whose
+	// Components equals Components above. It is used only when the image
+	// dictionary has no /ColorSpace, as ISO 32000-2 8.9.5.3 says; with one,
+	// the dictionary wins. Nil means the device space with Components channels.
+	Space *ImageSpace
 }
 
 // ImageDecoder decodes one image codec's data into raw samples. An
@@ -63,6 +81,15 @@ type DecodedImage struct {
 // diagnostic; a panic is recovered and treated the same way.
 type ImageDecoder interface {
 	DecodeImage(req *ImageRequest) (*DecodedImage, error)
+}
+
+// ContextImageDecoder is an optional extension of [ImageDecoder]: a decoder
+// that implements it is called through DecodeImageContext, so it can stop
+// early when ctx is done and return ctx.Err(). A decoder written without it
+// is still called through DecodeImage, after a check of the context.
+type ContextImageDecoder interface {
+	ImageDecoder
+	DecodeImageContext(ctx context.Context, req *ImageRequest) (*DecodedImage, error)
 }
 
 // ImageDecoderFunc adapts a function to ImageDecoder.
@@ -166,12 +193,60 @@ func (s *Stream) decoders() *ImageDecoders {
 	return DefaultImageDecoders
 }
 
-// runDecoder calls d, turning a panic in foreign code into an error.
-func runDecoder(d ImageDecoder, req *ImageRequest) (out *DecodedImage, err error) {
+// runDecoder calls d, turning a panic in foreign code into an error. A decoder
+// that takes a context gets ctx; one that does not is called after a check of ctx.
+func runDecoder(ctx context.Context, d ImageDecoder, req *ImageRequest) (out *DecodedImage, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			out, err = nil, fmt.Errorf("image decoder panicked: %v", r)
 		}
 	}()
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if cd, ok := d.(ContextImageDecoder); ok {
+			return cd.DecodeImageContext(ctx, req)
+		}
+	}
 	return d.DecodeImage(req)
+}
+
+// JPXImageSpace builds the ImageSpace for a JPEG 2000 colour specification
+// box (ISO/IEC 15444-1 I.5.3.3), for a decoder to report in DecodedImage.Space.
+// method is the METH field: 1 for an enumerated colour space, 2 for a
+// restricted ICC profile. For method 1, enumCS is EnumCS: 16 (sRGB) gives
+// DeviceRGB, 17 (greyscale) DeviceGray and 12 (CMYK) DeviceCMYK; other
+// values, sYCC (18) included, give ok false, so a decoder converts sYCC to
+// RGB itself and reports 16. For method 2, profile is the ICC profile and
+// components its channel count (1, 3 or 4); a profile that does not fit
+// components is refused. components is the number of colour channels the
+// decoder returns. When ok is false the decoder leaves Space nil.
+func JPXImageSpace(method int, enumCS uint32, profile []byte, components int) (sp ImageSpace, ok bool) {
+	switch method {
+	case 1:
+		switch enumCS {
+		case 16:
+			sp, ok = DeviceImageSpace(3)
+		case 17:
+			sp, ok = DeviceImageSpace(1)
+		case 12:
+			sp, ok = DeviceImageSpace(4)
+		}
+		if !ok || sp.Components != components {
+			return ImageSpace{}, false
+		}
+		sp.Object = Name(sp.Family)
+		return sp, true
+	case 2:
+		if (components != 1 && components != 3 && components != 4) || !iccValid(profile, components) {
+			return ImageSpace{}, false
+		}
+		dict := NewDict()
+		dict.Set("N", Int(components))
+		sp = deviceSpace("ICCBased", components)
+		sp.Object = NewArray(Name("ICCBased"), NewStream(dict, profile))
+		return sp, true
+	}
+	return ImageSpace{}, false
 }

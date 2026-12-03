@@ -24,6 +24,9 @@ var (
 	// ErrNotEditable means the call would change a document that was not opened with WithEditing, or an object
 	// that belongs to an earlier revision, or the call is one the document's state forbids.
 	ErrNotEditable = errors.New("onepdf: the document or object cannot be edited")
+	// ErrNoFontProvider means a call needed substitute fonts and no font provider is set, on the document or
+	// registered. The substitute faces are in the nested fonts module.
+	ErrNoFontProvider = errors.New("onepdf: no font provider")
 	// ErrUnsupported means the request names something this library does not do, such as a stream filter it cannot decode.
 	ErrUnsupported = errors.New("onepdf: unsupported")
 )

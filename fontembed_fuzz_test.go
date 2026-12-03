@@ -2,6 +2,7 @@ package onepdf
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"testing"
 )
@@ -89,5 +90,38 @@ func FuzzEmbedFontProgram(f *testing.F) {
 			t.Fatal("font dictionary lost")
 		}
 		_, _ = doc.EmbedFontProgram(obj, ff, WithSubsetting(subset), WithCodes(65, int(code%256)), WithIgnoreEmbeddingRestrictions())
+	})
+}
+
+// Finish on a damaged program shows several glyphs, with and without
+// subsetting: an error matching ErrFontEmbed or a font, never a panic.
+func FuzzFontEmbedderFinish(f *testing.F) {
+	for _, n := range []string{"kit-text.ttf", "kit-text.otf", "kit-text.cff", "kit-text.ttc", "kit-symbolic.ttf"} {
+		b, err := os.ReadFile("testdata/embed/" + n)
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(b, uint8(0), true, []byte{0, 68, 0, 5, 0, 1, 0, 69})
+		f.Add(b, uint8(1), false, []byte{0, 3})
+	}
+	f.Fuzz(func(t *testing.T, data []byte, face uint8, subset bool, gids []byte) {
+		ff, err := OpenFontFile(data, int(face%3))
+		if err != nil {
+			return
+		}
+		e, err := NewFontEmbedder(ff, WithSubsetting(subset), WithIgnoreEmbeddingRestrictions())
+		if err != nil {
+			return
+		}
+		for i := 0; i+1 < len(gids) && i < 64; i += 2 {
+			_ = e.Use(int(gids[i])<<8|int(gids[i+1]), "x")
+		}
+		doc, err := New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.Finish(doc); err != nil && !errors.Is(err, ErrFontEmbed) {
+			t.Fatalf("Finish: %v is not a font embed error", err)
+		}
 	})
 }

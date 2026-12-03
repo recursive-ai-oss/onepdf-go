@@ -37,7 +37,8 @@ type Document struct {
 	ed  *editState      // nil unless the document was opened with WithEditing
 
 	mu         sync.Mutex
-	cache      objCache // loaded objects, object streams and decoded stream data, within the cache budget
+	cache      objCache     // loaded objects, object streams and decoded stream data, within the cache budget
+	latinNames map[int]bool // objects that held a name read as Latin-1 (guarded by mu)
 	diags      []Diagnostic
 	version    string
 	verOnce    sync.Once

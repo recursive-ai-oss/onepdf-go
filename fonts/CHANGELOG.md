@@ -4,6 +4,12 @@ All notable changes to this module are documented in this file. The format is ba
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this module adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1]
+
+### Fixed
+- The module now requires `recursiveai.org/go/onepdf` v1.0.0, so `go get recursiveai.org/go/onepdf/fonts` works on its own;
+  1.0.0 named a version of onepdf that does not exist and resolved only when onepdf v1.0.0 was required beside it.
+
 ## [1.0.0]
 
 First release of `recursiveai.org/go/onepdf/fonts`, the substitute fonts for onepdf.

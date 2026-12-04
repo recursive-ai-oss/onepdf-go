@@ -177,7 +177,27 @@ is compared with C#. Neither competitor extracts the CJK file (ledongthuc fails,
 AES-256 file. C# is the floor for words and the parallel row; its words time varied between 186 and 237 ms across runs on the same
 machine, so that ratio is the least stable one here.
 
-<!-- layout rows -->
+### Layout
+
+The same documents laid out by onepdf's layout engine and by go-pdf/fpdf, signintech/gopdf and johnfercher/maroto: an invoice, a
+50-page report (tables, headers, footers), a 10,000-row table, a 500-page justified book, and 32 invoices at once. Every engine
+embeds the same font, Liberation Sans Regular, in regular weight only, and each render parses and embeds it. Only onepdf shapes
+text (ligatures, kerning, bidirectional and complex scripts) and writes a tagged structure tree; the others place glyphs by
+advance width and write an untagged file. The onepdf column is the default, tagged output; the last column is the same layout
+with tagging switched off, shown for information.
+
+| Row | onepdf (tagged) | fastest competitor | onepdf / competitor | allocs (onepdf / competitor) | onepdf, untagged |
+|---|---:|---|---:|---:|---:|
+| Invoice, 1 page | 1.40 ms | gopdf 2.25 ms | 0.62 | 4,328 / 7,783 | 1.14 ms |
+| Report, 50 pages | 21.44 ms | fpdf 21.24 ms | **1.01** | 122,722 / 193,766 | 17.16 ms |
+| Table, 10,000 rows | 65.87 ms | fpdf 73.64 ms | 0.89 | 539,893 / 654,848 | 44.65 ms |
+| Book, 500 pages | 76.49 ms | maroto 157.35 ms | 0.49 | 168,950 / 2,585,709 | 73.27 ms |
+| 32 invoices at once | 11.92 ms | gopdf 16.06 ms | 0.74 | 138,804 / 249,349 | 9.84 ms |
+
+The report and the table are close to fpdf, so those two rows were run a second time in the same session: the report took
+23.30 ms against fpdf's 20.86 ms (1.12) and the table 67.83 ms against 63.26 ms (1.07). With tagging on, onepdf is level with fpdf to 12% behind on the report and between 11% ahead and 7% behind on the table, so
+those two rows are a tie within the noise of this machine; untagged it is ahead of fpdf on both (report 0.81 to 0.83, table 0.61
+to 0.71). Tagging writes the structure tree, marked-content sequences and a parent tree, which is where the difference goes.
 
 **Method.** AMD Ryzen 9 7950X3D (16 cores, 32 threads), Linux, Go 1.26.8, .NET 10, an otherwise idle machine (load average
 at most 2.3 during the runs), `GOMAXPROCS=8`, `-benchtime=1s -count=6`, reporting medians. The C# library runs on the same

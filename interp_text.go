@@ -2,6 +2,7 @@ package onepdf
 
 import (
 	"math"
+	"sync"
 
 	"recursiveai.org/go/onepdf/device"
 )
@@ -161,7 +162,7 @@ func (in *interp) showString(s *stream, b []byte) {
 	} else {
 		run = &in.runBuf
 		if cap(in.glyphBuf) < len(b) {
-			in.glyphBuf = make([]device.Glyph, 0, len(b))
+			in.glyphBuf = interpGlyphBuffer(in.glyphBuf, len(b))
 		}
 		buf = in.glyphBuf[:0]
 	}
@@ -267,4 +268,31 @@ func (in *interp) type3Glyphs(s *stream, fe *fontEntry, run *device.GlyphRun) {
 		delete(in.active, proc)
 	}
 	in.gs = saved
+}
+
+// interpGlyphPool keeps glyph buffers between pages, so a document read page
+// after page does not grow a new one for every page.
+var interpGlyphPool sync.Pool
+
+// interpGlyphBuffer returns a buffer with room for n glyphs, taking the pooled
+// one when it is large enough and handing the too-small old one back.
+func interpGlyphBuffer(old []device.Glyph, n int) []device.Glyph {
+	if cap(old) > 0 {
+		interpGlyphPool.Put(&old)
+	}
+	if p, ok := interpGlyphPool.Get().(*[]device.Glyph); ok && cap(*p) >= n {
+		return (*p)[:0]
+	}
+	// Grow in steps so a page of short strings settles after a few runs.
+	return make([]device.Glyph, 0, max(n, 512))
+}
+
+// releaseGlyphBuffer returns the page's glyph buffer to the pool.
+func (in *interp) releaseGlyphBuffer() {
+	if c := cap(in.glyphBuf); c > 0 && c <= 1<<16 {
+		clear(in.glyphBuf[:c])
+		b := in.glyphBuf[:0]
+		in.glyphBuf = nil
+		interpGlyphPool.Put(&b)
+	}
 }

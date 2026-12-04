@@ -181,10 +181,16 @@ func textRectFrom(b [4]float64) device.Rect {
 func blockFrom(b *textlayout.Block) Block {
 	out := Block{Role: Role(b.Role), Table: b.Table, Bounds: textRectFrom(b.Bounds)}
 	out.Lines = make([]Line, len(b.Lines))
+	// One array holds every word of the block; each line takes its own span.
+	n := 0
+	for i := range b.Lines {
+		n += len(b.Lines[i].Words)
+	}
+	words := make([]Word, n)
 	for i := range b.Lines {
 		l := &b.Lines[i]
 		tl := Line{RTL: l.RTL, Vertical: l.Vertical, Bounds: textRectFrom(l.Bounds), CellStarts: l.Cells, text: l.Text()}
-		tl.Words = make([]Word, len(l.Words))
+		tl.Words, words = words[:len(l.Words):len(l.Words)], words[len(l.Words):]
 		for j := range l.Words {
 			w := &l.Words[j]
 			tl.Words[j] = Word{Text: w.Text, Bounds: textRectFrom(w.Bounds), Visible: w.Visible, Glyphs: w.Glyphs}

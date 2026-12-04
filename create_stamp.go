@@ -119,6 +119,9 @@ func (d *Document) AddTextStamp(text string, font CreatedFont, size float64, opt
 // AddTextStampContext is AddTextStamp that stops with ctx.Err() when ctx is
 // done, between pages. Pages stamped before then keep the stamp.
 func (d *Document) AddTextStampContext(ctx context.Context, text string, font CreatedFont, size float64, opts ...StampOption) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	o := newStampConfig(opts)
 	pages := o.pages
 	if err := d.editCheck(d.newest); err != nil {
@@ -165,6 +168,9 @@ func (d *Document) AddImageStamp(img *CreatedImage, width, height float64, opts 
 // AddImageStampContext is AddImageStamp that stops with ctx.Err() when ctx is
 // done, between pages. Pages stamped before then keep the stamp.
 func (d *Document) AddImageStampContext(ctx context.Context, img *CreatedImage, width, height float64, opts ...StampOption) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	o := newStampConfig(opts)
 	pages := o.pages
 	if err := d.editCheck(d.newest); err != nil {

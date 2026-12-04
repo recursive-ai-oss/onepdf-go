@@ -189,6 +189,9 @@ func (d *Document) Save(w io.Writer, opts ...SaveOption) error {
 
 // SaveContext is Save with cancellation, checked between objects.
 func (d *Document) SaveContext(ctx context.Context, w io.Writer, opts ...SaveOption) (err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	defer recoverSave(&err)
 	cfg := newSaveConfig(opts)
 	if err := d.conformanceBeforeSave(ctx, &cfg); err != nil {
@@ -210,6 +213,9 @@ func (d *Document) SaveFile(path string, opts ...SaveOption) error {
 // SaveFileContext is SaveFile that stops with ctx.Err() when ctx is done, as SaveContext does;
 // the partial file is removed.
 func (d *Document) SaveFileContext(ctx context.Context, path string, opts ...SaveOption) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	f, err := os.Create(path)
 	if err != nil {
 		return err

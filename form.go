@@ -333,11 +333,19 @@ func (fl *Field) Kind() FieldKind { return fl.kind }
 // Flags returns the field flags (/Ff, inherited) as written.
 func (fl *Field) Flags() int64 { return fl.flags }
 
-// IsReadOnly, IsRequired, IsMultiline, IsPassword and IsMultiSelect test the matching flag bit.
-func (fl *Field) IsReadOnly() bool    { return fl.flags&FieldReadOnly != 0 }
-func (fl *Field) IsRequired() bool    { return fl.flags&FieldRequired != 0 }
-func (fl *Field) IsMultiline() bool   { return fl.flags&FieldMultiline != 0 }
-func (fl *Field) IsPassword() bool    { return fl.flags&FieldPassword != 0 }
+// IsReadOnly reports whether the FieldReadOnly flag bit is set.
+func (fl *Field) IsReadOnly() bool { return fl.flags&FieldReadOnly != 0 }
+
+// IsRequired reports whether the FieldRequired flag bit is set.
+func (fl *Field) IsRequired() bool { return fl.flags&FieldRequired != 0 }
+
+// IsMultiline reports whether the FieldMultiline flag bit is set.
+func (fl *Field) IsMultiline() bool { return fl.flags&FieldMultiline != 0 }
+
+// IsPassword reports whether the FieldPassword flag bit is set.
+func (fl *Field) IsPassword() bool { return fl.flags&FieldPassword != 0 }
+
+// IsMultiSelect reports whether the FieldMultiSelect flag bit is set.
 func (fl *Field) IsMultiSelect() bool { return fl.flags&FieldMultiSelect != 0 }
 
 // IsSigned reports whether a signature field holds a signature (its /V is a dictionary).

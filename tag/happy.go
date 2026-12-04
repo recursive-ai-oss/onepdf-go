@@ -248,6 +248,9 @@ func Tag(doc *onepdf.Document, pages []*text.PageText, role func(BlockInfo) Bloc
 
 // TagContext is Tag with cancellation.
 func TagContext(ctx context.Context, doc *onepdf.Document, pages []*text.PageText, role func(BlockInfo) BlockRole, opts ...Option) (*Result, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	plan, err := PlanBlocksContext(ctx, doc, pages, role, opts...)
 	if err != nil {
 		return nil, err
@@ -290,6 +293,9 @@ func PlanBlocks(doc *onepdf.Document, pages []*text.PageText, role func(BlockInf
 // PlanTagsContext is PlanTags that stops when ctx is done, between pages, and
 // returns ctx's error and no plan.
 func PlanBlocksContext(ctx context.Context, doc *onepdf.Document, pages []*text.PageText, role func(BlockInfo) BlockRole, opts ...Option) (*Plan, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	cfg := newTagCfg(opts)
 	if role == nil {
 		return nil, argErr("a role function is required")

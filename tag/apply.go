@@ -36,6 +36,9 @@ func Apply(doc *onepdf.Document, plan *Plan) (*Result, error) {
 // tree or a tagged page would pass a limit, onepdf.ErrNotEditable for a read-only document
 // or a plan applied before, and onepdf.ErrArgument for a plan made for another document.
 func ApplyContext(ctx context.Context, doc *onepdf.Document, plan *Plan) (*Result, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if doc == nil || !doc.Editable() {
 		return nil, editErr("the document was not opened with WithEditing")
 	}

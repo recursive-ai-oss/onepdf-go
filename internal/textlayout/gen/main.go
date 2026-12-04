@@ -2,7 +2,12 @@
 // classes and paired brackets (UAX #9) and the full decompositions of the
 // presentation-form blocks.
 //
-// Usage: go run . <dir holding DerivedBidiClass.txt BidiBrackets.txt UnicodeData.txt> <output dir>
+// Usage, from this directory:
+//
+//	go run . <dir holding DerivedBidiClass.txt BidiBrackets.txt UnicodeData.txt> ..
+//
+// The three files come from https://www.unicode.org/Public/17.0.0/ucd/ (DerivedBidiClass.txt is in its extracted/
+// directory). A fresh run writes bidi_data.go and fold_data.go into the output directory byte for byte as checked in.
 package main
 
 import (

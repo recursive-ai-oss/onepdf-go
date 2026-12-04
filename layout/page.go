@@ -431,6 +431,9 @@ func (d *Document) Render(t Target) ([]Diagnostic, error) {
 // and every few elements within a page, returning an error that wraps
 // ctx.Err(). Nothing is drawn for the page being laid out.
 func (d *Document) RenderContext(ctx context.Context, t Target) ([]Diagnostic, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	run := d.Begin()
 	run.ctx.done = ctx
 	var pending []*Page

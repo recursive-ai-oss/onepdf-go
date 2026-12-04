@@ -42,6 +42,7 @@ type PasswordError struct {
 	Required bool
 }
 
+// Error says whether a password was needed or the one given was wrong.
 func (e *PasswordError) Error() string {
 	if e.Required {
 		return "onepdf: the document needs a password"

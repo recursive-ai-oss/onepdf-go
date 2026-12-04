@@ -3,6 +3,7 @@ package layout
 import (
 	"fmt"
 	"math"
+	"recursiveai.org/go/onepdf/device"
 )
 
 // ShowOnce shows its child the first time it is laid out in a place that
@@ -142,7 +143,7 @@ type Unconstrained struct {
 
 // Layout implements [Element].
 func (u Unconstrained) Layout(ctx *Context, c Constraint) Result {
-	r := ctx.Layout("Unconstrained", -1, u.Child, Constraint{W: Inf, H: Inf, AtTop: true})
+	r := ctx.Layout("Unconstrained", -1, u.Child, Constraint{W: inf, H: inf, AtTop: true})
 	if r.Status == NoFit {
 		return r
 	}
@@ -205,7 +206,7 @@ func (s ScaleToFit) Layout(ctx *Context, c Constraint) Result {
 		ctx.Fail(fmt.Errorf("%w: ScaleToFit minimum scale %g", ErrInvalid, s.MinScale))
 		return Result{Status: NoFit}
 	}
-	natural := ctx.Layout("ScaleToFit", -1, s.Child, Constraint{W: c.W, H: Inf, AtTop: true})
+	natural := ctx.Layout("ScaleToFit", -1, s.Child, Constraint{W: c.W, H: inf, AtTop: true})
 	if natural.Status == NoFit {
 		return natural
 	}
@@ -225,7 +226,7 @@ func (s ScaleToFit) Layout(ctx *Context, c Constraint) Result {
 		return r.Status == Complete && (!finite(c.W) || float64(r.W*sc) <= c.W+fitEps) && (!finite(c.H) || float64(r.H*sc) <= c.H+fitEps)
 	}
 	try := func(sc float64) (Result, bool) {
-		r := ctx.Layout("ScaleToFit", -1, s.Child, Constraint{W: c.W / sc, H: Inf, AtTop: true})
+		r := ctx.Layout("ScaleToFit", -1, s.Child, Constraint{W: c.W / sc, H: inf, AtTop: true})
 		return r, ctx.Err() == nil && fits(r, sc)
 	}
 	var best Result
@@ -262,7 +263,7 @@ func (s ScaleToFit) Layout(ctx *Context, c Constraint) Result {
 		}
 		return Result{Status: NoFit}
 	}
-	m := Matrix{A: bestScale, D: bestScale}
+	m := device.Matrix{A: bestScale, D: bestScale}
 	node := &Node{W: best.W, H: best.H, Transform: &m, Name: "ScaleToFit"}
 	if best.Node != nil {
 		node.Children = []*Node{best.Node}

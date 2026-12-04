@@ -48,7 +48,7 @@ func TestPageNumberReservedBox(t *testing.T) {
 	ctx := newCtx(t, monoFonts(t))
 	ctx.page = PageInfo{Number: 1}
 	for digits, want := range map[int]float64{0: 24, 1: 6, 3: 18} {
-		r := (&PageNumber{Kind: DocumentPages, ReservedDigits: digits, Style: monoStyle(10)}).Layout(ctx, Constraint{W: Inf, H: Inf})
+		r := (&PageNumber{Kind: DocumentPages, ReservedDigits: digits, Style: monoStyle(10)}).Layout(ctx, Constraint{W: inf, H: inf})
 		if r.W != want {
 			t.Errorf("%d reserved digits: width %g, want %g", digits, r.W, want)
 		}
@@ -70,7 +70,7 @@ type deferCanvas struct {
 	t *deferTarget
 }
 
-func (c *deferCanvas) Deferred(key string, r Rect, paint func(cv Canvas, total int, sections []int)) {
+func (c *deferCanvas) Deferred(key string, r Frame, paint func(cv Canvas, total int, sections []int)) {
 	c.t.deferred++
 	rec := &recorder{}
 	paint(rec, 7, []int{5})
@@ -175,7 +175,7 @@ func TestDynamicTextIsOneLine(t *testing.T) {
 	}
 	// In a slot with no width the sample sizes the line.
 	ctx := newCtx(t, monoFonts(t))
-	r := DynamicText{Make: func(PageInfo) string { return "wider than the sample" }, Sample: "0000", Style: monoStyle(10)}.Layout(ctx, Constraint{W: Inf, H: Inf})
+	r := DynamicText{Make: func(PageInfo) string { return "wider than the sample" }, Sample: "0000", Style: monoStyle(10)}.Layout(ctx, Constraint{W: inf, H: inf})
 	if r.W != 24 {
 		t.Errorf("width %g, want 24 (the sample)", r.W)
 	}
@@ -234,7 +234,7 @@ func TestFontsProviderAnswersOnce(t *testing.T) {
 }
 
 func TestInlinePictureAltIsText(t *testing.T) {
-	obj := &InlineObject{Width: 8, Height: 8, Alt: "Company logo", AltAsText: true, Paint: func(Canvas, Rect) {}}
+	obj := &InlineObject{Width: 8, Height: 8, Alt: "Company logo", AltAsText: true, Paint: func(Canvas, Frame) {}}
 	d := footerDoc(t, &TextBlock{Paragraph: Paragraph{Spans: []Span{{Text: "AB"}, {Inline: obj}}}})
 	tg := renderDoc(t, d)
 	found := false

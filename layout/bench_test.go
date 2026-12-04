@@ -31,7 +31,7 @@ func bookDoc(b testing.TB) (*Document, int) {
 }
 
 func countPages(b testing.TB, d *Document) int {
-	run := d.Start()
+	run := d.Begin()
 	n := 0
 	for _, err := range run.Pages() {
 		if err != nil {

@@ -1,6 +1,10 @@
 package layout
 
-import "fmt"
+import (
+	"fmt"
+	"recursiveai.org/go/onepdf/device"
+	"recursiveai.org/go/onepdf/tag"
+)
 
 // oneLine is a single line of text drawn into a box whose width is set by the
 // slot, not by the text: page number text and dynamic text. The text may be
@@ -34,7 +38,7 @@ func (ctx *Context) oneLine(o oneLine, c Constraint) Result {
 		ctx.Fail(err)
 		return Result{Status: NoFit}
 	}
-	h := sp.Layout(Inf).Height
+	h := sp.Layout(inf).Height
 	w := c.W
 	if !finite(w) {
 		w = sp.MaxContent()
@@ -46,7 +50,7 @@ func (ctx *Context) oneLine(o oneLine, c Constraint) Result {
 		return Result{Status: NoFit}
 	}
 	node := &Node{W: w, H: h, Name: o.name}
-	if tag := ctx.newTag("P"); tag != nil && ctx.noPara == 0 {
+	if tag := ctx.newTag(tag.P); tag != nil && ctx.noPara == 0 {
 		node.Tag = tag
 	}
 	eng := ctx.Engine
@@ -59,7 +63,7 @@ func (ctx *Context) oneLine(o oneLine, c Constraint) Result {
 		if err != nil {
 			return
 		}
-		l := sh.Layout(Inf)
+		l := sh.Layout(inf)
 		if len(l.Lines) == 0 {
 			return
 		}
@@ -71,7 +75,7 @@ func (ctx *Context) oneLine(o oneLine, c Constraint) Result {
 			d.note(path, "%s %q is wider than its box and is condensed", o.noteWhat, s)
 			k := w / tw
 			cv.Save()
-			cv.Concat(Matrix{A: k, D: 1, E: x * (1 - k)})
+			cv.Concat(device.Matrix{A: k, D: 1, E: x * (1 - k)})
 			l.Draw(cv, x, y, 0, 1)
 			cv.Restore()
 			return
@@ -100,7 +104,7 @@ func (ctx *Context) oneLine(o oneLine, c Constraint) Result {
 	node.Paint = paint
 	if o.deferKey != "" {
 		key := fmt.Sprintf("%s|%g|%g", o.deferKey, w, h)
-		node.Paint = func(cv Canvas, d *DrawState, x, y float64) { d.draw(cv, key, Rect{X: x, Y: y, W: w, H: h}, paint) }
+		node.Paint = func(cv Canvas, d *DrawState, x, y float64) { d.draw(cv, key, Frame{X: x, Y: y, W: w, H: h}, paint) }
 	}
 	return Result{Status: Complete, W: w, H: h, Node: node}
 }

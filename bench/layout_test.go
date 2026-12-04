@@ -199,7 +199,7 @@ func (c *opCanvas) GlyphRun(r *layout.GlyphRun) {
 	pg.ShowGlyphRun(r.Glyphs[0].X, pg.Height()-r.Y, gl, r.Text)
 }
 
-func (c *opCanvas) FillRect(r layout.Rect, col layout.Color) {
+func (c *opCanvas) FillRect(r layout.Frame, col layout.Color) {
 	pg := c.t.page
 	pg.SetFillRGB(float64(col.R)/255, float64(col.G)/255, float64(col.B)/255)
 	pg.Rectangle(r.X, pg.Height()-r.Y-r.H, r.W, r.H)

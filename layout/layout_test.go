@@ -353,7 +353,7 @@ func TestKeepRules(t *testing.T) {
 		tall = append(tall, Text(fmt.Sprintf("t%d", i)))
 	}
 	d := testDoc(f, 100, 60, 5, &Column{Items: []Element{KeepTogether{&Column{Items: tall}}}})
-	run := d.Start()
+	run := d.Begin()
 	pages := 0
 	for _, err := range run.Pages() {
 		if err != nil {

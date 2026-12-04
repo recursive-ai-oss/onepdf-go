@@ -3,6 +3,7 @@ package layout
 import (
 	"fmt"
 	"math"
+	"recursiveai.org/go/onepdf/tag"
 	"strconv"
 	"strings"
 )
@@ -59,16 +60,16 @@ type Linked struct {
 // the annotation's /Contents is the text it covers unless the Link sets one
 // (ISO 14289-1 7.18.5).
 func (l Linked) Layout(ctx *Context, c Constraint) Result {
-	tag := l.tag
-	if tag == nil {
-		tag = ctx.newTag("Link")
+	lt := l.tag
+	if lt == nil {
+		lt = ctx.newTag(tag.Link)
 	}
 	ctx.noPara++
 	r := ctx.Layout("Linked", -1, l.Child, c)
 	ctx.noPara--
 	if r.Status == NoFit || r.skip || r.Node == nil {
 		if r.Next != nil {
-			r.Next = Linked{l.Link, r.Next, tag}
+			r.Next = Linked{l.Link, r.Next, lt}
 		}
 		return r
 	}
@@ -77,13 +78,13 @@ func (l Linked) Layout(ctx *Context, c Constraint) Result {
 		link.Contents = r.Node.words()
 	}
 	w, h := r.W, r.H
-	r.Node = &Node{W: w, H: h, Children: []*Node{r.Node}, Name: "Linked", Tag: tag,
+	r.Node = &Node{W: w, H: h, Children: []*Node{r.Node}, Name: "Linked", Tag: lt,
 		Paint: func(cv Canvas, d *DrawState, x, y float64) {
 			d.linkAnchor(link.Anchor)
-			cv.Link(d.PageRect(Rect{X: x, Y: y, W: w, H: h}), link)
+			cv.Link(d.PageFrame(Frame{X: x, Y: y, W: w, H: h}), link)
 		}}
 	if r.Next != nil {
-		r.Next = Linked{l.Link, r.Next, tag}
+		r.Next = Linked{l.Link, r.Next, lt}
 	}
 	return r
 }
@@ -253,7 +254,7 @@ func (d DynamicText) MinMax(ctx *Context) (float64, float64) {
 	if !ok || s == "" {
 		return 0, 0
 	}
-	r := ctx.Layout("DynamicText", -1, d, Constraint{W: Inf, H: Inf})
+	r := ctx.Layout("DynamicText", -1, d, Constraint{W: inf, H: inf})
 	return r.W, r.W
 }
 
@@ -325,7 +326,7 @@ func (t *TableOfContents) Layout(ctx *Context, c Constraint) Result {
 	if len(col.Items) == 0 {
 		return hidden()
 	}
-	return ctx.Layout("TableOfContents", -1, Tagged{Role: "TOC", Child: col}, c)
+	return ctx.Layout("TableOfContents", -1, Tagged{Role: tag.TOC, Child: col}, c)
 }
 
 // MinMax implements [MinMaxer].
@@ -392,7 +393,7 @@ func (l *tocLine) Layout(ctx *Context, c Constraint) Result {
 	numW := num.MaxContent()
 	titleW := max(c.W-indent-numW-gap, 1)
 	tl := title.Layout(titleW)
-	nl := num.Layout(Inf)
+	nl := num.Layout(inf)
 	if len(tl.Lines) == 0 || len(nl.Lines) == 0 {
 		return hidden()
 	}
@@ -422,7 +423,7 @@ func (l *tocLine) Layout(ctx *Context, c Constraint) Result {
 			}
 			if k := int(math.Floor(room / dw)); k > 0 && k < 10000 {
 				if ls := shape(strings.Repeat(string(r), k)); ls != nil {
-					lead = ls.Layout(Inf)
+					lead = ls.Layout(inf)
 					leaderW = ls.MaxContent()
 				}
 			}
@@ -430,7 +431,7 @@ func (l *tocLine) Layout(ctx *Context, c Constraint) Result {
 	}
 	node := &Node{W: c.W, H: h, Name: "ContentsLine"}
 	anchor := l.e.Anchor
-	tag := ctx.newTag("TOCI")
+	tag := ctx.newTag(tag.TOCI)
 	if tag != nil {
 		node.Tag = tag
 	}
@@ -450,7 +451,7 @@ func (l *tocLine) Layout(ctx *Context, c Constraint) Result {
 			lead.Draw(cv, lx, y+last.Top+last.Baseline-lead.Lines[0].Baseline, 0, len(lead.Lines))
 		}
 		if anchor != "" {
-			cv.Link(d.PageRect(Rect{X: x, Y: y, W: c.W, H: h - before}), Link{Anchor: anchor})
+			cv.Link(d.PageFrame(Frame{X: x, Y: y, W: c.W, H: h - before}), Link{Anchor: anchor})
 		}
 	}
 	return Result{Status: Complete, W: c.W, H: h, Node: node}

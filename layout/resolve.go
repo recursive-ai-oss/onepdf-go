@@ -27,7 +27,7 @@ func (r *Run) resolvedPages() iter.Seq2[*Page, error] {
 		var entries []ContentsEntry
 		names := map[*Bookmark]string{}
 		for pass := 0; ; pass++ {
-			sub := r.doc.Start()
+			sub := r.doc.Begin()
 			sub.ctx.toc, sub.ctx.bmNames, sub.ctx.done = entries, names, r.ctx.done
 			var pages []*Page
 			for p, err := range sub.pages() {

@@ -7,14 +7,15 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"recursiveai.org/go/onepdf/device"
 	"strconv"
 	"strings"
 )
 
-// SvgLimits bound what [ParseSVG] accepts and what drawing does. A zero field
-// takes its default from [DefaultSvgLimits]; exceeding one is an error
+// SVGLimits bound what [ParseSVG] accepts and what drawing does. A zero field
+// takes its default from [DefaultSVGLimits]; exceeding one is an error
 // wrapping [ErrLimit]. Every bound is checked before the work it guards.
-type SvgLimits struct {
+type SVGLimits struct {
 	// MaxBytes is the size of the document (default 32 MiB).
 	MaxBytes int
 	// MaxElements is the number of elements (default 500000).
@@ -60,16 +61,16 @@ type SvgLimits struct {
 	MaxDrawn int
 }
 
-// DefaultSvgLimits returns the default limits.
-func DefaultSvgLimits() SvgLimits {
-	return SvgLimits{MaxBytes: 32 << 20, MaxElements: 500000, MaxDepth: 256, MaxAttributesPerElement: 1024, MaxNameLength: 256,
+// DefaultSVGLimits returns the default limits.
+func DefaultSVGLimits() SVGLimits {
+	return SVGLimits{MaxBytes: 32 << 20, MaxElements: 500000, MaxDepth: 256, MaxAttributesPerElement: 1024, MaxNameLength: 256,
 		MaxNamespaceBindings: 256, MaxInstances: 500000, MaxUseNesting: 32, MaxLayerDepth: 32, MaxPathSegments: 4000000,
 		MaxCSSBytes: 1 << 20, MaxCSSRules: 20000, MaxCSSMatchSteps: 5000000, MaxImageBytes: 16 << 20, MaxTotalImageBytes: 64 << 20,
 		MaxTextCharacters: 1000000, MaxDrawn: 500000}
 }
 
-func (l SvgLimits) filled() SvgLimits {
-	d := DefaultSvgLimits()
+func (l SVGLimits) filled() SVGLimits {
+	d := DefaultSVGLimits()
 	pick := func(v *int, def int) {
 		if *v <= 0 {
 			*v = def
@@ -143,17 +144,17 @@ type SVGImage struct {
 	hasVB     bool
 	par       string
 	ids       map[string]*svgNode
-	limits    SvgLimits
+	limits    SVGLimits
 	nodeCnt   int
 	textBytes int
 	images    map[*svgNode][]byte // decoded data: pictures
 }
 
 // ParseSVG reads an SVG document under the given limits (nil means
-// [DefaultSvgLimits]). Errors wrap [ErrSVG], and [ErrLimit] when a limit was
+// [DefaultSVGLimits]). Errors wrap [ErrSVG], and [ErrLimit] when a limit was
 // hit. It never reads files or the network.
-func ParseSVG(data []byte, limits *SvgLimits) (*SVGImage, error) {
-	var lim SvgLimits
+func ParseSVG(data []byte, limits *SVGLimits) (*SVGImage, error) {
+	var lim SVGLimits
 	if limits != nil {
 		lim = *limits
 	}
@@ -291,7 +292,7 @@ func ParseSVG(data []byte, limits *SvgLimits) (*SVGImage, error) {
 	// refused here, before layout.
 	rd := &svgRender{img: img, cv: nullCanvas{}}
 	st := defaultSvgStyle()
-	st.m = Identity
+	st.m = device.Identity
 	rd.node(img.root, st, 0, 0)
 	if rd.err != nil {
 		return nil, rd.err
@@ -419,14 +420,15 @@ type svgPaint struct {
 type svgStyle struct {
 	fill, stroke         svgPaint
 	strokeW              float64
-	cap, join            uint8
+	cap                  device.LineCap
+	join                 device.LineJoin
 	miter                float64
 	dash                 []float64
 	dashOff              float64
 	evenOdd              bool
 	fillOp, strokeOp, op float64
 	color                Color
-	m                    Matrix
+	m                    device.Matrix
 	// Text properties; sizes are in user units.
 	families  []string
 	fontSize  float64
@@ -439,7 +441,7 @@ type svgStyle struct {
 }
 
 func defaultSvgStyle() svgStyle {
-	return svgStyle{fill: svgPaint{set: true, col: Color{}}, stroke: svgPaint{none: true}, strokeW: 1, miter: 4, fillOp: 1, strokeOp: 1, op: 1, m: Identity, fontSize: 16, weight: 400}
+	return svgStyle{fill: svgPaint{set: true, col: Color{}}, stroke: svgPaint{none: true}, strokeW: 1, miter: 4, fillOp: 1, strokeOp: 1, op: 1, m: device.Identity, fontSize: 16, weight: 400}
 }
 
 // svgRender is one drawing of an image onto a canvas.
@@ -460,17 +462,17 @@ type svgRender struct {
 // preserveAspectRatio to r and clipped to it. A limit hit while drawing
 // (shapes or path segments) stops the drawing and is returned as an error
 // wrapping [ErrLimit].
-func (img *SVGImage) Draw(cv Canvas, r Rect) error { return img.draw(cv, r, img.par, nil) }
+func (img *SVGImage) Draw(cv Canvas, r Frame) error { return img.draw(cv, r, img.par, nil) }
 
 // DrawWith is Draw with fonts: text is shaped by the engine, with its
 // default style and the fonts of its registry, and drawn as text. Draw, which
 // has no fonts, leaves text out.
-func (img *SVGImage) DrawWith(cv Canvas, r Rect, e *Engine) error {
+func (img *SVGImage) DrawWith(cv Canvas, r Frame, e *Engine) error {
 	return img.draw(cv, r, img.par, e)
 }
 
 // draw paints into r with the given preserveAspectRatio value.
-func (img *SVGImage) draw(cv Canvas, r Rect, par string, eng *Engine) error {
+func (img *SVGImage) draw(cv Canvas, r Frame, par string, eng *Engine) error {
 	rd := &svgRender{img: img, cv: cv, eng: eng}
 	cv.Save()
 	cv.ClipRect(r)
@@ -481,7 +483,7 @@ func (img *SVGImage) draw(cv Canvas, r Rect, par string, eng *Engine) error {
 	return rd.err
 }
 
-func (img *SVGImage) viewTransform(r Rect, parAttr string) Matrix {
+func (img *SVGImage) viewTransform(r Frame, parAttr string) device.Matrix {
 	vx, vy, vw, vh := 0.0, 0.0, img.pxW, img.pxH
 	if img.hasVB {
 		vx, vy, vw, vh = img.vb[0], img.vb[1], img.vb[2], img.vb[3]
@@ -500,7 +502,7 @@ func (img *SVGImage) viewTransform(r Rect, parAttr string) Matrix {
 		slice = true
 	}
 	if align == "none" {
-		return Matrix{A: sx, D: sy, E: r.X - float64(vx*sx), F: r.Y - float64(vy*sy)}
+		return device.Matrix{A: sx, D: sy, E: r.X - float64(vx*sx), F: r.Y - float64(vy*sy)}
 	}
 	s := min(sx, sy)
 	if slice {
@@ -520,7 +522,7 @@ func (img *SVGImage) viewTransform(r Rect, parAttr string) Matrix {
 	case strings.Contains(align, "YMax"):
 		ty += extraY
 	}
-	return Matrix{A: s, D: s, E: tx, F: ty}
+	return device.Matrix{A: s, D: s, E: tx, F: ty}
 }
 
 func (rd *svgRender) fail(err error) {
@@ -574,7 +576,7 @@ func (rd *svgRender) node(n *svgNode, parent svgStyle, use, depth int) {
 		}
 		x, _ := parseLength(n.attrs["x"])
 		y, _ := parseLength(n.attrs["y"])
-		st.m = Matrix{A: 1, D: 1, E: x, F: y}.Mul(st.m)
+		st.m = device.Matrix{A: 1, D: 1, E: x, F: y}.Mul(st.m)
 		rd.node(t, st, use+1, depth+1)
 	default:
 		if p := rd.shape(n); p != nil {
@@ -632,19 +634,19 @@ func (rd *svgRender) style(n *svgNode, parent svgStyle) svgStyle {
 	}
 	switch attrs["stroke-linecap"] {
 	case "round":
-		st.cap = CapRound
+		st.cap = device.RoundCap
 	case "square":
-		st.cap = CapSquare
+		st.cap = device.ProjectingCap
 	case "butt":
-		st.cap = CapButt
+		st.cap = device.ButtCap
 	}
 	switch attrs["stroke-linejoin"] {
 	case "round":
-		st.join = JoinRound
+		st.join = device.RoundJoin
 	case "bevel":
-		st.join = JoinBevel
+		st.join = device.BevelJoin
 	case "miter":
-		st.join = JoinMiter
+		st.join = device.MiterJoin
 	}
 	num("stroke-miterlimit", &st.miter)
 	if v, ok := attrs["stroke-dasharray"]; ok {
@@ -778,8 +780,8 @@ func parseSvgColor(v string, current Color) (Color, bool) {
 }
 
 // parseSvgTransform reads a transform list.
-func parseSvgTransform(s string) Matrix {
-	m := Identity
+func parseSvgTransform(s string) device.Matrix {
+	m := device.Identity
 	for len(s) > 0 {
 		s = strings.TrimLeft(s, " ,\t\r\n")
 		open := strings.IndexByte(s, '(')
@@ -790,32 +792,32 @@ func parseSvgTransform(s string) Matrix {
 		name := asciiLower(strings.TrimSpace(s[:open]))
 		a := parseNumbers(s[open+1 : cl])
 		s = s[cl+1:]
-		var t Matrix
+		var t device.Matrix
 		ok := true
 		switch {
 		case name == "translate" && len(a) >= 1:
-			t = Matrix{A: 1, D: 1, E: a[0]}
+			t = device.Matrix{A: 1, D: 1, E: a[0]}
 			if len(a) > 1 {
 				t.F = a[1]
 			}
 		case name == "scale" && len(a) >= 1:
-			t = Matrix{A: a[0], D: a[0]}
+			t = device.Matrix{A: a[0], D: a[0]}
 			if len(a) > 1 {
 				t.D = a[1]
 			}
 		case name == "rotate" && len(a) >= 1:
 			r := a[0] * math.Pi / 180
 			c, sn := math.Cos(r), math.Sin(r)
-			t = Matrix{A: c, B: sn, C: -sn, D: c}
+			t = device.Matrix{A: c, B: sn, C: -sn, D: c}
 			if len(a) >= 3 {
-				t = Matrix{A: 1, D: 1, E: -a[1], F: -a[2]}.Mul(t).Mul(Matrix{A: 1, D: 1, E: a[1], F: a[2]})
+				t = device.Matrix{A: 1, D: 1, E: -a[1], F: -a[2]}.Mul(t).Mul(device.Matrix{A: 1, D: 1, E: a[1], F: a[2]})
 			}
 		case name == "skewx" && len(a) >= 1:
-			t = Matrix{A: 1, C: math.Tan(a[0] * math.Pi / 180), D: 1}
+			t = device.Matrix{A: 1, C: math.Tan(a[0] * math.Pi / 180), D: 1}
 		case name == "skewy" && len(a) >= 1:
-			t = Matrix{A: 1, B: math.Tan(a[0] * math.Pi / 180), D: 1}
+			t = device.Matrix{A: 1, B: math.Tan(a[0] * math.Pi / 180), D: 1}
 		case name == "matrix" && len(a) == 6:
-			t = Matrix{a[0], a[1], a[2], a[3], a[4], a[5]}
+			t = device.Matrix{A: a[0], B: a[1], C: a[2], D: a[3], E: a[4], F: a[5]}
 		default:
 			ok = false
 		}
@@ -828,9 +830,9 @@ func parseSvgTransform(s string) Matrix {
 }
 
 // shape builds the path of a basic shape or path element, in user space.
-func (rd *svgRender) shape(n *svgNode) *Path {
+func (rd *svgRender) shape(n *svgNode) *device.Path {
 	at := func(k string) float64 { v, _ := parseLength(n.attrs[k]); return v }
-	p := &Path{}
+	p := &device.Path{}
 	switch n.name {
 	case "rect":
 		x, y, w, h := at("x"), at("y"), at("width"), at("height")
@@ -847,23 +849,23 @@ func (rd *svgRender) shape(n *svgNode) *Path {
 		}
 		rx, ry = min(max(rx, 0), w/2), min(max(ry, 0), h/2)
 		if rx == 0 || ry == 0 {
-			p.MoveTo(x, y)
-			p.LineTo(x+w, y)
-			p.LineTo(x+w, y+h)
-			p.LineTo(x, y+h)
+			p.Move(x, y)
+			p.Line(x+w, y)
+			p.Line(x+w, y+h)
+			p.Line(x, y+h)
 			p.Close()
 			return p
 		}
 		const k = 0.5522847498307936
-		p.MoveTo(x+rx, y)
-		p.LineTo(x+w-rx, y)
-		p.CubicTo(x+w-rx+float64(rx*k), y, x+w, y+ry-float64(ry*k), x+w, y+ry)
-		p.LineTo(x+w, y+h-ry)
-		p.CubicTo(x+w, y+h-ry+float64(ry*k), x+w-rx+float64(rx*k), y+h, x+w-rx, y+h)
-		p.LineTo(x+rx, y+h)
-		p.CubicTo(x+rx-float64(rx*k), y+h, x, y+h-ry+float64(ry*k), x, y+h-ry)
-		p.LineTo(x, y+ry)
-		p.CubicTo(x, y+ry-float64(ry*k), x+rx-float64(rx*k), y, x+rx, y)
+		p.Move(x+rx, y)
+		p.Line(x+w-rx, y)
+		p.Cubic(x+w-rx+float64(rx*k), y, x+w, y+ry-float64(ry*k), x+w, y+ry)
+		p.Line(x+w, y+h-ry)
+		p.Cubic(x+w, y+h-ry+float64(ry*k), x+w-rx+float64(rx*k), y+h, x+w-rx, y+h)
+		p.Line(x+rx, y+h)
+		p.Cubic(x+rx-float64(rx*k), y+h, x, y+h-ry+float64(ry*k), x, y+h-ry)
+		p.Line(x, y+ry)
+		p.Cubic(x, y+ry-float64(ry*k), x+rx-float64(rx*k), y, x+rx, y)
 		p.Close()
 	case "circle", "ellipse":
 		cx, cy := at("cx"), at("cy")
@@ -875,15 +877,15 @@ func (rd *svgRender) shape(n *svgNode) *Path {
 			return nil
 		}
 		const k = 0.5522847498307936
-		p.MoveTo(cx+rx, cy)
-		p.CubicTo(cx+rx, cy+float64(ry*k), cx+float64(rx*k), cy+ry, cx, cy+ry)
-		p.CubicTo(cx-float64(rx*k), cy+ry, cx-rx, cy+float64(ry*k), cx-rx, cy)
-		p.CubicTo(cx-rx, cy-float64(ry*k), cx-float64(rx*k), cy-ry, cx, cy-ry)
-		p.CubicTo(cx+float64(rx*k), cy-ry, cx+rx, cy-float64(ry*k), cx+rx, cy)
+		p.Move(cx+rx, cy)
+		p.Cubic(cx+rx, cy+float64(ry*k), cx+float64(rx*k), cy+ry, cx, cy+ry)
+		p.Cubic(cx-float64(rx*k), cy+ry, cx-rx, cy+float64(ry*k), cx-rx, cy)
+		p.Cubic(cx-rx, cy-float64(ry*k), cx-float64(rx*k), cy-ry, cx, cy-ry)
+		p.Cubic(cx+float64(rx*k), cy-ry, cx+rx, cy-float64(ry*k), cx+rx, cy)
 		p.Close()
 	case "line":
-		p.MoveTo(at("x1"), at("y1"))
-		p.LineTo(at("x2"), at("y2"))
+		p.Move(at("x1"), at("y1"))
+		p.Line(at("x2"), at("y2"))
 	case "polyline", "polygon":
 		pts := parseNumbers(n.attrs["points"])
 		if len(pts) < 4 {
@@ -891,9 +893,9 @@ func (rd *svgRender) shape(n *svgNode) *Path {
 		}
 		for i := 0; i+1 < len(pts); i += 2 {
 			if i == 0 {
-				p.MoveTo(pts[0], pts[1])
+				p.Move(pts[0], pts[1])
 			} else {
-				p.LineTo(pts[i], pts[i+1])
+				p.Line(pts[i], pts[i+1])
 			}
 		}
 		if n.name == "polygon" {
@@ -904,12 +906,12 @@ func (rd *svgRender) shape(n *svgNode) *Path {
 	default:
 		return nil
 	}
-	rd.segs += len(p.Ops)
+	rd.segs += len(p.Verbs)
 	if rd.segs > rd.img.limits.MaxPathSegments {
 		rd.fail(fmt.Errorf("%w: %w: more than %d path segments", ErrSVG, ErrLimit, rd.img.limits.MaxPathSegments))
 		return nil
 	}
-	if len(p.Ops) == 0 {
+	if len(p.Verbs) == 0 {
 		return nil
 	}
 	return p
@@ -917,7 +919,7 @@ func (rd *svgRender) shape(n *svgNode) *Path {
 
 // pathData parses the d attribute (SVG 1.1 section 8.3) into p; a syntax
 // error ends the path at the last good segment, as the specification asks.
-func (rd *svgRender) pathData(d string, p *Path) {
+func (rd *svgRender) pathData(d string, p *device.Path) {
 	sc := &numScanner{s: d}
 	var cx, cy, sx, sy float64 // current point and subpath start
 	var lcx, lcy float64       // last control point for S and T
@@ -982,18 +984,18 @@ func (rd *svgRender) pathData(d string, p *Path) {
 		case 'M':
 			cx, cy = a[0]+ox, a[1]+oy
 			sx, sy = cx, cy
-			p.MoveTo(cx, cy)
+			p.Move(cx, cy)
 		case 'L':
 			cx, cy = a[0]+ox, a[1]+oy
-			p.LineTo(cx, cy)
+			p.Line(cx, cy)
 		case 'H':
 			cx = a[0] + ox
-			p.LineTo(cx, cy)
+			p.Line(cx, cy)
 		case 'V':
 			cy = a[0] + oy
-			p.LineTo(cx, cy)
+			p.Line(cx, cy)
 		case 'C':
-			p.CubicTo(a[0]+ox, a[1]+oy, a[2]+ox, a[3]+oy, a[4]+ox, a[5]+oy)
+			p.Cubic(a[0]+ox, a[1]+oy, a[2]+ox, a[3]+oy, a[4]+ox, a[5]+oy)
 			lcx, lcy = a[2]+ox, a[3]+oy
 			cx, cy = a[4]+ox, a[5]+oy
 		case 'S':
@@ -1001,7 +1003,7 @@ func (rd *svgRender) pathData(d string, p *Path) {
 			if prev == 'C' || prev == 'S' {
 				x1, y1 = 2*cx-lcx, 2*cy-lcy
 			}
-			p.CubicTo(x1, y1, a[0]+ox, a[1]+oy, a[2]+ox, a[3]+oy)
+			p.Cubic(x1, y1, a[0]+ox, a[1]+oy, a[2]+ox, a[3]+oy)
 			lcx, lcy = a[0]+ox, a[1]+oy
 			cx, cy = a[2]+ox, a[3]+oy
 		case 'Q', 'T':
@@ -1015,7 +1017,7 @@ func (rd *svgRender) pathData(d string, p *Path) {
 				}
 				ex, ey = a[0]+ox, a[1]+oy
 			}
-			p.CubicTo(cx+2*(qx-cx)/3, cy+2*(qy-cy)/3, ex+2*(qx-ex)/3, ey+2*(qy-ey)/3, ex, ey)
+			p.Cubic(cx+2*(qx-cx)/3, cy+2*(qy-cy)/3, ex+2*(qx-ex)/3, ey+2*(qy-ey)/3, ex, ey)
 			lcx, lcy = qx, qy
 			cx, cy = ex, ey
 		case 'A':
@@ -1024,7 +1026,7 @@ func (rd *svgRender) pathData(d string, p *Path) {
 			cx, cy = ex, ey
 		}
 		prev = up
-		if len(p.Ops) > 4*rd.img.limits.MaxPathSegments {
+		if len(p.Verbs) > 4*rd.img.limits.MaxPathSegments {
 			rd.fail(fmt.Errorf("%w: %w: more than %d path segments", ErrSVG, ErrLimit, rd.img.limits.MaxPathSegments))
 			return
 		}
@@ -1033,13 +1035,13 @@ func (rd *svgRender) pathData(d string, p *Path) {
 
 // svgArc appends an elliptical arc from (x0, y0) to (x, y) as cubic curves,
 // by the endpoint to centre conversion of SVG 1.1 appendix F.6.
-func svgArc(p *Path, x0, y0, rx, ry, rotDeg float64, large, sweep bool, x, y float64) {
+func svgArc(p *device.Path, x0, y0, rx, ry, rotDeg float64, large, sweep bool, x, y float64) {
 	if x0 == x && y0 == y {
 		return
 	}
 	rx, ry = math.Abs(rx), math.Abs(ry)
 	if rx == 0 || ry == 0 {
-		p.LineTo(x, y)
+		p.Line(x, y)
 		return
 	}
 	phi := rotDeg * math.Pi / 180
@@ -1094,13 +1096,13 @@ func svgArc(p *Path, x0, y0, rx, ry, rotDeg float64, large, sweep bool, x, y flo
 		if i == n-1 {
 			bx, by = x, y
 		}
-		p.CubicTo(ax+float64(k*adx), ay+float64(k*ady), bx-float64(k*bdx), by-float64(k*bdy), bx, by)
+		p.Cubic(ax+float64(k*adx), ay+float64(k*ady), bx-float64(k*bdx), by-float64(k*bdy), bx, by)
 		t += step
 	}
 }
 
 // paint draws a shape with the computed style.
-func (rd *svgRender) paint(p *Path, st *svgStyle) {
+func (rd *svgRender) paint(p *device.Path, st *svgStyle) {
 	rd.drawn++
 	if rd.drawn > rd.img.limits.MaxDrawn {
 		rd.fail(fmt.Errorf("%w: %w: more than %d shapes drawn", ErrSVG, ErrLimit, rd.img.limits.MaxDrawn))
@@ -1144,21 +1146,21 @@ func (rd *svgRender) paint(p *Path, st *svgStyle) {
 // box, which is the rectangle to fill after clipping to the shape. The
 // bounding box is of the transformed path; a rotated shape gets the gradient
 // across its device-space box.
-func (rd *svgRender) gradient(pt svgPaint, p *Path, m Matrix) (*Gradient, Rect, bool) {
+func (rd *svgRender) gradient(pt svgPaint, p *device.Path, m device.Matrix) (*Gradient, Frame, bool) {
 	if pt.url == "" {
-		return nil, Rect{}, false
+		return nil, Frame{}, false
 	}
 	n := rd.img.ids[pt.url]
 	if n == nil || (n.name != "lineargradient" && n.name != "radialgradient") {
-		return nil, Rect{}, false
+		return nil, Frame{}, false
 	}
-	bb, ok := p.Bounds()
+	bb, ok := pathFrame(p)
 	if !ok || bb.W <= 0 || bb.H <= 0 {
-		return nil, Rect{}, false
+		return nil, Frame{}, false
 	}
 	stops := rd.stops(n, 0)
 	if len(stops) == 0 {
-		return nil, Rect{}, false
+		return nil, Frame{}, false
 	}
 	if len(stops) == 1 {
 		stops = append(stops, GradientStop{Pos: 1, Color: stops[0].Color})
@@ -1175,7 +1177,7 @@ func (rd *svgRender) gradient(pt svgPaint, p *Path, m Matrix) (*Gradient, Rect, 
 		return "", false
 	}
 	dev := p.Transform(m)
-	db, _ := dev.Bounds()
+	db, _ := pathFrame(dev)
 	units, _ := attr("gradientunits")
 	user := units == "userSpaceOnUse"
 	coord := func(name string, def float64, horizontal bool) float64 {
@@ -1225,7 +1227,7 @@ func (rd *svgRender) gradient(pt svgPaint, p *Path, m Matrix) (*Gradient, Rect, 
 		}
 	}
 	if g.Validate() != nil {
-		return nil, Rect{}, false
+		return nil, Frame{}, false
 	}
 	return g, db, true
 }
@@ -1273,4 +1275,17 @@ func (rd *svgRender) stops(n *svgNode, hop int) []GradientStop {
 		}
 	}
 	return out
+}
+
+// pathFrame is the box of every point of p, control points included. It is
+// false for an empty path or one with a coordinate that is not finite.
+func pathFrame(p *device.Path) (Frame, bool) {
+	if p.Empty() {
+		return Frame{}, false
+	}
+	r := p.Bounds()
+	if !r.IsFinite() {
+		return Frame{}, false
+	}
+	return Frame{X: r.X0, Y: r.Y0, W: r.X1 - r.X0, H: r.Y1 - r.Y0}, true
 }

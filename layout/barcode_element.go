@@ -1,6 +1,9 @@
 package layout
 
-import "fmt"
+import (
+	"fmt"
+	"recursiveai.org/go/onepdf/tag"
+)
 
 // Barcode places a barcode as a figure. Modules are drawn as filled
 // rectangles; the symbol never splits over pages. A bad value is an error at
@@ -217,7 +220,7 @@ func (b *Barcode) textGroups(sym *Symbol) []barcodeGroup {
 
 // MinMax implements [MinMaxer].
 func (b *Barcode) MinMax(ctx *Context) (float64, float64) {
-	g, err := b.geom(Constraint{W: Inf, H: Inf})
+	g, err := b.geom(Constraint{W: inf, H: inf})
 	if err != nil {
 		ctx.Fail(err)
 		return 0, 0
@@ -267,7 +270,7 @@ func (b *Barcode) Layout(ctx *Context, c Constraint) Result {
 			tb := &TextBlock{Paragraph: Paragraph{Spans: []Span{{Text: gr.text}}, Style: st, Align: AlignCenter}, Name: "BarcodeText"}
 			span := (gr.m1 - gr.m0) * g.ms
 			ctx.noPara++
-			r := ctx.Layout("BarcodeText", -1, tb, Constraint{W: span, H: Inf, AtTop: true})
+			r := ctx.Layout("BarcodeText", -1, tb, Constraint{W: span, H: inf, AtTop: true})
 			ctx.noPara--
 			if ctx.Err() != nil {
 				return Result{Status: NoFit}
@@ -295,7 +298,7 @@ func (b *Barcode) Layout(ctx *Context, c Constraint) Result {
 	guardLen, symb := g.guard, b.Symbology
 	node.Paint = func(cv Canvas, d *DrawState, x, y float64) {
 		if bg != nil {
-			cv.FillRect(Rect{X: x, Y: y, W: wtot, H: htot}, *bg)
+			cv.FillRect(Frame{X: x, Y: y, W: wtot, H: htot}, *bg)
 		}
 		oy := y
 		if isQR {
@@ -321,7 +324,7 @@ func (b *Barcode) Layout(ctx *Context, c Constraint) Result {
 					h = ms
 					ry += float64(float64(r) * ms)
 				}
-				cv.FillRect(Rect{X: x + q + float64(float64(i)*ms), Y: ry, W: float64(j-i) * ms, H: h}, color)
+				cv.FillRect(Frame{X: x + q + float64(float64(i)*ms), Y: ry, W: float64(j-i) * ms, H: h}, color)
 				i = j
 			}
 		}
@@ -337,7 +340,7 @@ func (b *Barcode) Layout(ctx *Context, c Constraint) Result {
 		if alt == "" {
 			alt = b.Value
 		}
-		if tag := ctx.newTag("Figure"); tag != nil {
+		if tag := ctx.newTag(tag.Figure); tag != nil {
 			tag.Alt = alt
 			node.Tag = tag
 		}

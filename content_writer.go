@@ -34,7 +34,16 @@ func contentNumber(dst []byte, v float64) []byte {
 				n = -n
 			}
 			ip, fp := n/10000, n%10000
-			dst = strconv.AppendInt(dst, ip, 10)
+			switch {
+			case ip < 10:
+				dst = append(dst, byte('0'+ip))
+			case ip < 100:
+				dst = append(dst, byte('0'+ip/10), byte('0'+ip%10))
+			case ip < 1000:
+				dst = append(dst, byte('0'+ip/100), byte('0'+ip/10%10), byte('0'+ip%10))
+			default:
+				dst = strconv.AppendInt(dst, ip, 10)
+			}
 			if fp != 0 {
 				dst = append(dst, '.', byte('0'+fp/1000), byte('0'+fp/100%10), byte('0'+fp/10%10), byte('0'+fp%10))
 				for dst[len(dst)-1] == '0' {
@@ -83,7 +92,7 @@ func (w *contentWriter) name(n string) {
 // str writes a string operand: a literal string when it is printable ASCII,
 // else hexadecimal, as AppendString decides.
 func (w *contentWriter) str(b []byte) {
-	w.buf = writer.AppendString(w.buf, string(b))
+	w.buf = writer.AppendString(w.buf, b)
 }
 
 // op writes an operator and ends the line.

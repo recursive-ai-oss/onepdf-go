@@ -140,6 +140,8 @@ type Node struct {
 	Text string
 	// values are the amounts and markers recorded by the node itself.
 	values []valueEntry
+	// tagFinal is Tag.final as it stood when the page was laid out.
+	tagFinal bool
 }
 
 // words returns the text painted by the node and its descendants, in order,
@@ -166,7 +168,11 @@ type DrawState struct {
 	// the section; both are known when a page is drawn.
 	Total, SectionTotal int
 	art                 int
-	ctx                 *Context
+	// env is where drawing records its notes and anchors; nil records nothing.
+	env *drawEnv
+	// late is true for a drawing made after the last page was laid out: held-back
+	// pages and deferred page counts.
+	late bool
 	// deferred is true when counts are drawn through [DeferredCanvas.Deferred].
 	deferred bool
 	// toc is set while the page is drawn to collect the table of contents.
@@ -178,9 +184,25 @@ type DrawState struct {
 // note records a diagnostic found while painting, at the path of the element
 // that painted.
 func (d *DrawState) note(path, format string, args ...any) {
-	if d.ctx != nil {
-		d.ctx.noteAt(path, fmt.Sprintf(format, args...))
+	if d.env != nil {
+		d.env.add(d.noteKey(), path, fmt.Sprintf(format, args...))
 	}
+}
+
+func (d *DrawState) noteKey() int64 {
+	if d.late {
+		return keyLateDraw
+	}
+	return int64(d.Page.Index)*4 + 1
+}
+
+// engine is the engine a paint function shapes with. When pages are drawn while the next
+// is laid out, drawing has an engine of its own, because an engine is not safe to share.
+func (d *DrawState) engine(layout *Engine) *Engine {
+	if d.env == nil || !d.env.separate {
+		return layout
+	}
+	return d.env.engine()
 }
 
 // draw paints a box that shows a page count: at once when the counts are
@@ -189,17 +211,31 @@ func (d *DrawState) note(path, format string, args ...any) {
 // box in the coordinates of cv; paint is given the top-left corner of the box.
 func (d *DrawState) draw(cv Canvas, key string, r Frame, paint func(cv Canvas, d *DrawState, x, y float64)) {
 	if dc, ok := cv.(DeferredCanvas); ok && d.deferred {
-		page, ctx := d.Page, d.ctx
+		page, env := d.Page, d.env
 		dc.Deferred(key, r, func(fcv Canvas, total int, sections []int) {
 			sec := 0
 			if page.Section >= 0 && page.Section < len(sections) {
 				sec = sections[page.Section]
 			}
-			paint(fcv, &DrawState{Page: page, Total: total, SectionTotal: sec, ctx: ctx}, 0, 0)
+			paint(fcv, &DrawState{Page: page, Total: total, SectionTotal: sec, env: env, late: true}, 0, 0)
 		})
 		return
 	}
 	paint(cv, d, r.X, r.Y)
+}
+
+// pdfCanvasOf returns the PDF canvas c is or wraps, or nil.
+func pdfCanvasOf(c Canvas) *pdfCanvas {
+	for {
+		switch v := c.(type) {
+		case *pdfCanvas:
+			return v
+		case *noLinkCanvas:
+			c = v.Canvas
+		default:
+			return nil
+		}
+	}
 }
 
 // noLinkCanvas drops the links drawn inside a rotation or scale, with a note.
@@ -226,24 +262,24 @@ func (c *noLinkCanvas) Link(Frame, Link) {
 
 // defineAnchor notes a name drawn a second time, which keeps its first place.
 func (d *DrawState) defineAnchor(name string) {
-	if d.ctx == nil || name == "" {
+	if d.env == nil || name == "" {
 		return
 	}
-	if d.ctx.anchors == nil {
-		d.ctx.anchors = map[string]bool{}
+	if d.env.anchors == nil {
+		d.env.anchors = map[string]bool{}
 	}
-	if d.ctx.anchors[name] {
-		d.ctx.noteAt("Anchor", fmt.Sprintf("anchor %q is defined more than once: the first one is kept", name))
+	if d.env.anchors[name] {
+		d.env.add(d.noteKey(), "Anchor", fmt.Sprintf("anchor %q is defined more than once: the first one is kept", name))
 		return
 	}
-	d.ctx.anchors[name] = true
+	d.env.anchors[name] = true
 }
 
 // linkAnchor remembers a link to a name, checked against the anchors drawn
 // when the document is done.
 func (d *DrawState) linkAnchor(name string) {
-	if d.ctx != nil && name != "" {
-		d.ctx.linked = append(d.ctx.linked, name)
+	if d.env != nil && name != "" {
+		d.env.linked = append(d.env.linked, name)
 	}
 }
 
@@ -326,6 +362,9 @@ func (n *Node) Draw(c Canvas, d *DrawState, ox, oy float64) {
 		d.art--
 		c.EndArtifact()
 	case n.Tag != nil && d.art == 0:
+		if pc := pdfCanvasOf(c); pc != nil {
+			pc.final = n.tagFinal
+		}
 		c.EndTag()
 	}
 }
@@ -411,8 +450,10 @@ type Context struct {
 	depth int
 	err   error
 	dir   Direction
-	diags []Diagnostic
-	page  PageInfo
+	diags []noted
+	// denv collects what pages drawn with [Page.Draw] record.
+	denv drawEnv
+	page PageInfo
 
 	texts  map[*TextBlock]*textCache
 	tags   map[any]*Tag
@@ -420,9 +461,7 @@ type Context struct {
 	// noContents is above zero inside a header, footer, background,
 	// foreground or table cell, where headings are not listed.
 	noContents int
-	anchors    map[string]bool // anchor names drawn
-	linked     []string        // anchor names linked to, in drawing order
-	lastBM     int             // level of the last bookmark laid out, for the jump note
+	lastBM     int // level of the last bookmark laid out, for the jump note
 	bmNoted    map[*Bookmark]bool
 	headingN   int    // headings placed so far, naming their anchors
 	lang       string // language of the enclosing Language element
@@ -454,7 +493,7 @@ type Context struct {
 
 // NewContext returns a context for laying out elements outside a Document.
 func NewContext(e *Engine, o Options) *Context {
-	return &Context{Engine: e, opts: o, texts: map[*TextBlock]*textCache{}, tags: map[any]*Tag{}, tableSt: map[*Table]*tableState{}}
+	return &Context{Engine: e, opts: o, texts: map[*TextBlock]*textCache{}, tags: map[any]*Tag{}, tableSt: map[*Table]*tableState{}, denv: drawEnv{limit: o.noteLimit()}}
 }
 
 // Options returns the options of the run.
@@ -486,29 +525,17 @@ func (ctx *Context) Note(format string, args ...any) {
 }
 
 func (ctx *Context) noteAt(path, msg string) {
-	limit := ctx.opts.MaxDiagnostics
-	if limit <= 0 {
-		limit = 1000
-	}
-	if len(ctx.diags) >= limit {
+	if len(ctx.diags) >= ctx.opts.noteLimit() {
 		return
 	}
-	ctx.diags = append(ctx.diags, Diagnostic{Path: path, Message: msg})
+	ctx.diags = append(ctx.diags, noted{Diagnostic{Path: path, Message: msg}, int64(ctx.page.Index) * 4})
 }
 
-// checkAnchors notes every link to a name no anchor of the document has.
-func (ctx *Context) checkAnchors() {
-	seen := map[string]bool{}
-	for _, n := range ctx.linked {
-		if !ctx.anchors[n] && !seen[n] {
-			seen[n] = true
-			ctx.noteAt("Linked", fmt.Sprintf("a link points at anchor %q, which the document does not have", n))
-		}
-	}
+// Diagnostics returns the notes recorded so far, in the order a layout that draws each page
+// as soon as it is laid out would record them.
+func (ctx *Context) Diagnostics() []Diagnostic {
+	return mergeNotes(ctx.diags, ctx.denv.notes, ctx.opts.noteLimit())
 }
-
-// Diagnostics returns the notes recorded so far.
-func (ctx *Context) Diagnostics() []Diagnostic { return ctx.diags }
 
 // Overflow records an [OverflowError] for the current element path: the
 // element needed needW x needH and was offered c.

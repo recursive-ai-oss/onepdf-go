@@ -98,9 +98,10 @@ func (s *SVG) Layout(ctx *Context, c Constraint) Result {
 			par = "xMidYMid meet"
 		}
 	}
+	eng, path := ctx.Engine, ctx.pathString()
 	node.Paint = func(cv Canvas, d *DrawState, x, y float64) {
-		if err := img.draw(cv, Frame{X: x, Y: y, W: w, H: h}, par, ctx.Engine); err != nil {
-			ctx.Note("SVG drawing stopped: %v", err)
+		if err := img.draw(cv, Frame{X: x, Y: y, W: w, H: h}, par, d.engine(eng)); err != nil {
+			d.note(path, "SVG drawing stopped: %v", err)
 		}
 	}
 	for _, n := range img.notes {

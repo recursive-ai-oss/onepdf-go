@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"iter"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Size is a page size in points.
@@ -105,18 +107,34 @@ func (p *Page) Draw(c Canvas, total, sectionTotal int) { p.draw(c, total, sectio
 // draw paints the page; with deferred set the counts are drawn through the
 // canvas's deferred drawings, to be filled in later.
 func (p *Page) draw(c Canvas, total, sectionTotal int, deferred bool) {
-	ds := &DrawState{Page: p.Info, Total: total, SectionTotal: sectionTotal}
+	p.drawOn(c, total, sectionTotal, deferred, &p.ctx.denv, false)
+}
+
+// drawOn is draw recording into env; late says the page is drawn after the last one was laid out.
+func (p *Page) drawOn(c Canvas, total, sectionTotal int, deferred bool, env *drawEnv, late bool) {
+	ds := &DrawState{Page: p.Info, Total: total, SectionTotal: sectionTotal, late: late}
 	if _, ok := c.(DeferredCanvas); ok && deferred && p.needsTotals {
 		ds.deferred = true
 	}
 	if cc, ok := c.(*contentsCollector); ok {
 		ds.toc = cc.add
-	}
-	if _, ok := c.(*contentsCollector); !ok {
-		ds.ctx = p.ctx
+	} else {
+		ds.env = env
 	}
 	for _, n := range p.roots {
 		n.Draw(c, ds, 0, 0)
+	}
+}
+
+// freeze records, in every node, what layout has decided about its tag, so that drawing the
+// page reads nothing that the layout of a later page changes.
+func (p *Page) freeze() {
+	stack := append(make([]*Node, 0, 32), p.roots...)
+	for len(stack) > 0 {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		n.tagFinal = n.Tag != nil && n.Tag.final
+		stack = append(stack, n.Children...)
 	}
 }
 
@@ -393,6 +411,7 @@ func (r *Run) pages() iter.Seq2[*Page, error] {
 				}
 				ctx.pop()
 				page.needsTotals = ctx.totals
+				page.freeze()
 				r.total++
 				r.secTot[si]++
 				if !yield(page, nil) {
@@ -430,37 +449,61 @@ func (d *Document) Render(t Target) ([]Diagnostic, error) {
 // RenderContext is [Document.Render] that stops when ctx is done, between pages
 // and every few elements within a page, returning an error that wraps
 // ctx.Err(). Nothing is drawn for the page being laid out.
+//
+// When more than one processor is available the next page is laid out while the
+// current one is drawn, up to renderDepth pages ahead. The output is the same
+// either way. The consequence for custom elements is that an element's Layout
+// and the Paint function of a node it made on an earlier page may run at the
+// same time, so they must not share state without synchronisation.
 func (d *Document) RenderContext(ctx context.Context, t Target) ([]Diagnostic, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	run := d.Begin()
-	run.ctx.done = ctx
+	lctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	run.ctx.done = lctx
+	env := &drawEnv{limit: d.Options.noteLimit(), fonts: d.Fonts, defaults: run.ctx.Engine.Defaults}
+
+	// Layout runs ahead on its own goroutine when it can run beside drawing.
+	var pages iter.Seq2[*Page, error] = run.Pages()
+	join := func() {}
+	if !serialRender && runtime.GOMAXPROCS(0) > 1 {
+		env.separate = true
+		pages, join = pipeline(run, cancel)
+	}
+	defer join()
+	fail := func(err error) ([]Diagnostic, error) {
+		join()
+		return mergeNotes(run.ctx.diags, env.notes, env.limit), err
+	}
+
 	var pending []*Page
 	dt, deferred := t.(DeferredTarget)
-	drawPage := func(p *Page, total, sec int) error {
+	drawPage := func(p *Page, total, sec int, late bool) error {
 		c := t.BeginPage(p.Info)
-		p.draw(c, total, sec, deferred)
+		p.drawOn(c, total, sec, deferred, env, late)
 		return t.EndPage()
 	}
-	for p, err := range run.Pages() {
+	for p, err := range pages {
 		if err == nil {
 			err = ctx.Err()
 		}
 		if err != nil {
-			return run.Diagnostics(), err
+			return fail(err)
 		}
 		if !deferred && (len(pending) > 0 || p.needsTotals) {
 			pending = append(pending, p)
 			continue
 		}
-		if err := drawPage(p, 0, 0); err != nil {
-			return run.Diagnostics(), err
+		if err := drawPage(p, 0, 0, false); err != nil {
+			return fail(err)
 		}
 	}
+	join()
 	for _, p := range pending {
-		if err := drawPage(p, run.Total(), run.SectionTotal(p.Info.Section)); err != nil {
-			return run.Diagnostics(), err
+		if err := drawPage(p, run.Total(), run.SectionTotal(p.Info.Section), true); err != nil {
+			return fail(err)
 		}
 	}
 	if deferred {
@@ -469,11 +512,76 @@ func (d *Document) RenderContext(ctx context.Context, t Target) ([]Diagnostic, e
 			secs[i] = run.SectionTotal(i)
 		}
 		if err := dt.SetCounts(run.Total(), secs); err != nil {
-			return run.Diagnostics(), err
+			return fail(err)
 		}
 	}
-	run.ctx.checkAnchors()
-	return run.Diagnostics(), nil
+	env.checkAnchors()
+	return mergeNotes(run.ctx.diags, env.notes, env.limit), nil
+}
+
+// renderDepth is how many laid-out pages wait for drawing at most: enough to keep the drawing
+// goroutine fed, few enough that memory stays bounded by a handful of pages.
+const renderDepth = 4
+
+// serialRender turns the overlap of layout and drawing off, for the test that compares them.
+var serialRender bool
+
+// laidOut is a page, or the error that ended the layout, or the panic of the goroutine that laid
+// it out.
+type laidOut struct {
+	page  *Page
+	err   error
+	panic any
+	died  bool
+}
+
+// pipeline runs the layout of run on its own goroutine and returns the pages it lays out as a
+// sequence, with a function that stops the goroutine and waits for it. A panic in layout is
+// raised again in the goroutine that ranges over the sequence. The returned join is safe to
+// call more than once; after it, nothing of the run is in use by another goroutine.
+func pipeline(run *Run, cancel context.CancelFunc) (iter.Seq2[*Page, error], func()) {
+	ch := make(chan laidOut, renderDepth)
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer close(ch)
+		defer func() {
+			if r := recover(); r != nil {
+				select {
+				case ch <- laidOut{died: true, panic: r}:
+				case <-stop:
+				}
+			}
+		}()
+		for p, err := range run.Pages() {
+			select {
+			case ch <- laidOut{page: p, err: err}:
+			case <-stop:
+				return
+			}
+		}
+	}()
+	var once sync.Once
+	join := func() {
+		once.Do(func() {
+			close(stop)
+			cancel()
+			<-done
+		})
+	}
+	seq := func(yield func(*Page, error) bool) {
+		for it := range ch {
+			if it.died {
+				join()
+				panic(it.panic)
+			}
+			if !yield(it.page, it.err) {
+				return
+			}
+		}
+	}
+	return seq, join
 }
 
 // PageNumberText is one line of text with the page number or counts in it.

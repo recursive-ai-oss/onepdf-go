@@ -30,8 +30,9 @@ type oneLine struct {
 // wrapping; in a slot that offers none the box is as wide as the measured
 // text.
 func (ctx *Context) oneLine(o oneLine, c Constraint) Result {
+	dir := ctx.dirForText()
 	mk := func(s string) *Paragraph {
-		return &Paragraph{Spans: []Span{{Text: s}}, Style: o.style, Align: AlignStart, Direction: ctx.dirForText()}
+		return &Paragraph{Spans: []Span{{Text: s}}, Style: o.style, Align: AlignStart, Direction: dir}
 	}
 	sp, err := ctx.Engine.Shape(mk(o.measure))
 	if err != nil {
@@ -59,7 +60,7 @@ func (ctx *Context) oneLine(o oneLine, c Constraint) Result {
 	align := o.align
 	paint := func(cv Canvas, d *DrawState, x, y float64) {
 		s := o.text(d)
-		sh, err := eng.Shape(mk(s))
+		sh, err := d.engine(eng).Shape(mk(s))
 		if err != nil {
 			return
 		}

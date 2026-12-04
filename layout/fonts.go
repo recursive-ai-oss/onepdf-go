@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync"
 
 	"recursiveai.org/go/onefont"
 	"recursiveai.org/go/onepdf"
@@ -79,6 +80,15 @@ type FontFace struct {
 	id int
 
 	colr colorState
+
+	metricsOnce sync.Once
+	metricsVal  onefont.Metrics
+}
+
+// metrics returns the face's metrics, read from the font tables once.
+func (f *FontFace) metrics() *onefont.Metrics {
+	f.metricsOnce.Do(func() { f.metricsVal = f.Font.Metrics() })
+	return &f.metricsVal
 }
 
 // ID is a small number unique within the registry, in registration order.

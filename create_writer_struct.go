@@ -383,7 +383,7 @@ type StructNode struct {
 	ref    Ref
 	typ    string
 	parent *StructNode
-	opts   StructureOptions
+	opts   *StructureOptions // nil when every option is empty, which is most elements
 	kids   []Object
 	kidBuf [1]Object // room for the one child most elements have
 	pg     Ref       // the first page the element has content on
@@ -392,6 +392,13 @@ type StructNode struct {
 
 // Type is the element's structure type, such as "P" or "Table".
 func (e *StructNode) Type() string { return e.typ }
+
+func (e *StructNode) options() StructureOptions {
+	if e.opts == nil {
+		return StructureOptions{}
+	}
+	return *e.opts
+}
 
 type structState struct {
 	root      Ref
@@ -463,7 +470,11 @@ func (w *DocumentWriter) beginStruct(parent *StructNode, typ string, o Structure
 	if err != nil {
 		return nil, err
 	}
-	e := &StructNode{w: w, ref: ref, typ: typ, parent: parent, opts: o}
+	e := &StructNode{w: w, ref: ref, typ: typ, parent: parent}
+	if o != (StructureOptions{}) {
+		kept := o // a copy: taking o's address would put every call's argument on the heap
+		e.opts = &kept
+	}
 	e.kids = e.kidBuf[:0]
 	if parent != nil {
 		parent.kids = append(parent.kids, ref)
@@ -549,7 +560,7 @@ func (w *DocumentWriter) writeStruct(e *StructNode) error {
 	// An element is not written behind the pages waiting for their compression: object
 	// order in a file is free, and waiting here would hold the caller until the page
 	// before it is compressed, for every element.
-	if e.opts.Attributes != nil {
+	if e.opts != nil && e.opts.Attributes != nil {
 		return w.writeObjectNow(e.ref, w.structDict(e))
 	}
 	// The common element has no attribute dictionary: its bytes are built
@@ -584,6 +595,7 @@ func (w *DocumentWriter) appendStructObject(b []byte, e *StructNode) []byte {
 		b = append(b, "/Pg "...)
 		b = appendRef(b, e.pg)
 	}
+	o := e.options()
 	str := func(k, v string) {
 		if v != "" {
 			b = append(b, '/')
@@ -592,12 +604,12 @@ func (w *DocumentWriter) appendStructObject(b []byte, e *StructNode) []byte {
 			b = writer.AppendString(b, string(TextString(v)))
 		}
 	}
-	str("ID", e.opts.ID)
-	str("T", e.opts.Title)
-	str("Alt", e.opts.Alt)
-	str("ActualText", e.opts.ActualText)
-	str("Lang", e.opts.Lang)
-	str("E", e.opts.Expansion)
+	str("ID", o.ID)
+	str("T", o.Title)
+	str("Alt", o.Alt)
+	str("ActualText", o.ActualText)
+	str("Lang", o.Lang)
+	str("E", o.Expansion)
 	if len(e.kids) > 0 {
 		enc := &w.structW.enc
 		b = append(b, "/K "...)
@@ -642,19 +654,20 @@ func (w *DocumentWriter) structDict(e *StructNode) *Dict {
 	if !e.pg.IsZero() {
 		d.set("Pg", e.pg)
 	}
+	o := e.options()
 	set := func(k, v string) {
 		if v != "" {
 			d.set(k, TextString(v))
 		}
 	}
-	set("ID", e.opts.ID)
-	set("T", e.opts.Title)
-	set("Alt", e.opts.Alt)
-	set("ActualText", e.opts.ActualText)
-	set("Lang", e.opts.Lang)
-	set("E", e.opts.Expansion)
-	if e.opts.Attributes != nil {
-		d.set("A", e.opts.Attributes)
+	set("ID", o.ID)
+	set("T", o.Title)
+	set("Alt", o.Alt)
+	set("ActualText", o.ActualText)
+	set("Lang", o.Lang)
+	set("E", o.Expansion)
+	if o.Attributes != nil {
+		d.set("A", o.Attributes)
 	}
 	switch len(e.kids) {
 	case 0:
@@ -717,9 +730,9 @@ func (p *StreamPage) BeginTaggedContent(e *StructNode, tag string) (int, error) 
 	p.hasPg = true
 	if e.pg.IsZero() {
 		e.pg = p.ref
-		e.kids = append(e.kids, Int(mcid))
+		e.kids = append(e.kids, boxInt(mcid))
 	} else if e.pg == p.ref {
-		e.kids = append(e.kids, Int(mcid))
+		e.kids = append(e.kids, boxInt(mcid))
 	} else {
 		m := NewDict()
 		m.set("Type", Name("MCR"))
@@ -729,6 +742,23 @@ func (p *StreamPage) BeginTaggedContent(e *StructNode, tag string) (int, error) 
 	}
 	p.BeginMarkedContentID(tag, mcid)
 	return mcid, p.err
+}
+
+// boxedInts holds small integers already converted to Object, so that a marked-content
+// identifier added to an element's children does not allocate: Go boxes an integer above 255
+// in a new value each time.
+var boxedInts = func() (t [2048]Object) {
+	for i := range t {
+		t[i] = Int(i)
+	}
+	return
+}()
+
+func boxInt(n int) Object {
+	if uint(n) < uint(len(boxedInts)) {
+		return boxedInts[n]
+	}
+	return Int(n)
 }
 
 func (w *DocumentWriter) finishStructure(cat *Dict) error {

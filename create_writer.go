@@ -134,6 +134,9 @@ func NewDocumentWriter(out io.Writer, opts ...WriterOption) *DocumentWriter {
 			o.applyWriter(&w.cfg)
 		}
 	}
+	if len(w.cfg.id) > 0 {
+		w.sum = nil // the file's ID is given, so nothing needs the hash of its bytes
+	}
 	if w.cfg.limits.MaxObjects > 0 {
 		w.max = w.cfg.limits.MaxObjects
 	} else if w.cfg.limits.MaxObjects == 0 {
@@ -209,7 +212,9 @@ func (w *DocumentWriter) rawNow(p []byte) {
 	}
 	n, err := w.out.Write(p)
 	w.n += int64(n)
-	w.sum.Write(p[:n])
+	if w.sum != nil {
+		w.sum.Write(p[:n])
+	}
 	if err != nil {
 		w.err = err
 	}

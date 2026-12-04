@@ -70,6 +70,10 @@ func (d *Document) loadObject(num, rev, depth int) (Object, error) {
 	return obj, nil
 }
 
+// panicOnInternalError makes loadEntry panic again after it has recorded a fault. Only the package's own
+// tests set it, so that a fault they or a fuzz target reach is a failure and not a quiet error.
+var panicOnInternalError bool
+
 // loadEntry reads the object for a cache miss and stores it. fl is the flight
 // this call leads, or nil; it is always ended.
 func (d *Document) loadEntry(num int, e xrefEntry, key objKey, rev, depth int, fl *flight) (obj Object, err error) {
@@ -79,6 +83,11 @@ func (d *Document) loadEntry(num int, e xrefEntry, key objKey, rev, depth int, f
 			// caller as an error and not as a panic, and the waiting loads get the same answer.
 			if r := recover(); r != nil {
 				obj, err = nil, formatErr(num, -1, "internal error while reading object %d: %v", num, r)
+				d.cache.end(key, fl, obj, err)
+				if panicOnInternalError {
+					panic(r)
+				}
+				return
 			}
 			d.cache.end(key, fl, obj, err)
 		}()

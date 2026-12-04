@@ -6,13 +6,13 @@
         "type": "Direct",
         "requested": "[1.26.0, )",
         "resolved": "1.26.0",
-        "contentHash": "9oRy6JRH4LDZF6zwRE3yV+3Q99rCWW3aG3/ycBLG8ZXTDAZwgaTl5whf/gtGIccABSvAkYc23bXHpyFZFWoOtA=="
+        "contentHash": "N3I8mizURO+K4HobMsi8qzaig0GJL0nBf5SWOcRUJ2ttI8TW2eEriGj8uS3EOdbSnV0fk3+0A43qrNXEdnl8JA=="
       },
       "RecursiveAI.OnePdf.Fonts": {
         "type": "Direct",
         "requested": "[1.26.0, )",
         "resolved": "1.26.0",
-        "contentHash": "Jz838nfM9r0lFi4ZkcrmdokrX1sW9UJBgHBne8uinn+8tv6DRRIjKDnLsTmmkJG1D1Irb2VYQkOGTNxZFAl+bQ==",
+        "contentHash": "bQY++Wp5hKqw5mfIVNBRBFYk6MpKc15pdW5/XMutV9SVnUv9fxn734fDaM87OlVthkrLpQbH8j0SHbVGFcbbcw==",
         "dependencies": {
           "RecursiveAI.OnePdf": "1.26.0"
         }

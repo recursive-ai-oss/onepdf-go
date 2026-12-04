@@ -2,6 +2,7 @@ package onepdf
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strconv"
 )
@@ -88,6 +89,7 @@ func (d *Document) pageopsSetPages(pages []*Dict) error {
 		byDict[p.dict] = p
 	}
 	shared := map[*Dict]Ref{}
+	fresh := map[*Dict]bool{}
 	for _, pd := range pages {
 		p := byDict[pd]
 		if p == nil {
@@ -124,6 +126,7 @@ func (d *Document) pageopsSetPages(pages []*Dict) error {
 			if err := pd.Set(in.key, v); err != nil {
 				return err
 			}
+			fresh[pd] = true
 		}
 	}
 	nodes := make([]*Dict, len(pages))
@@ -141,6 +144,7 @@ func (d *Document) pageopsSetPages(pages []*Dict) error {
 		}
 		nodes[i], refs[i], counts[i] = pd, r, 1
 	}
+	leaves := slices.Clone(nodes)
 	rootRef := root.Ref()
 	for len(nodes) > pageopsFanOut {
 		var nn []*Dict
@@ -185,7 +189,11 @@ func (d *Document) pageopsSetPages(pages []*Dict) error {
 	if err := root.Set("Kids", kids); err != nil {
 		return err
 	}
-	return root.Set("Count", Int(total))
+	if err := root.Set("Count", Int(total)); err != nil {
+		return err
+	}
+	d.pageopsInstall(leaves, cur, fresh)
+	return nil
 }
 
 func pageopsSetParent(n *Dict, parent Ref) error {
@@ -372,7 +380,9 @@ func (d *Document) ImportPagesContext(ctx context.Context, src *Document, indexe
 		return nil
 	}
 	mark := d.pageopsNext()
-	err := d.pageopsImport(ctx, src, srcPages, cur, sel, at, cfg)
+	// The target's page tree is rewritten once, by pageopsSetPages, which installs the new flattened
+	// tree; the many edits before it add objects that are not pages.
+	err := d.pageopsHold(func() error { return d.pageopsImport(ctx, src, srcPages, cur, sel, at, cfg) })
 	if err != nil {
 		d.pageopsRollback(mark)
 	}

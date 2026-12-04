@@ -307,17 +307,22 @@ func (c *layoutClass) buildItems(idx []int, stacked []bool) {
 		}
 		cx, cy = cx/4, cy/4
 		it.bounds = [4]float64{
-			math.Min(math.Min(q[0], q[2]), math.Min(q[4], q[6])),
-			math.Min(math.Min(q[1], q[3]), math.Min(q[5], q[7])),
-			math.Max(math.Max(q[0], q[2]), math.Max(q[4], q[6])),
-			math.Max(math.Max(q[1], q[3]), math.Max(q[5], q[7])),
+			min(min(q[0], q[2]), min(q[4], q[6])),
+			min(min(q[1], q[3]), min(q[5], q[7])),
+			max(max(q[0], q[2]), max(q[4], q[6])),
+			max(max(q[1], q[3]), max(q[5], q[7])),
 		}
 		it.size = g.Size()
 		if g.Vertical || stacked[gi] {
 			it.base = float64(cx*f.vx) + float64(cy*f.vy)
 		} else {
 			dx, dy := glyphDirection(g)
-			l := math.Hypot(dx, dy)
+			var l float64
+			if dy == 0 {
+				l = abs(dx) // Hypot(x, 0) is |x|; upright text is the common case
+			} else {
+				l = math.Hypot(dx, dy)
+			}
 			if l == 0 {
 				it.base = float64(g.M[4]*f.vx) + float64(g.M[5]*f.vy)
 			} else {
@@ -366,7 +371,7 @@ func (c *layoutClass) buildLines() {
 		if len(cl) > 0 {
 			mean := sum / float64(cnt)
 			sz := sizeSum / float64(cnt)
-			if abs(it.base-mean) <= lineBaselineTol*math.Min(it.size, sz) {
+			if abs(it.base-mean) <= lineBaselineTol*min(it.size, sz) {
 				spans[len(spans)-1].hi = pos + 1
 				sum += it.base
 				sizeSum += it.size
@@ -529,10 +534,10 @@ func (c *layoutClass) isScriptOf(run, line *cluster) bool {
 			if a.size > scriptSizeRatio*b.size {
 				continue
 			}
-			if abs(a.base-b.base) > scriptBaselineTol*math.Max(a.size, b.size) {
+			if abs(a.base-b.base) > scriptBaselineTol*max(a.size, b.size) {
 				continue
 			}
-			gap := math.Max(b.x0-a.x1, a.x0-b.x1)
+			gap := max(b.x0-a.x1, a.x0-b.x1)
 			if gap <= scriptGapTol*a.size {
 				return true
 			}
@@ -611,10 +616,10 @@ func (c *layoutClass) addFrag(li int, its []int) {
 		if it.space {
 			continue
 		}
-		f.x0 = math.Min(f.x0, it.x0)
-		f.x1 = math.Max(f.x1, it.x1)
-		f.y0 = math.Min(f.y0, it.y0)
-		f.y1 = math.Max(f.y1, it.y1)
+		f.x0 = min(f.x0, it.x0)
+		f.x1 = max(f.x1, it.x1)
+		f.y0 = min(f.y0, it.y0)
+		f.y1 = max(f.y1, it.y1)
 		sz += it.size
 		n++
 		for _, r := range c.gs[it.g].Text {

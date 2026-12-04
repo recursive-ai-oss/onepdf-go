@@ -192,6 +192,12 @@ func (d *Device) ShowText(run *device.GlyphRun, st *device.State) {
 	mcid := d.innermostMCID()
 	first := d.Slot
 	d.Slot += len(run.Glyphs)
+	// Within a horizontal run only each glyph's offset changes, so the four
+	// linear terms of the glyph-to-page matrix are worked out once. The offset
+	// goes through the same products and sums, in the same order, as
+	// GlyphMatrix followed by the multiplication with Flip.
+	rm, ctm, flip := run.Matrix, st.CTM, d.Flip
+	lin := device.Matrix{A: float64(run.Size * run.HScale), D: run.Size}.Mul(rm).Mul(ctm).Mul(flip)
 	for i := range run.Glyphs {
 		g := &run.Glyphs[i]
 		text := g.Unicode
@@ -205,15 +211,24 @@ func (d *Device) ShowText(run *device.GlyphRun, st *device.State) {
 			d.overflow = true
 			return
 		}
-		m := run.GlyphMatrix(i, st.CTM)
+		var m device.Matrix
 		adv := g.Width
 		if run.Vertical {
 			// The box hangs from origin 1, the glyph origin plus the position
 			// vector (ISO 32000-2 9.7.4.3); the advance is |w1|.
-			m = device.Translate(g.VX, g.VY).Mul(m)
+			m = device.Translate(g.VX, g.VY).Mul(run.GlyphMatrix(i, st.CTM))
 			adv = math.Abs(g.W1)
+			m = m.Mul(flip)
+		} else {
+			e0, f0 := g.X, g.Y+run.Rise
+			e1 := float64(e0*rm.A) + float64(f0*rm.C) + rm.E
+			f1 := float64(e0*rm.B) + float64(f0*rm.D) + rm.F
+			e2 := float64(e1*ctm.A) + float64(f1*ctm.C) + ctm.E
+			f2 := float64(e1*ctm.B) + float64(f1*ctm.D) + ctm.F
+			m = lin
+			m.E = float64(e2*flip.A) + float64(f2*flip.C) + flip.E
+			m.F = float64(e2*flip.B) + float64(f2*flip.D) + flip.F
 		}
-		m = m.Mul(d.Flip)
 		if !m.IsFinite() || (m.C == 0 && m.D == 0) { // the y axis has no length
 			continue
 		}

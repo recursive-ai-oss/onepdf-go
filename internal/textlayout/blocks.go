@@ -154,9 +154,9 @@ func (c *layoutClass) analyseBand(r []int) bandInfo {
 func stripesOverlap(a, b []stripe, minOverlap float64) bool {
 	for _, x := range a {
 		for _, y := range b {
-			lo := math.Max(x.lo, y.lo)
-			hi := math.Min(x.hi, y.hi)
-			if hi-lo >= minOverlap-1e-9 {
+			lo := max(x.lo, y.lo)
+			hi := min(x.hi, y.hi)
+			if hi-lo >= float64(minOverlap)-1e-9 {
 				return true
 			}
 		}
@@ -314,7 +314,7 @@ func (c *layoutClass) continueGroup(bands [][]int, info []bandInfo, i, j int, un
 		var next []stripe
 		for _, a := range gut {
 			for _, b := range info[k].stripes {
-				lo, hi := math.Max(a.lo, b.lo), math.Min(a.hi, b.hi)
+				lo, hi := max(a.lo, b.lo), min(a.hi, b.hi)
 				if hi > lo {
 					next = append(next, stripe{lo, hi})
 				}
@@ -356,7 +356,7 @@ func (c *layoutClass) continueGroup(bands [][]int, info []bandInfo, i, j int, un
 	}
 	bottom := math.Inf(-1)
 	for _, f := range bands[j] {
-		bottom = math.Max(bottom, c.frags[f].y1)
+		bottom = max(bottom, c.frags[f].y1)
 	}
 	for j+1 < len(bands) && len(info[j+1].stripes) == 0 {
 		b := bands[j+1]
@@ -364,7 +364,7 @@ func (c *layoutClass) continueGroup(bands [][]int, info []bandInfo, i, j int, un
 		clear := true
 		for _, f := range b {
 			fr := &c.frags[f]
-			top = math.Min(top, fr.y0)
+			top = min(top, fr.y0)
 			if fr.x1 > g.lo+1e-9 && fr.x0 < g.hi-1e-9 {
 				clear = false
 			}
@@ -375,7 +375,7 @@ func (c *layoutClass) continueGroup(bands [][]int, info []bandInfo, i, j int, un
 		j++
 		bottom = math.Inf(-1)
 		for _, f := range b {
-			bottom = math.Max(bottom, c.frags[f].y1)
+			bottom = max(bottom, c.frags[f].y1)
 		}
 	}
 	return j

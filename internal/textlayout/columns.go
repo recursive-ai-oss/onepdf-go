@@ -110,7 +110,7 @@ func meanCoverage(segs []glyphSegment, lo, hi float64) float64 {
 	}
 	var sum float64
 	for _, s := range segs {
-		a, b := math.Max(s.lo, lo), math.Min(s.hi, hi)
+		a, b := max(s.lo, lo), min(s.hi, hi)
 		if b > a {
 			sum += float64(float64(s.cover) * (b - a))
 		}
@@ -284,12 +284,12 @@ func (c *layoutClass) crossedColumns(r []int, unit float64) [][]int {
 			}
 			x0, x1 := math.Inf(1), math.Inf(-1)
 			for _, f := range col {
-				x0 = math.Min(x0, c.frags[f].x0)
-				x1 = math.Max(x1, c.frags[f].x1)
+				x0 = min(x0, c.frags[f].x0)
+				x1 = max(x1, c.frags[f].x1)
 			}
 			w := x1 - x0
-			minW = math.Min(minW, w)
-			maxW = math.Max(maxW, w)
+			minW = min(minW, w)
+			maxW = max(maxW, w)
 		}
 		if good && maxW <= crossedWidthRatio*minW {
 			return cols

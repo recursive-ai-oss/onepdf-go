@@ -29,7 +29,7 @@ type visBlock struct {
 }
 
 func unionRect(a, b [4]float64) [4]float64 {
-	return [4]float64{math.Min(a[0], b[0]), math.Min(a[1], b[1]), math.Max(a[2], b[2]), math.Max(a[3], b[3])}
+	return [4]float64{min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])}
 }
 
 var emptyRect = [4]float64{math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)}

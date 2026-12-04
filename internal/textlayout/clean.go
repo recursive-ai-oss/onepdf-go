@@ -124,7 +124,7 @@ func clean(in []Glyph, w, h float64, o *Options, consume bool, sc *Scratch) []Gl
 		out = make([]Glyph, 0, len(in))
 	}
 	for i := range in {
-		g := in[i]
+		g := &in[i]
 		if !finite(g.Advance) || !finite(g.Ascent) || !finite(g.Descent) {
 			continue
 		}
@@ -151,13 +151,20 @@ func clean(in []Glyph, w, h float64, o *Options, consume bool, sc *Scratch) []Gl
 				continue
 			}
 		}
-		out = append(out, g)
+		if consume && len(out) == i {
+			out = out[:i+1] // nothing before it was dropped: the glyph is already in place
+		} else {
+			out = append(out, *g)
+		}
 	}
 	// /ActualText: the first glyph of a span carries the string, the rest
 	// keep their geometry and lose their text.
-	carrier := map[int]bool{}
+	var carrier map[int]bool
 	for i := range out {
 		if out[i].Span > 0 && out[i].HasActualText {
+			if carrier == nil {
+				carrier = map[int]bool{}
+			}
 			carrier[out[i].Span] = true
 		}
 	}

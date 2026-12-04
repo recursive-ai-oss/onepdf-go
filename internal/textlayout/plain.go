@@ -112,7 +112,7 @@ func contentText(gs []Glyph, o *Options) string {
 			along := float64(ex*pux) + float64(ey*puy)
 			across := float64(ex*puy) - float64(ey*pux)
 			_ = pend
-			em := math.Max(size, prev.Size())
+			em := max(size, prev.Size())
 			switch {
 			case !sameDir || abs(across) > 0.5*em || along < -3*em:
 				trim()

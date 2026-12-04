@@ -53,7 +53,7 @@ type objKey struct {
 
 // xrefSection is one cross-reference section: a revision of the file.
 type xrefSection struct {
-	entries map[int]xrefEntry
+	entries *xrefMap
 	trailer *Dict
 	offset  int64 // as stated in startxref or /Prev, relative to the base
 	stream  bool
@@ -79,11 +79,10 @@ func (d *Document) lookupAt(num, rev int) (XRefEntry, bool) {
 // entryAt finds the entry for num as the file looked at the end of revision rev.
 func (d *Document) entryAt(num, rev int) (xrefEntry, bool) {
 	if rev >= d.newest || rev < 0 {
-		e, ok := d.merged[num]
-		return e, ok
+		return d.merged.get(num)
 	}
 	for i := rev; i >= 0; i-- {
-		if e, ok := d.sections[i].entries[num]; ok {
+		if e, ok := d.sections[i].entries.get(num); ok {
 			return e, true
 		}
 	}
@@ -133,18 +132,22 @@ func (d *Document) readStructure() error {
 		d.sections[n-1-i] = s
 	}
 	d.newest = n - 1
-	total := 0
-	for _, s := range d.sections {
-		total += len(s.entries)
-	}
-	d.merged = make(map[int]xrefEntry, total)
 	highest := 0
-	for _, s := range d.sections {
-		for num, e := range s.entries {
-			d.merged[num] = e
-			if num > highest {
-				highest = num
+	if n == 1 {
+		// One section is the whole view: share it instead of copying every entry.
+		d.merged = d.sections[0].entries
+		highest = d.merged.highest()
+	} else {
+		total := 0
+		for _, s := range d.sections {
+			total += s.entries.len()
+			if h := s.entries.highest(); h > highest {
+				highest = h
 			}
+		}
+		d.merged = newXrefMap(total, highest)
+		for _, s := range d.sections {
+			s.entries.each(d.merged.set)
 		}
 	}
 	d.objects = highest + 1

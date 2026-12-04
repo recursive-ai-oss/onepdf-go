@@ -21,7 +21,7 @@ func (f *Font) PostScriptName() string {
 }
 
 // HasGlyphNames reports whether the post table names glyphs.
-func (f *Font) HasGlyphNames() bool { return len(f.glyphNames) > 0 }
+func (f *Font) HasGlyphNames() bool { f.loadGlyphNames(); return len(f.glyphNames) > 0 }
 
 // GlyphName returns the post table name of a glyph, ".notdef" for glyph 0
 // and "" when the font has no name for it.
@@ -29,6 +29,7 @@ func (f *Font) GlyphName(gid int) string {
 	if gid == 0 {
 		return ".notdef"
 	}
+	f.loadGlyphNames()
 	if gid > 0 && gid < len(f.glyphNames) {
 		return f.glyphNames[gid]
 	}

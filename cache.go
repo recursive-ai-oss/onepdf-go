@@ -34,6 +34,7 @@ func makeCacheKey(kind cacheKind, k objKey) cacheKey {
 type cacheEntry struct {
 	key        cacheKey
 	stm        *Stream // set for the decoded data of a stream, which is keyed by the stream
+	stamp      decodeStamp
 	val        any
 	size       int64
 	prev, next *cacheEntry
@@ -106,11 +107,11 @@ func (c *objCache) get(k cacheKey) (any, bool) {
 }
 
 // getDecoded returns the decoded data of a stream and marks it as recently used.
-func (c *objCache) getDecoded(s *Stream) ([]byte, bool) {
+func (c *objCache) getDecoded(s *Stream, st decodeStamp) ([]byte, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, ok := c.decoded[s]
-	if !ok {
+	if !ok || e.stamp != st {
 		return nil, false
 	}
 	c.touch(e)
@@ -130,8 +131,8 @@ func (c *objCache) putObject(k cacheKey, v any, size int64) {
 }
 
 // putDecoded adds the decoded data of a stream; see add.
-func (c *objCache) putDecoded(s *Stream, data []byte, size int64) {
-	c.add(&cacheEntry{stm: s, val: data, size: size})
+func (c *objCache) putDecoded(s *Stream, st decodeStamp, data []byte, size int64) {
+	c.add(&cacheEntry{stm: s, stamp: st, val: data, size: size})
 }
 
 // remove takes an entry out of the list and its map.

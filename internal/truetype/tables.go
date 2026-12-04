@@ -1,5 +1,7 @@
 package truetype
 
+import "sync"
+
 // CMap is one subtable of the cmap table (OpenType cmap).
 type CMap struct {
 	PlatformID, EncodingID int
@@ -227,6 +229,9 @@ func (c *CMap) ReverseUnicode(maxGlyph int) map[int]uint32 {
 	return out
 }
 
+// readPost checks the post table and arranges for its glyph names to be read when first asked for: building
+// the name list and index of a font with thousands of glyphs costs more than everything else a parse does, and
+// most callers never look a glyph up by name.
 func (f *Font) readPost() {
 	t := f.tab("post")
 	if len(t) < 32 {
@@ -235,12 +240,14 @@ func (f *Font) readPost() {
 	switch be32(t, 0) {
 	case 0x00010000:
 		n := min(f.NumGlyphs, len(macGlyphNames))
-		f.setGlyphNames(func(g int) string {
-			if g < n {
-				return macGlyphNames[g]
-			}
-			return ""
-		}, n)
+		f.post = &postNames{load: func() {
+			f.setGlyphNames(func(g int) string {
+				if g < n {
+					return macGlyphNames[g]
+				}
+				return ""
+			}, n)
+		}}
 		return
 	case 0x00020000:
 	default:
@@ -253,26 +260,41 @@ func (f *Font) readPost() {
 	if 34+n*2 > len(t) || n > maxPoints {
 		return
 	}
-	var custom []string
-	for p := 34 + n*2; p < len(t); {
-		l := int(t[p])
-		p++
-		if p+l > len(t) {
-			break
+	f.post = &postNames{load: func() {
+		var custom []string
+		for p := 34 + n*2; p < len(t); {
+			l := int(t[p])
+			p++
+			if p+l > len(t) {
+				break
+			}
+			custom = append(custom, string(t[p:p+l]))
+			p += l
 		}
-		custom = append(custom, string(t[p:p+l]))
-		p += l
+		f.setGlyphNames(func(g int) string {
+			idx := be16(t, 34+g*2)
+			switch {
+			case idx >= 258 && idx-258 < len(custom):
+				return custom[idx-258]
+			case idx < 258:
+				return macGlyphNames[idx]
+			}
+			return ""
+		}, n)
+	}}
+}
+
+// postNames is the glyph-name reading of the post table, run once on first use.
+type postNames struct {
+	once sync.Once
+	load func()
+}
+
+// loadGlyphNames reads the post table's glyph names if there are any and they have not been read.
+func (f *Font) loadGlyphNames() {
+	if f.post != nil {
+		f.post.once.Do(f.post.load)
 	}
-	f.setGlyphNames(func(g int) string {
-		idx := be16(t, 34+g*2)
-		switch {
-		case idx >= 258 && idx-258 < len(custom):
-			return custom[idx-258]
-		case idx < 258:
-			return macGlyphNames[idx]
-		}
-		return ""
-	}, n)
 }
 
 func (f *Font) setGlyphNames(name func(g int) string, n int) {
@@ -291,6 +313,7 @@ func (f *Font) setGlyphNames(name func(g int) string, n int) {
 
 // GIDByName finds a glyph by its post table name.
 func (f *Font) GIDByName(name string) (int, bool) {
+	f.loadGlyphNames()
 	g, ok := f.nameToGID[name]
 	return g, ok
 }

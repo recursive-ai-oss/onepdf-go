@@ -77,3 +77,37 @@ func BenchmarkInterpretVectorToList(b *testing.B) {
 		}
 	}
 }
+
+// Path painting must not allocate per operator, and recording must not
+// allocate per item: the bounds are loose multiples of the page's item count
+// that a regression to one allocation per operand or per state copy exceeds.
+func TestInterpretAllocationBounds(t *testing.T) {
+	const n = 1000
+	d, err := OpenBytes(vectorPage(n).bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := d.Page(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Interpret(device.Base{}); err != nil { // warm caches
+		t.Fatal(err)
+	}
+	bare := testing.AllocsPerRun(5, func() {
+		if err := p.Interpret(device.Base{}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if bare > 100 {
+		t.Errorf("interpreting %d paths into a bare device made %.0f allocations, want a constant", n, bare)
+	}
+	rec := testing.AllocsPerRun(5, func() {
+		if _, err := p.InterpretToList(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if rec > n/2 {
+		t.Errorf("recording %d paths made %.0f allocations, want well under one per path", n, rec)
+	}
+}

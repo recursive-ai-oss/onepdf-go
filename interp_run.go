@@ -221,6 +221,7 @@ const (
 
 // stream is the per-content-stream execution state.
 type stream struct {
+	nbuf      [8]float64
 	res       *Dict
 	path      device.Path
 	cx, cy    float64 // current point
@@ -265,8 +266,9 @@ func (in *interp) runStream(data []byte, res *Dict, uncolored bool) {
 		in.obs.beginStream(s, src, data)
 	}
 	opStart := 0
+	var tok lex.Token
 	for in.err == nil {
-		tok := lx.Next()
+		lx.NextInto(&tok)
 		if len(s.ops) == 0 {
 			opStart = tok.Start
 		}
@@ -371,8 +373,9 @@ func (s *stream) nums(n int) ([]float64, bool) {
 	if len(s.ops) < n {
 		return nil, false
 	}
-	var buf [8]float64
-	out := buf[:0]
+	// The result lives in the stream, so it stays valid until the next call and
+	// costs no allocation; every caller reads it before asking again.
+	out := s.nbuf[:0]
 	for _, o := range s.ops[len(s.ops)-n:] {
 		if o.kind != opNum || math.IsNaN(o.f) || math.IsInf(o.f, 0) {
 			return nil, false

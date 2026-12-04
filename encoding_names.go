@@ -2,6 +2,7 @@ package onepdf
 
 import (
 	"strings"
+	"sync"
 
 	"recursiveai.org/go/onepdf/internal/fontdata"
 	"recursiveai.org/go/onepdf/internal/pdfstr"
@@ -102,13 +103,22 @@ func standard14Name(base string) string {
 
 // macRomanCode finds the MacRomanEncoding code of a glyph name.
 func macRomanCode(name string) (int, bool) {
-	for c, n := range fontdata.MacRomanEncoding {
-		if n == name {
-			return c, true
+	macRomanOnce.Do(func() {
+		macRomanCodes = make(map[string]int, len(fontdata.MacRomanEncoding))
+		for c, n := range fontdata.MacRomanEncoding {
+			if _, dup := macRomanCodes[n]; !dup {
+				macRomanCodes[n] = c // the lowest code wins, as a scan in code order would give
+			}
 		}
-	}
-	return 0, false
+	})
+	c, ok := macRomanCodes[name]
+	return c, ok
 }
+
+var (
+	macRomanOnce  sync.Once
+	macRomanCodes map[string]int
+)
 
 // baseEncodingByName returns the named predefined encoding.
 func baseEncodingByName(name string) *[256]string {

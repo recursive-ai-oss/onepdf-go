@@ -145,7 +145,7 @@ func (d *Document) convertPDFA(ctx context.Context, w io.Writer, cfg convertConf
 	if len(vs) > 0 {
 		return nil, cv.cfg.mk(vs)
 	}
-	so := []SaveOption{withPDFAConfig(pdfaConfig{Part: o.Part, Conformance: o.Conformance, Language: o.Language, NoLibraryFonts: true}, cfg.mk)}
+	so := []SaveOption{withCheckedPDFAConfig(pdfaConfig{Part: o.Part, Conformance: o.Conformance, Language: o.Language, NoLibraryFonts: true}, cfg.mk)}
 	if enc {
 		so = append(so, WithoutEncryption())
 	}

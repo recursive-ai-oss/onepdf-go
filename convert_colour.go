@@ -31,7 +31,7 @@ func (cv *converter) colour(o pdfaConfig) error {
 	d := cv.d
 	ck := &pdfaCheck{d: d, ctx: cv.ctx, o: o, kinds: map[string]int{}, page: -1, uses: map[string]pdfaUse{}, defaults: map[string]*pdfaDefaults{},
 		seenRes: map[*Dict]bool{}, seenObj: map[int]bool{}, seenFonts: map[*Dict]bool{}, seenForm: map[int]bool{}, seenCS: map[int]bool{},
-		seenICC: map[int]bool{}, fontStrings: map[*Dict][][]byte{}, fontObj: map[*Dict]int{}, seenAct: map[*Dict]bool{}, refCtx: map[int][2]string{}, full: false}
+		seenICC: map[int]bool{}, fontStrings: map[*Dict][][]byte{}, fontObj: map[*Dict]int{}, seenAct: map[*Dict]bool{}, refCtx: map[int][2]string{}, full: false, collectOnly: true}
 	func() {
 		defer func() { recover() }()
 		ck.run()
@@ -131,12 +131,12 @@ func (cv *converter) colour(o pdfaConfig) error {
 }
 
 func (cv *converter) profileRef(profile []byte, n int) (Ref, error) {
-	ps := NewStream(NewDict(), nil)
-	ps.dict.set("N", Int(n))
-	if err := ps.SetData(profile, true); err != nil {
-		return Ref{}, err
+	ps := iccProfileStream(profile, n)
+	ref, err := cv.d.AddObject(ps)
+	if err == nil {
+		ps.primeDecoded(append([]byte(nil), profile...))
 	}
-	return cv.d.AddObject(ps)
+	return ref, err
 }
 
 // metadata copies what only the old XMP packet said into the Info dictionary, then writes a new packet from

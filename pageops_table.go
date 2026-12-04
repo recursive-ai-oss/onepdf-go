@@ -71,5 +71,6 @@ func (d *Document) pageopsInstall(pages []*Dict, old []*Page, fresh map[*Dict]bo
 	delete(d.pages, d.newest)
 	d.pageTab = pageTable{pages: out, byObj: byObj}
 	d.pageTab.once.Do(func() {})
+	d.pageTab.built.Store(true)
 	d.mu.Unlock()
 }

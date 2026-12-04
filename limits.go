@@ -20,6 +20,10 @@ type Limits struct {
 	// MaxObjects is the most indirect objects a file may hold: the highest
 	// object number plus one, and the number of cross-reference entries. Default 2^23.
 	MaxObjects int
+	// MaxFilterChain is the most filters one stream's /Filter array may list.
+	// A longer chain fails with an error matching ErrLimit before any filter
+	// runs. Real files use at most six. Default 32.
+	MaxFilterChain int
 	// MaxOperators is the most content-stream operators one page may run. Default 2^24.
 	MaxOperators int
 	// MaxDeviceCalls is the most calls one page may make to its device (paths,
@@ -64,6 +68,7 @@ func DefaultLimits() Limits {
 		MaxNesting:        256,
 		MaxRecursion:      32,
 		MaxObjects:        1 << 23,
+		MaxFilterChain:    32,
 		MaxOperators:      1 << 24,
 		MaxDeviceCalls:    interpMaxDeviceCalls,
 		MaxGlyphs:         interpMaxGlyphs,
@@ -81,7 +86,7 @@ func DefaultLimits() Limits {
 // files you trust: a hostile file can then make the library allocate without end.
 func UnboundedLimits() Limits {
 	return Limits{
-		MaxDecodedStream: -1, MaxExpansionRatio: -1, MaxNesting: -1, MaxRecursion: -1, MaxObjects: -1,
+		MaxDecodedStream: -1, MaxExpansionRatio: -1, MaxNesting: -1, MaxRecursion: -1, MaxObjects: -1, MaxFilterChain: -1,
 		MaxOperators: -1, MaxDeviceCalls: -1, MaxGlyphs: -1, MaxFunctionOps: -1, MaxImagePixels: -1,
 		MaxMetadata: -1, ExpansionThreshold: -1, MaxAppearanceItems: -1, MaxAppearanceText: -1,
 	}
@@ -107,6 +112,9 @@ func (l Limits) withDefaults() Limits {
 	}
 	if l.MaxObjects == 0 {
 		l.MaxObjects = d.MaxObjects
+	}
+	if l.MaxFilterChain == 0 {
+		l.MaxFilterChain = d.MaxFilterChain
 	}
 	if l.MaxOperators == 0 {
 		l.MaxOperators = d.MaxOperators

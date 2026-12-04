@@ -168,11 +168,33 @@ func (d *Document) MatchEmbeddedFontWidthsContext(ctx context.Context, opts ...W
 	if len(cands) == 0 {
 		return rep, nil
 	}
-	dicts := make([]*Dict, len(cands))
-	for i, c := range cands {
-		dicts[i] = c.dict
+	// Only a CFF program is compared, and the pages are interpreted to learn which codes its font shows, so
+	// the fonts with another kind of program do not ask for the pass.
+	supported := func(c cand) bool {
+		s3 := c.desc.Stream("FontFile3")
+		if s3 == nil {
+			return false
+		}
+		sub, _ := s3.Dict().Name("Subtype")
+		return sub == "Type1C" || sub == "CIDFontType0C"
 	}
-	shown := d.fontCodesShown(ctx, dicts)
+	var dicts []*Dict
+	for _, c := range cands {
+		if supported(c) {
+			dicts = append(dicts, c.dict)
+		}
+	}
+	var shownAll []map[uint32]bool
+	if len(dicts) > 0 {
+		shownAll = d.fontCodesShown(ctx, dicts)
+	}
+	shown := make([]map[uint32]bool, len(cands))
+	for i, k := 0, 0; i < len(cands); i++ {
+		if supported(cands[i]) {
+			shown[i] = shownAll[k]
+			k++
+		}
+	}
 	for i, c := range cands {
 		if err := ctx.Err(); err != nil {
 			return rep, err

@@ -44,6 +44,7 @@ type Font struct {
 	locaLong    bool
 	numHMetrics int
 	cmaps       []CMap
+	post        *postNames // set when the post table has glyph names; loadGlyphNames reads them
 	glyphNames  []string
 	nameToGID   map[string]int
 	tricky      bool

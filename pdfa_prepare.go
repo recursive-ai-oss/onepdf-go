@@ -181,15 +181,12 @@ func (d *Document) pdfaIntent() error {
 // pdfaAddIntent stores a profile and the GTS_PDFA1 output intent naming it.
 func (d *Document) pdfaAddIntent(profile []byte, n int, condition string) error {
 	cat := d.Catalog()
-	ps := NewStream(NewDict(), nil)
-	ps.dict.set("N", Int(n))
-	if err := ps.SetData(profile, true); err != nil {
-		return err
-	}
+	ps := iccProfileStream(profile, n)
 	pref, err := d.AddObject(ps)
 	if err != nil {
 		return err
 	}
+	ps.primeDecoded(append([]byte(nil), profile...))
 	oi := NewDict()
 	oi.set("Type", Name("OutputIntent"))
 	oi.set("S", Name("GTS_PDFA1"))

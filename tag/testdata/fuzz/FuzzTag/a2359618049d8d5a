@@ -1,0 +1,3 @@
+go test fuzz v1
+string("BT/F1 9 Tf 10 9\xec\xec(one)10(0\x910) \" 0000000000000")
+byte('i')

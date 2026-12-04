@@ -123,6 +123,9 @@ func (s *Stream) DecodeImage(opt ImageOptions) (*Image, error) {
 // decoded under the same context. A cancelled decode returns ctx.Err() and no
 // image; it is not recorded as a damaged image.
 func (s *Stream) DecodeImageContext(ctx context.Context, opt ImageOptions) (*Image, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return s.decodeImage(ctx, opt, false)
 }
 

@@ -9,6 +9,11 @@
 // matrices and clips decide what lies under an area exactly as they decide what
 // is drawn.
 //
+// Streams that a page uses through another object are not rewritten: when a soft-mask group, a tiling-pattern cell
+// or a Type 3 glyph procedure draws under an area, the operator that paints with it (the object under the mask, the
+// path or text filled with the pattern, the glyph) is removed whole. A form XObject is rewritten, in a copy when
+// other pages share it.
+//
 // # Safety
 //
 // The document must have been opened with onepdf.WithEditing. Redaction fails

@@ -48,6 +48,9 @@ type interp struct {
 	maxGlyphs      int // glyphs per page; 0 means no bound
 	calls, glyphs  int // device calls and glyphs so far on this page
 	opFree         [][]operand
+	runBuf         device.GlyphRun // reused by showString for runs no one keeps
+	glyphBuf       []device.Glyph
+	strBuf         []byte // a TJ string, reused for each one
 
 	csCache  map[csKey]*colorSpace
 	fonts    map[fontKey]*fontEntry

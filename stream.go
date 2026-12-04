@@ -166,6 +166,9 @@ func (s *Stream) DecodePartial() (data []byte, rest []Filter, err error) {
 // runs to its end, bounded by the document's limits. Data decoded so far is
 // not returned on cancellation.
 func (s *Stream) DecodeContext(ctx context.Context) ([]byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	data, rest, err := s.decodePartial(ctx, 0)
 	if err != nil {
 		return data, err
@@ -179,6 +182,9 @@ func (s *Stream) DecodeContext(ctx context.Context) ([]byte, error) {
 // DecodePartialContext is DecodePartial that stops when ctx is done, with the
 // same checking as DecodeContext.
 func (s *Stream) DecodePartialContext(ctx context.Context) (data []byte, rest []Filter, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return s.decodePartial(ctx, 0)
 }
 

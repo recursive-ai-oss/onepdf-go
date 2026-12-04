@@ -69,6 +69,9 @@ func Remove(doc *onepdf.Document, opts ...RemoveOption) (*RemoveResult, error) {
 
 // RemoveContext is Remove with cancellation, checked between pages; a cancelled call changes nothing it had not already written.
 func RemoveContext(ctx context.Context, doc *onepdf.Document, opts ...RemoveOption) (*RemoveResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var cfg hook.RemoveConfig
 	for _, o := range opts {
 		if o != nil {
@@ -138,6 +141,9 @@ func ArtifactGraphics(doc *onepdf.Document) (*GraphicsResult, error) {
 // ctx is done, between pages, and returns ctx's error with the result so far.
 // Pages already done keep their change; running it again does the rest.
 func ArtifactGraphicsContext(ctx context.Context, doc *onepdf.Document) (*GraphicsResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if doc == nil {
 		return nil, argErr("no document")
 	}

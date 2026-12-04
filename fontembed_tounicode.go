@@ -259,6 +259,9 @@ func (d *Document) AddMissingToUnicode(opts ...ToUnicodeOption) (*ToUnicodeRepor
 // the codes they show, and between fonts. Fonts already given their map keep
 // it; nothing is half written.
 func (d *Document) AddMissingToUnicodeContext(ctx context.Context, opts ...ToUnicodeOption) (*ToUnicodeReport, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if !d.Editable() {
 		return nil, ErrNotEditable
 	}

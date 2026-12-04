@@ -158,6 +158,9 @@ func (d *Document) EmbedSubstituteFonts(opts ...SubstituteOption) (*SubstituteRe
 // cancellation: the context is checked between pages when finding which codes
 // each font shows and between fonts.
 func (d *Document) EmbedSubstituteFontsContext(ctx context.Context, opts ...SubstituteOption) (*SubstituteReport, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if !d.Editable() {
 		return nil, ErrNotEditable
 	}

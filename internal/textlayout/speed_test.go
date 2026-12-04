@@ -106,10 +106,36 @@ func TestOrderLineLTRMatchesGeneral(t *testing.T) {
 			w.gl = []int{i}
 			vl.words = append(vl.words, w)
 		}
-		fast := orderLineLTR(&vl)
-		slow := orderLine(&vl, false, true, nil) // the general path (no controls are present)
+		fast := orderLineLTR(&vl, nil)
+		slow := orderLine(&vl, false, true, nil, nil) // the general path (no controls are present)
 		if !reflect.DeepEqual(fast, slow) {
 			t.Fatalf("round %d: %+v differs from %+v", round, fast, slow)
+		}
+	}
+}
+
+// Two glyphs of the same text whose origins are within a tenth of the size on
+// both axes are found wherever they sit relative to the grid cells, including
+// across cell borders and at negative positions.
+func TestDuplicatePossibleAcrossCellBorders(t *testing.T) {
+	r := rand.New(rand.NewSource(11))
+	var sc Scratch
+	for round := 0; round < 20000; round++ {
+		size := 1 + r.Float64()*40
+		near := 0.1 * size
+		x := (r.Float64() - 0.5) * 2000
+		y := (r.Float64() - 0.5) * 2000
+		dx := (r.Float64()*2 - 1) * near * 0.999
+		dy := (r.Float64()*2 - 1) * near * 0.999
+		gs := []Glyph{
+			{Text: "a", M: [6]float64{size, 0, 0, size, x, y}},
+			{Text: "a", M: [6]float64{size, 0, 0, size, x + dx, y + dy}},
+		}
+		if r.Intn(2) == 0 {
+			gs[0], gs[1] = gs[1], gs[0]
+		}
+		if !duplicatePossible(gs, &sc) {
+			t.Fatalf("round %d: size %g at (%g, %g) offset (%g, %g) not found", round, size, x, y, dx, dy)
 		}
 	}
 }

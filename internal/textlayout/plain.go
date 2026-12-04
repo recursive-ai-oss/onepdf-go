@@ -157,7 +157,7 @@ func layoutText(gs []Glyph, o *Options, sc *Scratch) string {
 	}
 	cls := classify(gs)
 	stacked := make([]bool, len(gs))
-	byClass := splitByClass(cls)
+	byClass := splitByClass(cls, sc)
 	order := []int{0, 1, 2, 3}
 	sort.SliceStable(order, func(a, b int) bool { return len(byClass[order[a]]) > len(byClass[order[b]]) })
 	var parts []string
@@ -167,12 +167,14 @@ func layoutText(gs []Glyph, o *Options, sc *Scratch) string {
 			continue
 		}
 		c := &layoutClass{gs: gs, stacked: stacked, sc: sc}
+		c.useScratch(k)
 		c.frame = classFrame(gs, ix, k, sc)
 		c.buildItems(ix, stacked)
 		c.buildLines()
 		if s := c.gridText(o); s != "" {
 			parts = append(parts, s)
 		}
+		c.releaseScratch()
 	}
 	return strings.Join(parts, "\n\n")
 }

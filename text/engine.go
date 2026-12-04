@@ -85,17 +85,18 @@ func (ws *workspace) finish(dev *pagetext.Device) {
 
 // collect runs the page and returns its cleaned glyphs, which are the glyphs
 // extraction analyses. The slice is the caller's.
-func collect(ctx context.Context, src pageSource, page any, index int, cfg config) ([]textlayout.Glyph, error) {
+func collect(ctx context.Context, src pageSource, page any, index int, cfg config) ([]textlayout.Glyph, *textlayout.Side, error) {
 	var ws workspace
 	dev := newPageDevice(src, &ws)
 	if err := src.Run(ctx, page, dev); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	glyphs, width, height, overflow := dev.Result()
 	if overflow {
-		return nil, src.GlyphLimitError(dev.MaxGlyphs)
+		return nil, nil, src.GlyphLimitError(dev.MaxGlyphs)
 	}
-	return textlayout.Clean(textlayout.Input{Index: index, Width: width, Height: height, Glyphs: glyphs, Consume: true, Scratch: &ws.sc}, cfg.Opts), nil
+	side := dev.Side()
+	return textlayout.Clean(textlayout.Input{Index: index, Width: width, Height: height, Glyphs: glyphs, Side: side, Consume: true, Scratch: &ws.sc}, cfg.Opts), side, nil
 }
 
 // extractPage extracts one page handle of src.
@@ -110,7 +111,7 @@ func extractPage(ctx context.Context, ws *workspace, src pageSource, page any, i
 		ws.finish(dev)
 		return nil, src.GlyphLimitError(dev.MaxGlyphs)
 	}
-	in := textlayout.Input{Index: index, Width: width, Height: height, Glyphs: glyphs, Tree: tree, Consume: true, Scratch: &ws.sc}
+	in := textlayout.Input{Index: index, Width: width, Height: height, Glyphs: glyphs, Side: dev.Side(), Tree: tree, Consume: true, Scratch: &ws.sc}
 	res := textlayout.AnalyzeBlocks(in, cfg.Opts)
 	pt := newPage(res, cfg, retain)
 	ws.finish(dev)
@@ -118,18 +119,18 @@ func extractPage(ctx context.Context, ws *workspace, src pageSource, page any, i
 	if !retain {
 		pt.reread = func() ([]Glyph, error) {
 			// The extraction context may be over by the time glyphs are asked for.
-			gs, err := collect(context.Background(), src, page, index, cfg)
+			gs, side, err := collect(context.Background(), src, page, index, cfg)
 			if err != nil {
 				return nil, err
 			}
 			out := make([]Glyph, len(gs))
 			for i := range gs {
-				out[i] = glyphFrom(&gs[i])
+				out[i] = glyphFrom(&gs[i], side)
 			}
 			return out, nil
 		}
 		pt.rereadLayout = func() []textlayout.Glyph {
-			gs, err := collect(context.Background(), src, page, index, cfg)
+			gs, _, err := collect(context.Background(), src, page, index, cfg)
 			if err != nil {
 				return nil
 			}
@@ -163,12 +164,66 @@ func (x *engine) Page(ctx context.Context, i int) (*PageText, error) {
 func (x *engine) All(ctx context.Context) ([]*PageText, error) {
 	n := x.PageCount()
 	out := make([]*PageText, n)
+	retain := x.retain(false)
+	err := x.eachPage(ctx, func(cctx context.Context, ws *workspace, i int) error {
+		p, err := x.src.Page(i)
+		if err == nil {
+			out[i], err = extractPage(cctx, ws, x.src, p, i, x.cfg, retain, x.tree[i])
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if x.cfg.Opts.DetectHeadersAndFooters {
+		FlagHeadersAndFooters(out)
+	}
+	return out, nil
+}
+
+// contentPage is the plain text of one page in content order. It needs only the
+// cleaned glyphs, so it skips the words, lines and blocks.
+func contentPage(ctx context.Context, ws *workspace, src pageSource, page any, index int, cfg config) (string, error) {
+	dev := newPageDevice(src, ws)
+	if err := src.Run(ctx, page, dev); err != nil {
+		ws.finish(dev)
+		return "", err
+	}
+	glyphs, width, height, overflow := dev.Result()
+	if overflow {
+		ws.finish(dev)
+		return "", src.GlyphLimitError(dev.MaxGlyphs)
+	}
+	gs := textlayout.Clean(textlayout.Input{Index: index, Width: width, Height: height, Glyphs: glyphs, Side: dev.Side(), Consume: true, Scratch: &ws.sc}, cfg.Opts)
+	t := textlayout.ContentText(gs, &cfg.Opts)
+	ws.finish(dev)
+	return t, nil
+}
+
+// AllContent returns the plain text of every page in content order, in
+// parallel, without building the words, lines and blocks.
+func (x *engine) AllContent(ctx context.Context) ([]string, error) {
+	out := make([]string, x.PageCount())
+	err := x.eachPage(ctx, func(cctx context.Context, ws *workspace, i int) error {
+		p, err := x.src.Page(i)
+		if err == nil {
+			out[i], err = contentPage(cctx, ws, x.src, p, i, x.cfg)
+		}
+		return err
+	})
+	return out, err
+}
+
+// eachPage runs fn for every page index, in parallel at the configured
+// degree, each worker with its own workspace. The error of the lowest page
+// that failed for its own reason is returned; the context's error otherwise.
+func (x *engine) eachPage(ctx context.Context, fn func(ctx context.Context, ws *workspace, i int) error) error {
+	n := x.PageCount()
 	workers := x.cfg.Parallelism
 	if workers <= 0 {
 		workers = min(4, runtime.NumCPU())
 	}
 	workers = max(1, min(workers, n))
-	retain := x.retain(false)
 	errs := make([]error, n)
 	var next int
 	var mu sync.Mutex
@@ -188,11 +243,7 @@ func (x *engine) All(ctx context.Context) ([]*PageText, error) {
 				if i >= n || cctx.Err() != nil {
 					return
 				}
-				p, err := x.src.Page(i)
-				if err == nil {
-					out[i], err = extractPage(cctx, &ws, x.src, p, i, x.cfg, retain, x.tree[i])
-				}
-				if err != nil {
+				if err := fn(cctx, &ws, i); err != nil {
 					errs[i] = err
 					cancel()
 					return
@@ -205,14 +256,8 @@ func (x *engine) All(ctx context.Context) ([]*PageText, error) {
 	// the workers met them in.
 	for i, err := range errs {
 		if err != nil && !errors.Is(err, context.Canceled) {
-			return nil, fmt.Errorf("page %d: %w", i, err)
+			return fmt.Errorf("page %d: %w", i, err)
 		}
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if x.cfg.Opts.DetectHeadersAndFooters {
-		FlagHeadersAndFooters(out)
-	}
-	return out, nil
+	return ctx.Err()
 }

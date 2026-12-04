@@ -84,6 +84,17 @@ Row("Open/small", () => { using var d = PdfDocument.Open(small); return d.PageCo
 byte[] p1000 = Read("pages1000.pdf");
 Row("Open/pages1000", () => { using var d = PdfDocument.Open(p1000); return d.PageCount; });
 
+// Metadata: page count, Info title and author, XMP title; the check value is
+// only returned when the title and author are the generator's.
+byte[] meta = Read("metadata.pdf");
+Row("Metadata/text300", () =>
+{
+    using var d = PdfDocument.Open(meta);
+    string title = d.Info.Title ?? "", author = d.Info.Author ?? "", xmp = d.Xmp?.Title ?? "";
+    if (title != "Benchmark Report 2026" || author != "Ada Lovelace" || xmp != title) throw new Exception("metadata differs");
+    return d.PageCount;
+});
+
 Row("ConvertPDFA/small", () =>
 {
     using var src = new MemoryStream(small);

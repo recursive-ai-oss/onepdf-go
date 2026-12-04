@@ -176,6 +176,33 @@ func (in *interp) showString(s *stream, b []byte) {
 		Matrix: s.tm, Vertical: vert, Codes: b, Glyphs: buf,
 	}
 	var x, y float64
+	if sf, ok := tf.(*simpleFont); ok && in.cfg.fontShown == nil {
+		// One-byte codes, horizontal writing: the common case runs without the
+		// interface calls and copies, with the same arithmetic as the loop below.
+		run.Glyphs = run.Glyphs[:len(b)]
+		for i, code := range b {
+			c := uint32(code)
+			e := sf.entry(c)
+			w0 := e.w
+			if w := sf.width(c); w >= 0 {
+				w0 = w / 1000
+			}
+			gl := &run.Glyphs[i]
+			*gl = e.g
+			gl.Code = c
+			gl.Width = w0
+			if !in.cfg.outlines {
+				gl.Outline = nil
+			}
+			gl.X, gl.Y = x, y
+			dx := float64(w0*g.size) + g.tc
+			if c == 32 {
+				dx += g.tw
+			}
+			x += float64(dx * g.th)
+		}
+		b = nil // the loop below has nothing left to read
+	}
 	for i := 0; i < len(b); {
 		code, n := tf.nextCode(b[i:])
 		if n < 1 {

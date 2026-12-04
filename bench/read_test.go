@@ -9,6 +9,7 @@ import (
 	ledo "github.com/dslipak/pdf"
 	"github.com/ledongthuc/pdf"
 	"github.com/pdfcpu/pdfcpu/pkg/api"
+	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu"
 
 	"recursiveai.org/go/onepdf"
 	"recursiveai.org/go/onepdf/bench/internal/gen"
@@ -180,6 +181,17 @@ func onepdfText(data []byte, parallel int) (string, int, error) {
 	return sb.String(), len(pages), nil
 }
 
+// onepdfContentText is the document's plain text in content order, the way a
+// caller who wants only text asks for it.
+func onepdfContentText(data []byte, parallel int) (string, int, error) {
+	d, err := onepdf.OpenBytes(data)
+	if err != nil {
+		return "", 0, err
+	}
+	s, err := text.Plain(d, text.WithMode(text.ContentOrder), text.WithParallelism(parallel))
+	return s, d.PageCount(), err
+}
+
 func ledongthucText(data []byte, pw bool) (string, error) {
 	var r *pdf.Reader
 	var err error
@@ -219,19 +231,26 @@ func dslipakText(data []byte, pw bool) (string, error) {
 }
 
 func BenchmarkText(b *testing.B) {
-	for _, name := range []string{"text300", "cjk", "aes256"} {
-		data := input(b, name+".pdf")
-		want := expectedText(name)
+	// text300-content is the same file read as plain text in content order,
+	// which does the work the competitors do (no reading-order analysis).
+	for _, name := range []string{"text300", "text300-content", "cjk", "aes256"} {
+		file := strings.TrimSuffix(name, "-content")
+		data := input(b, file+".pdf")
+		want := expectedText(file)
 		enc := name == "aes256"
+		onepdfFn := onepdfText
+		if name != file {
+			onepdfFn = onepdfContentText
+		}
 		b.Run(name+"/onepdf", func(b *testing.B) {
-			got, _, err := onepdfText(data, 1)
+			got, _, err := onepdfFn(data, 1)
 			must(b, err)
 			if squash(got) != want {
 				b.Fatalf("text differs: similarity %.4f", similar(want, squash(got)))
 			}
 			b.ReportAllocs()
 			for b.Loop() {
-				if _, _, err := onepdfText(data, 1); err != nil {
+				if _, _, err := onepdfFn(data, 1); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -365,4 +384,95 @@ func BenchmarkInterpret(b *testing.B) {
 			}
 		})
 	}
+}
+
+// ---- metadata: Info, XMP and the page count ----
+
+// metaRead is what a caller does to show a document's properties: the page
+// count, the Info title and author, and the XMP title and first creator.
+type metaRead struct {
+	pages                         int
+	title, author, xmpTitle, xmpC string
+}
+
+func onepdfMeta(data []byte) (metaRead, error) {
+	d, err := onepdf.OpenBytes(data)
+	if err != nil {
+		return metaRead{}, err
+	}
+	m := metaRead{pages: d.PageCount()}
+	info := d.Info()
+	m.title, m.author = info.Title(), info.Author()
+	if x := d.XMP(); x != nil {
+		m.xmpTitle = x.Title
+		if len(x.Creators) > 0 {
+			m.xmpC = x.Creators[0]
+		}
+	}
+	return m, nil
+}
+
+// pdfcpuMeta uses pdfcpu's documented information API (PDFInfo: Info
+// dictionary and page count) and its metadata extraction, which hands each XMP
+// packet to a callback. pdfcpu does not parse the packet, so the title and
+// creator are cut out of the XML text.
+func pdfcpuMeta(data []byte) (metaRead, error) {
+	info, err := api.PDFInfo(ctx(), rd(data), "metadata.pdf", nil, false, pdfcpuConf())
+	if err != nil {
+		return metaRead{}, err
+	}
+	m := metaRead{pages: info.PageCount, title: info.Title, author: info.Author}
+	err = api.ExtractMetadata(ctx(), rd(data), func(md pdfcpu.Metadata) error {
+		bs, err := io.ReadAll(md)
+		if err != nil {
+			return err
+		}
+		x := string(bs)
+		m.xmpTitle = between(x, `xml:lang="x-default">`, "</rdf:li>")
+		m.xmpC = between(x, "<dc:creator><rdf:Seq><rdf:li>", "</rdf:li>")
+		return nil
+	}, pdfcpuConf())
+	return m, err
+}
+
+func between(s, a, z string) string {
+	i := strings.Index(s, a)
+	if i < 0 {
+		return ""
+	}
+	s = s[i+len(a):]
+	if j := strings.Index(s, z); j >= 0 {
+		return s[:j]
+	}
+	return ""
+}
+
+func BenchmarkMetadata(b *testing.B) {
+	data := input(b, "metadata.pdf")
+	want := metaRead{300, gen.MetaTitle, gen.MetaAuthor, gen.MetaTitle, gen.MetaAuthor}
+	b.Run("text300/onepdf", func(b *testing.B) {
+		got, err := onepdfMeta(data)
+		must(b, err)
+		if got != want {
+			b.Fatalf("metadata differs: %+v", got)
+		}
+		b.ReportAllocs()
+		for b.Loop() {
+			if _, err := onepdfMeta(data); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("text300/pdfcpu", func(b *testing.B) {
+		got, err := pdfcpuMeta(data)
+		if err != nil || got != want {
+			na(b, fmt.Sprintf("pdfcpu reads %+v (%v)", got, err))
+		}
+		b.ReportAllocs()
+		for b.Loop() {
+			if _, err := pdfcpuMeta(data); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }

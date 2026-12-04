@@ -77,13 +77,29 @@ func PlainContext(ctx context.Context, doc *onepdf.Document, opts ...Option) (st
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	pages, err := ExtractContext(ctx, doc, opts...)
-	if err != nil {
-		return "", err
+	var texts []string
+	cfg := newConfig(opts)
+	if Mode(cfg.Opts.Mode) == ContentOrder {
+		// Content order needs no words, lines or blocks: only the glyphs.
+		if doc == nil {
+			return "", errNilDocument
+		}
+		var err error
+		if texts, err = newEngine(source{doc}, cfg, nil).AllContent(ctx); err != nil {
+			return "", err
+		}
+	} else {
+		pages, err := ExtractContext(ctx, doc, opts...)
+		if err != nil {
+			return "", err
+		}
+		texts = make([]string, len(pages))
+		for i, p := range pages {
+			texts[i] = p.Text()
+		}
 	}
 	var sb strings.Builder
-	for _, p := range pages {
-		t := p.Text()
+	for _, t := range texts {
 		if t == "" {
 			continue
 		}

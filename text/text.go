@@ -61,7 +61,7 @@ func PageContext(ctx context.Context, page *onepdf.Page, opts ...Option) (*PageT
 	if cfg.Opts.UseStructureTree {
 		tree = treeFor(doc, page.Index())
 	}
-	return extractPage(ctx, source{doc}, page, page.Index(), cfg, retain, tree)
+	return extractPage(ctx, new(workspace), source{doc}, page, page.Index(), cfg, retain, tree)
 }
 
 // Plain returns the plain text of the whole document: the text of each page

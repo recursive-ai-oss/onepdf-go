@@ -130,12 +130,27 @@ func (p *Path) Bounds() Rect {
 	if len(p.Points) == 0 {
 		return EmptyRect
 	}
+	// Plain comparisons, not math.Min and math.Max: a NaN never wins one, so
+	// it is caught on its own and the box is unbounded, as it always was.
 	r := Rect{math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)}
+	nan := false
 	for _, q := range p.Points {
-		r.X0 = math.Min(r.X0, q.X)
-		r.Y0 = math.Min(r.Y0, q.Y)
-		r.X1 = math.Max(r.X1, q.X)
-		r.Y1 = math.Max(r.Y1, q.Y)
+		if q.X < r.X0 {
+			r.X0 = q.X
+		}
+		if q.X > r.X1 {
+			r.X1 = q.X
+		}
+		if q.Y < r.Y0 {
+			r.Y0 = q.Y
+		}
+		if q.Y > r.Y1 {
+			r.Y1 = q.Y
+		}
+		nan = nan || q.X != q.X || q.Y != q.Y
+	}
+	if nan {
+		return InfiniteRect
 	}
 	if !r.IsFinite() {
 		return InfiniteRect
@@ -150,12 +165,25 @@ func (p *Path) BoundsUnder(m Matrix) Rect {
 		return EmptyRect
 	}
 	r := Rect{math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)}
+	nan := false
 	for _, q := range p.Points {
 		x, y := m.Apply(q.X, q.Y)
-		r.X0 = math.Min(r.X0, x)
-		r.Y0 = math.Min(r.Y0, y)
-		r.X1 = math.Max(r.X1, x)
-		r.Y1 = math.Max(r.Y1, y)
+		if x < r.X0 {
+			r.X0 = x
+		}
+		if x > r.X1 {
+			r.X1 = x
+		}
+		if y < r.Y0 {
+			r.Y0 = y
+		}
+		if y > r.Y1 {
+			r.Y1 = y
+		}
+		nan = nan || x != x || y != y
+	}
+	if nan {
+		return InfiniteRect
 	}
 	if !r.IsFinite() {
 		return InfiniteRect

@@ -10,11 +10,32 @@ import (
 // thousandths of an em, as the /W array records it.
 type glyphAdvancer interface {
 	glyphAdvance(gid int) float64
+	// encodeGlyphAdvance is encodeGlyph and glyphAdvance in one call, which takes the
+	// font's lock once instead of twice per glyph.
+	encodeGlyphAdvance(gid int, text string) (code []byte, mapped bool, adv float64, err error)
 }
 
 func (f *embeddedFont) glyphAdvance(gid int) float64 {
 	f.mu.Lock()
-	defer f.mu.Unlock()
+	a := f.advanceLocked(gid)
+	f.mu.Unlock()
+	return a
+}
+
+func (f *embeddedFont) encodeGlyphAdvance(gid int, text string) ([]byte, bool, float64, error) {
+	if gid < 0 || gid >= f.file.GlyphCount() {
+		return nil, false, 0, argErr("glyph %d is not in the font (it has %d)", gid, f.file.GlyphCount())
+	}
+	f.mu.Lock()
+	mapped := f.use(gid, text)
+	code := f.codeLocked(gid)
+	a := f.advanceLocked(gid)
+	f.mu.Unlock()
+	return code, mapped, a, nil
+}
+
+// advanceLocked is a glyph's /W advance in thousandths of an em; f.mu is held.
+func (f *embeddedFont) advanceLocked(gid int) float64 {
 	if gid >= 0 && gid < len(f.advances) {
 		if a := f.advances[gid]; a >= 0 {
 			return float64(a)
@@ -59,10 +80,20 @@ func (b *ContentBuilder) ShowGlyphRun(x, y float64, glyphs []ShapedGlyph, text s
 			return 0
 		}
 	}
-	clusterText, ok := glyphClusterText(glyphs, text)
+	// ASCII text with clusters that never step back, the usual case, needs no lookup
+	// table: a cluster's text runs to the next glyph group's cluster.
+	fast, ok := ascendingASCIIClusters(glyphs, text)
 	if !ok {
 		b.fail(argErr("a cluster index lies outside the text"))
 		return 0
+	}
+	var clusterText func(c int) string
+	if !fast {
+		clusterText, ok = glyphClusterText(glyphs, text)
+		if !ok {
+			b.fail(argErr("a cluster index lies outside the text"))
+			return 0
+		}
 	}
 	size := b.ts.size
 	b.w.op("BT")
@@ -72,6 +103,7 @@ func (b *ContentBuilder) ShowGlyphRun(x, y float64, glyphs []ShapedGlyph, text s
 	open := false
 	var run []byte
 	var codeBuf [4][]byte
+	var advBuf [4]float64
 	flushRun := func() {
 		if len(run) > 0 {
 			b.w.str(run)
@@ -84,15 +116,24 @@ func (b *ContentBuilder) ShowGlyphRun(x, y float64, glyphs []ShapedGlyph, text s
 		for j < len(glyphs) && glyphs[j].Cluster == glyphs[i].Cluster {
 			j++
 		}
-		ctext := clusterText(glyphs[i].Cluster)
-		codes := codeBuf[:0]
+		var ctext string
+		if fast {
+			end := len(text)
+			if j < len(glyphs) {
+				end = glyphs[j].Cluster
+			}
+			ctext = text[glyphs[i].Cluster:end]
+		} else {
+			ctext = clusterText(glyphs[i].Cluster)
+		}
+		codes, advs := codeBuf[:0], advBuf[:0]
 		wrap := j-i > 1
 		for k := i; k < j; k++ {
 			t := ctext
 			if j-i > 1 {
 				t = ""
 			}
-			c, mapped, err := b.ts.font.encodeGlyph(glyphs[k].GID, t)
+			c, mapped, ga, err := adv.encodeGlyphAdvance(glyphs[k].GID, t)
 			if err != nil {
 				b.fail(err)
 				return 0
@@ -101,6 +142,7 @@ func (b *ContentBuilder) ShowGlyphRun(x, y float64, glyphs []ShapedGlyph, text s
 				wrap = true
 			}
 			codes = append(codes, c)
+			advs = append(advs, ga)
 		}
 		if wrap {
 			// A marked-content sequence inside the text object ends the array.
@@ -129,7 +171,7 @@ func (b *ContentBuilder) ShowGlyphRun(x, y float64, glyphs []ShapedGlyph, text s
 				open = true
 			}
 			run = append(run, codes[k-i]...)
-			cur += float64(adv.glyphAdvance(g.GID) * size / 1000)
+			cur += float64(advs[k-i] * size / 1000)
 			a := float64(g.Advance * size / 1000)
 			pen += a
 			total += a
@@ -153,6 +195,33 @@ func (b *ContentBuilder) ShowGlyphRun(x, y float64, glyphs []ShapedGlyph, text s
 		total = 0
 	}
 	return total
+}
+
+// ascendingASCIIClusters reports whether text is ASCII and the glyphs' cluster
+// indexes never decrease, in which case each cluster's text is a slice of text
+// that ends where the next cluster starts. ok is false, as for glyphClusterText,
+// when an index lies outside the text.
+func ascendingASCIIClusters(glyphs []ShapedGlyph, text string) (fast, ok bool) {
+	n := len(text)
+	prev := 0
+	fast = true
+	for _, g := range glyphs {
+		if g.Cluster < 0 || g.Cluster >= n && n > 0 || n == 0 && g.Cluster != 0 {
+			return false, false
+		}
+		if g.Cluster < prev {
+			fast = false
+		}
+		prev = g.Cluster
+	}
+	if fast {
+		for i := 0; i < n; i++ {
+			if text[i] >= 0x80 {
+				return false, true
+			}
+		}
+	}
+	return fast, true
 }
 
 // glyphClusterText validates the cluster indexes of glyphs against text and

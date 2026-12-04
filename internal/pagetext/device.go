@@ -60,6 +60,18 @@ func (d *Device) Result() (glyphs []textlayout.Glyph, width, height float64, ove
 	return d.glyphs, d.width, d.height, d.overflow
 }
 
+// UseBuffer makes the device record into buf's storage, from its start, so that
+// a caller extracting page after page does not allocate the glyphs each time.
+func (d *Device) UseBuffer(buf []textlayout.Glyph) { d.glyphs = buf[:0] }
+
+// TakeBuffer returns the storage the device recorded into (grown as needed)
+// and detaches it; the device records nothing after that.
+func (d *Device) TakeBuffer() []textlayout.Glyph {
+	buf := d.glyphs
+	d.glyphs = nil
+	return buf
+}
+
 func NewDevice() *Device {
 	return &Device{MaxGlyphs: DefaultMaxGlyphs, fontIDs: map[*device.Font]int{}, span: spanState{next: 1}}
 }
@@ -180,6 +192,12 @@ func (d *Device) ShowText(run *device.GlyphRun, st *device.State) {
 	mcid := d.innermostMCID()
 	first := d.Slot
 	d.Slot += len(run.Glyphs)
+	// Within a horizontal run only each glyph's offset changes, so the four
+	// linear terms of the glyph-to-page matrix are worked out once. The offset
+	// goes through the same products and sums, in the same order, as
+	// GlyphMatrix followed by the multiplication with Flip.
+	rm, ctm, flip := run.Matrix, st.CTM, d.Flip
+	lin := device.Matrix{A: float64(run.Size * run.HScale), D: run.Size}.Mul(rm).Mul(ctm).Mul(flip)
 	for i := range run.Glyphs {
 		g := &run.Glyphs[i]
 		text := g.Unicode
@@ -193,16 +211,25 @@ func (d *Device) ShowText(run *device.GlyphRun, st *device.State) {
 			d.overflow = true
 			return
 		}
-		m := run.GlyphMatrix(i, st.CTM)
+		var m device.Matrix
 		adv := g.Width
 		if run.Vertical {
 			// The box hangs from origin 1, the glyph origin plus the position
 			// vector (ISO 32000-2 9.7.4.3); the advance is |w1|.
-			m = device.Translate(g.VX, g.VY).Mul(m)
+			m = device.Translate(g.VX, g.VY).Mul(run.GlyphMatrix(i, st.CTM))
 			adv = math.Abs(g.W1)
+			m = m.Mul(flip)
+		} else {
+			e0, f0 := g.X, g.Y+run.Rise
+			e1 := float64(e0*rm.A) + float64(f0*rm.C) + rm.E
+			f1 := float64(e0*rm.B) + float64(f0*rm.D) + rm.F
+			e2 := float64(e1*ctm.A) + float64(f1*ctm.C) + ctm.E
+			f2 := float64(e1*ctm.B) + float64(f1*ctm.D) + ctm.F
+			m = lin
+			m.E = float64(e2*flip.A) + float64(f2*flip.C) + flip.E
+			m.F = float64(e2*flip.B) + float64(f2*flip.D) + flip.F
 		}
-		m = m.Mul(d.Flip)
-		if !m.IsFinite() || math.Hypot(m.C, m.D) == 0 {
+		if !m.IsFinite() || (m.C == 0 && m.D == 0) { // the y axis has no length
 			continue
 		}
 		tg := textlayout.Glyph{
@@ -210,11 +237,15 @@ func (d *Device) ShowText(run *device.GlyphRun, st *device.State) {
 			Vertical: run.Vertical, RenderMode: int(run.Mode), Invisible: invisible,
 			Color: color, MCID: mcid, FontID: fontID, Font: fontName, Source: first + i,
 		}
-		b := tg.Bounds()
-		if len(d.Clips) > 0 && (clip.Empty() || !clip.Intersects(device.Rect{X0: b[0], Y0: b[1], X1: b[2], Y1: b[3]})) {
-			// A conservative test: the box misses every clip's bounds. A rotated
-			// or curved clip never removes more than it should.
-			tg.Clipped = true
+		// The glyph origin lies on the glyph's box, so an origin inside the clip
+		// settles the common case without measuring the box.
+		if len(d.Clips) > 0 && !(m.E >= clip.X0 && m.E <= clip.X1 && m.F >= clip.Y0 && m.F <= clip.Y1) {
+			b := tg.Bounds()
+			if clip.Empty() || !clip.Intersects(device.Rect{X0: b[0], Y0: b[1], X1: b[2], Y1: b[3]}) {
+				// A conservative test: the box misses every clip's bounds. A rotated
+				// or curved clip never removes more than it should.
+				tg.Clipped = true
+			}
 		}
 		if d.span.cur != 0 {
 			tg.Span = d.span.cur

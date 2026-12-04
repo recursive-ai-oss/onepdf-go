@@ -2,6 +2,7 @@ package textlayout
 
 import (
 	"math"
+	"slices"
 	"sort"
 )
 
@@ -21,13 +22,16 @@ func (c *layoutClass) regionSize(r []int) float64 {
 
 func (c *layoutClass) sortedBy(r []int, key func(f *frag) (float64, float64)) []int {
 	s := append([]int(nil), r...)
-	sort.Slice(s, func(a, b int) bool {
-		ka, _ := key(&c.frags[s[a]])
-		kb, _ := key(&c.frags[s[b]])
-		if ka != kb {
-			return ka < kb
+	slices.SortFunc(s, func(a, b int) int {
+		ka, _ := key(&c.frags[a])
+		kb, _ := key(&c.frags[b])
+		switch {
+		case ka < kb:
+			return -1
+		case ka > kb:
+			return 1
 		}
-		return s[a] < s[b]
+		return a - b
 	})
 	return s
 }
@@ -63,11 +67,18 @@ func (c *layoutClass) cutAxis(r []int, minGap float64, key func(f *frag) (float6
 }
 
 func (c *layoutClass) lineCount(r []int) int {
-	seen := map[int]struct{}{}
-	for _, f := range r {
-		seen[c.frags[f].line] = struct{}{}
+	if c.lineMark == nil {
+		c.lineMark = make([]int32, len(c.lines))
 	}
-	return len(seen)
+	c.lineGen++
+	n := 0
+	for _, f := range r {
+		if l := c.frags[f].line; c.lineMark[l] != c.lineGen {
+			c.lineMark[l] = c.lineGen
+			n++
+		}
+	}
+	return n
 }
 
 // rtlDominates reports whether more right-to-left than left-to-right letters
@@ -143,9 +154,9 @@ func (c *layoutClass) analyseBand(r []int) bandInfo {
 func stripesOverlap(a, b []stripe, minOverlap float64) bool {
 	for _, x := range a {
 		for _, y := range b {
-			lo := math.Max(x.lo, y.lo)
-			hi := math.Min(x.hi, y.hi)
-			if hi-lo >= minOverlap-1e-9 {
+			lo := max(x.lo, y.lo)
+			hi := min(x.hi, y.hi)
+			if hi-lo >= float64(minOverlap)-1e-9 {
 				return true
 			}
 		}
@@ -303,7 +314,7 @@ func (c *layoutClass) continueGroup(bands [][]int, info []bandInfo, i, j int, un
 		var next []stripe
 		for _, a := range gut {
 			for _, b := range info[k].stripes {
-				lo, hi := math.Max(a.lo, b.lo), math.Min(a.hi, b.hi)
+				lo, hi := max(a.lo, b.lo), min(a.hi, b.hi)
 				if hi > lo {
 					next = append(next, stripe{lo, hi})
 				}
@@ -345,7 +356,7 @@ func (c *layoutClass) continueGroup(bands [][]int, info []bandInfo, i, j int, un
 	}
 	bottom := math.Inf(-1)
 	for _, f := range bands[j] {
-		bottom = math.Max(bottom, c.frags[f].y1)
+		bottom = max(bottom, c.frags[f].y1)
 	}
 	for j+1 < len(bands) && len(info[j+1].stripes) == 0 {
 		b := bands[j+1]
@@ -353,7 +364,7 @@ func (c *layoutClass) continueGroup(bands [][]int, info []bandInfo, i, j int, un
 		clear := true
 		for _, f := range b {
 			fr := &c.frags[f]
-			top = math.Min(top, fr.y0)
+			top = min(top, fr.y0)
 			if fr.x1 > g.lo+1e-9 && fr.x0 < g.hi-1e-9 {
 				clear = false
 			}
@@ -364,7 +375,7 @@ func (c *layoutClass) continueGroup(bands [][]int, info []bandInfo, i, j int, un
 		j++
 		bottom = math.Inf(-1)
 		for _, f := range b {
-			bottom = math.Max(bottom, c.frags[f].y1)
+			bottom = max(bottom, c.frags[f].y1)
 		}
 	}
 	return j

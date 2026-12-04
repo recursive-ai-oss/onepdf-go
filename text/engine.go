@@ -47,8 +47,19 @@ func newEngine(src pageSource, cfg config, tree map[int]*textlayout.TreeInfo) *e
 	return &engine{src: src, cfg: cfg, tree: tree}
 }
 
-// extractPage extracts one page handle of src.
-func extractPage(ctx context.Context, src pageSource, page any, index int, cfg config, retain bool, tree *textlayout.TreeInfo) (*PageText, error) {
+// workspace holds what extracting one page after another needs again and
+// again: the glyph buffer and the layout's work arrays. One goroutine uses a
+// workspace at a time; the zero value is ready.
+type workspace struct {
+	glyphs []textlayout.Glyph
+	sc     textlayout.Scratch
+}
+
+// maxKeptGlyphs bounds the glyph buffer a workspace keeps, so one huge page
+// does not pin memory for the rest of the run.
+const maxKeptGlyphs = 1 << 16
+
+func newPageDevice(src pageSource, ws *workspace) *pagetext.Device {
 	dev := pagetext.NewDevice()
 	switch lim := src.GlyphLimit(); {
 	case lim < 0:
@@ -56,6 +67,27 @@ func extractPage(ctx context.Context, src pageSource, page any, index int, cfg c
 	case lim > 0:
 		dev.MaxGlyphs = lim
 	}
+	dev.UseBuffer(ws.glyphs)
+	return dev
+}
+
+// finish takes the device's glyph buffer back into the workspace once the
+// page's results no longer point into it.
+func (ws *workspace) finish(dev *pagetext.Device) {
+	buf := dev.TakeBuffer()
+	ws.glyphs = nil
+	if cap(buf) > 0 && cap(buf) <= maxKeptGlyphs {
+		clear(buf[:cap(buf)]) // drop the strings the stale glyphs point at
+		ws.glyphs = buf[:0]
+	}
+	ws.sc.Trim()
+}
+
+// collect runs the page and returns its cleaned glyphs, which are the glyphs
+// extraction analyses. The slice is the caller's.
+func collect(ctx context.Context, src pageSource, page any, index int, cfg config) ([]textlayout.Glyph, error) {
+	var ws workspace
+	dev := newPageDevice(src, &ws)
 	if err := src.Run(ctx, page, dev); err != nil {
 		return nil, err
 	}
@@ -63,19 +95,45 @@ func extractPage(ctx context.Context, src pageSource, page any, index int, cfg c
 	if overflow {
 		return nil, src.GlyphLimitError(dev.MaxGlyphs)
 	}
-	in := textlayout.Input{Index: index, Width: width, Height: height, Glyphs: glyphs, Tree: tree}
-	res := textlayout.Analyze(in, cfg.Opts)
+	return textlayout.Clean(textlayout.Input{Index: index, Width: width, Height: height, Glyphs: glyphs, Consume: true, Scratch: &ws.sc}, cfg.Opts), nil
+}
+
+// extractPage extracts one page handle of src.
+func extractPage(ctx context.Context, ws *workspace, src pageSource, page any, index int, cfg config, retain bool, tree *textlayout.TreeInfo) (*PageText, error) {
+	dev := newPageDevice(src, ws)
+	if err := src.Run(ctx, page, dev); err != nil {
+		ws.finish(dev)
+		return nil, err
+	}
+	glyphs, width, height, overflow := dev.Result()
+	if overflow {
+		ws.finish(dev)
+		return nil, src.GlyphLimitError(dev.MaxGlyphs)
+	}
+	in := textlayout.Input{Index: index, Width: width, Height: height, Glyphs: glyphs, Tree: tree, Consume: true, Scratch: &ws.sc}
+	res := textlayout.AnalyzeBlocks(in, cfg.Opts)
 	pt := newPage(res, cfg, retain)
+	ws.finish(dev)
 	pt.owner, pt.slots = src.Owner(), dev.Slot
 	if !retain {
-		retainCfg := cfg
 		pt.reread = func() ([]Glyph, error) {
 			// The extraction context may be over by the time glyphs are asked for.
-			again, err := extractPage(context.Background(), src, page, index, retainCfg, true, tree)
+			gs, err := collect(context.Background(), src, page, index, cfg)
 			if err != nil {
 				return nil, err
 			}
-			return again.glyphs, nil
+			out := make([]Glyph, len(gs))
+			for i := range gs {
+				out[i] = glyphFrom(&gs[i])
+			}
+			return out, nil
+		}
+		pt.rereadLayout = func() []textlayout.Glyph {
+			gs, err := collect(context.Background(), src, page, index, cfg)
+			if err != nil {
+				return nil
+			}
+			return gs
 		}
 	}
 	return pt, nil
@@ -98,7 +156,7 @@ func (x *engine) Page(ctx context.Context, i int) (*PageText, error) {
 	if err != nil {
 		return nil, err
 	}
-	return extractPage(ctx, x.src, p, i, x.cfg, x.retain(true), x.tree[i])
+	return extractPage(ctx, new(workspace), x.src, p, i, x.cfg, x.retain(true), x.tree[i])
 }
 
 // All extracts every page in parallel and flags running headers and footers.
@@ -121,6 +179,7 @@ func (x *engine) All(ctx context.Context) ([]*PageText, error) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			var ws workspace
 			for {
 				mu.Lock()
 				i := next
@@ -131,7 +190,7 @@ func (x *engine) All(ctx context.Context) ([]*PageText, error) {
 				}
 				p, err := x.src.Page(i)
 				if err == nil {
-					out[i], err = extractPage(cctx, x.src, p, i, x.cfg, retain, x.tree[i])
+					out[i], err = extractPage(cctx, &ws, x.src, p, i, x.cfg, retain, x.tree[i])
 				}
 				if err != nil {
 					errs[i] = err

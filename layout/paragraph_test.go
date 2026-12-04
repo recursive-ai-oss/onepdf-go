@@ -29,7 +29,7 @@ func TestParagraphGreedyLines(t *testing.T) {
 		t.Fatalf("30pt lines %q", got)
 	}
 	// Unbounded width: one line; min and max content.
-	if got := lineTexts(sp.Layout(Inf)); len(got) != 1 || got[0] != "aa bb cc dd" {
+	if got := lineTexts(sp.Layout(inf)); len(got) != 1 || got[0] != "aa bb cc dd" {
 		t.Fatalf("inf lines %q", got)
 	}
 	if !approx(sp.MinContent(), 12) || !approx(sp.MaxContent(), 66) {

@@ -113,7 +113,7 @@ func ExampleTable() {
 	}
 	doc := &layout.Document{Fonts: loadFonts(), DefaultStyle: layout.TextStyle{Size: 10, LineHeight: 1},
 		Sections: []*layout.Section{{Size: layout.Size{W: 100, H: 50}, Margin: layout.All(5), Content: table}}}
-	run := doc.Start()
+	run := doc.Begin()
 	for page, err := range run.Pages() {
 		if err != nil {
 			log.Fatal(err)

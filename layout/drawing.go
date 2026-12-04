@@ -1,6 +1,9 @@
 package layout
 
-import "fmt"
+import (
+	"fmt"
+	"recursiveai.org/go/onepdf/tag"
+)
 
 // Drawing is a box the caller paints: a chart, a rule, a drawn check box.
 // Width is the width of the box (0 means the width offered) and Height its
@@ -14,7 +17,7 @@ import "fmt"
 // Decorative set, it is an artifact.
 type Drawing struct {
 	Width, Height float64
-	Paint         func(c Canvas, r Rect)
+	Paint         func(c Canvas, r Frame)
 	Alt           string
 	Decorative    bool
 }
@@ -47,13 +50,13 @@ func (d *Drawing) Layout(ctx *Context, c Constraint) Result {
 	node.Paint = func(cv Canvas, _ *DrawState, x, y float64) {
 		if paint != nil {
 			cv.Save()
-			paint(cv, Rect{X: x, Y: y, W: w, H: h})
+			paint(cv, Frame{X: x, Y: y, W: w, H: h})
 			cv.Restore()
 		}
 	}
 	if d.Decorative || d.Alt == "" {
 		node = &Node{W: w, H: h, Artifact: true, Children: []*Node{node}, Name: "Drawing"}
-	} else if tag := ctx.newTag("Figure"); tag != nil {
+	} else if tag := ctx.newTag(tag.Figure); tag != nil {
 		tag.Alt = d.Alt
 		node.Tag = tag
 	}

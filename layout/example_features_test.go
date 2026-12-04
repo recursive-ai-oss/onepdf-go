@@ -67,7 +67,7 @@ func ExamplePageNumber() {
 	doc := &layout.Document{Fonts: fonts, DefaultStyle: layout.TextStyle{Size: 10, LineHeight: 1},
 		Sections: []*layout.Section{{Size: layout.Size{W: 100, H: 40}, Margin: layout.All(5), Footer: footer,
 			Content: &layout.Column{Items: []layout.Element{layout.Text("a"), layout.PageBreak{}, layout.Text("b")}}}}}
-	run := doc.Start()
+	run := doc.Begin()
 	var pages []*layout.Page
 	for page, err := range run.Pages() {
 		if err != nil {
@@ -125,7 +125,7 @@ func ExampleTableOfContents() {
 				layout.Heading{Level: 2, ListedAs: "Two", Child: layout.Text("Second chapter")},
 				&layout.TocEntry{Title: "Extra", Level: 1, Child: layout.Text("x")},
 			}}}}}
-	run := doc.Start()
+	run := doc.Begin()
 	for page, err := range run.Pages() {
 		if err != nil {
 			log.Fatal(err)

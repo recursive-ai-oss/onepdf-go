@@ -1,5 +1,10 @@
 package layout
 
+import (
+	"recursiveai.org/go/onepdf/device"
+	"recursiveai.org/go/onepdf/tag"
+)
+
 // Canvas is what the engine draws on. A PDF writer, a display list or a test
 // recorder implements it; the engine never writes bytes itself.
 //
@@ -20,27 +25,27 @@ type Canvas interface {
 	// GlyphRun draws shaped glyphs at their positions. See [GlyphRun].
 	GlyphRun(r *GlyphRun)
 	// FillRect fills the rectangle with a colour, at the current opacity.
-	FillRect(r Rect, c Color)
+	FillRect(r Frame, c Color)
 	// FillRoundedRect fills a rectangle with the same corner radius on every
 	// corner (radius is at most half the shorter side).
-	FillRoundedRect(r Rect, radius float64, c Color)
+	FillRoundedRect(r Frame, radius float64, c Color)
 	// StrokeRoundedRect strokes the outline of a rounded rectangle; the
 	// stroke lies inside r.
-	StrokeRoundedRect(r Rect, radius, width float64, c Color)
+	StrokeRoundedRect(r Frame, radius, width float64, c Color)
 	// FillGradient fills a rectangle with a gradient. Radius is the corner
 	// radius (0 for square corners). The gradient is valid and may be kept
 	// for the duration of the call only.
-	FillGradient(r Rect, radius float64, g *Gradient)
+	FillGradient(r Frame, radius float64, g *Gradient)
 	// DrawPath fills and strokes a path, at the current opacity and clip.
-	DrawPath(p *Path, s *PathStyle)
+	DrawPath(p *device.Path, s *PathStyle)
 	// ClipPath intersects the clip with a path, by the non-zero rule or, with
 	// evenOdd, the even-odd rule.
-	ClipPath(p *Path, evenOdd bool)
+	ClipPath(p *device.Path, evenOdd bool)
 	// Line strokes a straight line with a width and dash style. Butt caps.
 	Line(x0, y0, x1, y1, width float64, c Color, style LineStyle)
 	// Image draws a caller-supplied image source scaled into the rectangle.
 	// Source is whatever the caller put in the [Image] element.
-	Image(source any, r Rect)
+	Image(source any, r Frame)
 
 	// Save and Restore push and pop the graphics state.
 	Save()
@@ -48,10 +53,10 @@ type Canvas interface {
 	// Concat multiplies the current transformation by m: a point (x, y) of
 	// later calls is mapped to (A*x + C*y + E, B*x + D*y + F) in the
 	// coordinates before the call.
-	Concat(m Matrix)
+	Concat(m device.Matrix)
 	// ClipRect and ClipRoundedRect intersect the clip with a rectangle.
-	ClipRect(r Rect)
-	ClipRoundedRect(r Rect, radius float64)
+	ClipRect(r Frame)
+	ClipRoundedRect(r Frame, radius float64)
 	// SetOpacity sets the constant alpha, 0 to 1, for later painting. It is
 	// reset by Restore.
 	SetOpacity(a float64)
@@ -69,7 +74,7 @@ type Canvas interface {
 
 	// Link adds a link annotation over r (page coordinates, before any
 	// Concat is applied: the engine records none inside a transform).
-	Link(r Rect, l Link)
+	Link(r Frame, l Link)
 	// Anchor records a named destination at the point (x, y) of the page.
 	Anchor(name string, x, y float64)
 	// Bookmark adds an outline entry that points at (x, y) of the page.
@@ -98,7 +103,7 @@ type DeferredCanvas interface {
 	// the document and of each section. Calls with the same key stand for the
 	// same drawing: the canvas may call paint once and show the result in
 	// every box with that key.
-	Deferred(key string, r Rect, paint func(cv Canvas, total int, sections []int))
+	Deferred(key string, r Frame, paint func(cv Canvas, total int, sections []int))
 }
 
 // DeferredTarget is a [Target] whose canvases are [DeferredCanvas]es. After
@@ -137,7 +142,9 @@ type PageInfo struct {
 }
 
 // GlyphRun is a run of glyphs in one font, size and colour, positioned
-// absolutely. It maps onto a PDF text object: draw glyph IDs of Font at Size,
+// absolutely. It is not [device.GlyphRun]: that one describes text a content
+// stream showed, by character code; this one is what layout produced, by
+// shaped glyph ID with clusters back to the logical text. It maps onto a PDF text object: draw glyph IDs of Font at Size,
 // each at its own X, on the baseline Y. For a Type 0 font with Identity-H,
 // Glyphs[i].ID is the CID.
 //
@@ -171,7 +178,9 @@ type GlyphRun struct {
 	Layer bool
 }
 
-// Glyph is one positioned glyph of a [GlyphRun].
+// Glyph is one positioned glyph of a [GlyphRun]. It is a shaper's glyph, in
+// page coordinates with its advance, and not a [device.Glyph], which carries
+// the character code and Unicode of a glyph a content stream showed.
 type Glyph struct {
 	ID uint16
 	// X is the left edge of the glyph's origin in page coordinates, offsets
@@ -199,31 +208,10 @@ type Cluster struct {
 	Simple bool
 }
 
-// Rect is a rectangle in page coordinates, y down.
-type Rect struct{ X, Y, W, H float64 }
-
-// Matrix is an affine transform in the PDF convention.
-type Matrix struct{ A, B, C, D, E, F float64 }
-
-// Identity is the transform that changes nothing.
-var Identity = Matrix{1, 0, 0, 1, 0, 0}
-
-// Mul returns the transform that applies m first and then n.
-func (m Matrix) Mul(n Matrix) Matrix {
-	return Matrix{
-		A: float64(m.A*n.A) + float64(m.B*n.C),
-		B: float64(m.A*n.B) + float64(m.B*n.D),
-		C: float64(m.C*n.A) + float64(m.D*n.C),
-		D: float64(m.C*n.B) + float64(m.D*n.D),
-		E: float64(m.E*n.A) + float64(m.F*n.C) + n.E,
-		F: float64(m.E*n.B) + float64(m.F*n.D) + n.F,
-	}
-}
-
-// Apply maps a point.
-func (m Matrix) Apply(x, y float64) (float64, float64) {
-	return float64(m.A*x) + float64(m.C*y) + m.E, float64(m.B*x) + float64(m.D*y) + m.F
-}
+// Frame is a rectangle in page coordinates, y down, given by its top-left
+// corner and its size. It is not [device.Rect] (two corners, y up in a PDF
+// page): layout places boxes by origin and size.
+type Frame struct{ X, Y, W, H float64 }
 
 // Color is an sRGB colour with 8 bits per channel.
 type Color struct{ R, G, B uint8 }
@@ -258,15 +246,16 @@ const (
 	ArtifactBackground
 )
 
-// Tag is a structure element the engine opens around content. Role names
-// are the standard structure types: "P", "H1" to "H6", "Table", "THead",
-// "TBody", "TFoot", "TR", "TH", "TD", "L", "LI", "Lbl", "LBody", "Figure",
-// "Link", "Div".
+// Tag is a structure element the engine opens around content. Role is one of
+// the standard structure types: tag.P, tag.H1 to tag.H6, tag.Table, tag.THead,
+// tag.TBody, tag.TFoot, tag.TR, tag.TH, tag.TD, tag.L, tag.LI, tag.Lbl,
+// tag.LBody, tag.Figure, tag.Link, tag.Div and the other grouping types of
+// [Group].
 //
 // A Tag is a pointer so that the pieces of an element that splits over pages
 // can be recognised as one element.
 type Tag struct {
-	Role string
+	Role tag.Role
 	// Alt is the alternate text of a figure.
 	Alt string
 	// Lang is a BCP 47 tag when it differs from the surrounding content.
@@ -308,28 +297,28 @@ type CanvasBase struct{}
 func (CanvasBase) GlyphRun(*GlyphRun) {}
 
 // FillRect does nothing.
-func (CanvasBase) FillRect(Rect, Color) {}
+func (CanvasBase) FillRect(Frame, Color) {}
 
 // FillRoundedRect does nothing.
-func (CanvasBase) FillRoundedRect(Rect, float64, Color) {}
+func (CanvasBase) FillRoundedRect(Frame, float64, Color) {}
 
 // StrokeRoundedRect does nothing.
-func (CanvasBase) StrokeRoundedRect(Rect, float64, float64, Color) {}
+func (CanvasBase) StrokeRoundedRect(Frame, float64, float64, Color) {}
 
 // FillGradient does nothing.
-func (CanvasBase) FillGradient(Rect, float64, *Gradient) {}
+func (CanvasBase) FillGradient(Frame, float64, *Gradient) {}
 
 // DrawPath does nothing.
-func (CanvasBase) DrawPath(*Path, *PathStyle) {}
+func (CanvasBase) DrawPath(*device.Path, *PathStyle) {}
 
 // ClipPath does nothing.
-func (CanvasBase) ClipPath(*Path, bool) {}
+func (CanvasBase) ClipPath(*device.Path, bool) {}
 
 // Line does nothing.
 func (CanvasBase) Line(x0, y0, x1, y1, width float64, c Color, style LineStyle) {}
 
 // Image does nothing.
-func (CanvasBase) Image(any, Rect) {}
+func (CanvasBase) Image(any, Frame) {}
 
 // Save does nothing.
 func (CanvasBase) Save() {}
@@ -338,13 +327,13 @@ func (CanvasBase) Save() {}
 func (CanvasBase) Restore() {}
 
 // Concat does nothing.
-func (CanvasBase) Concat(Matrix) {}
+func (CanvasBase) Concat(device.Matrix) {}
 
 // ClipRect does nothing.
-func (CanvasBase) ClipRect(Rect) {}
+func (CanvasBase) ClipRect(Frame) {}
 
 // ClipRoundedRect does nothing.
-func (CanvasBase) ClipRoundedRect(Rect, float64) {}
+func (CanvasBase) ClipRoundedRect(Frame, float64) {}
 
 // SetOpacity does nothing.
 func (CanvasBase) SetOpacity(float64) {}
@@ -362,7 +351,7 @@ func (CanvasBase) BeginArtifact(ArtifactKind) {}
 func (CanvasBase) EndArtifact() {}
 
 // Link does nothing.
-func (CanvasBase) Link(Rect, Link) {}
+func (CanvasBase) Link(Frame, Link) {}
 
 // Anchor does nothing.
 func (CanvasBase) Anchor(string, float64, float64) {}

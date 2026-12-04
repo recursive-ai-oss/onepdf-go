@@ -191,7 +191,7 @@ type Word struct {
 	Text    string
 	Bounds  [4]float64
 	Visible bool
-	// Glyphs are indices into [Page.Glyphs], in visual order.
+	// Glyphs are indices into [PageText.Glyphs], in visual order.
 	Glyphs []int
 }
 

@@ -345,19 +345,19 @@ func (c *navCanvas) Anchor(name string, x, y float64) {
 func (c *navCanvas) Bookmark(title string, level int, x, y float64) {
 	c.t.calls = append(c.t.calls, fmt.Sprintf("bookmark %s %d", title, level))
 }
-func (c *navCanvas) Link(r Rect, l Link) {
+func (c *navCanvas) Link(r Frame, l Link) {
 	c.t.calls = append(c.t.calls, fmt.Sprintf("link {%s%s} %.1f,%.1f,%.1f,%.1f", l.Anchor, l.URI, r.X, r.Y, r.W, r.H))
 }
 
 func TestInlineObjects(t *testing.T) {
 	e := NewEngine(monoFonts(t))
-	var painted []Rect
-	obj := &InlineObject{Width: 14, Height: 12, Paint: func(c Canvas, r Rect) { painted = append(painted, r) }}
+	var painted []Frame
+	obj := &InlineObject{Width: 14, Height: 12, Paint: func(c Canvas, r Frame) { painted = append(painted, r) }}
 	spans := func(o *InlineObject) []Span {
 		return []Span{{Text: "ab ", Style: monoStyle(10)}, {Inline: o, Style: monoStyle(10)}, {Text: " cd", Style: monoStyle(10)}}
 	}
 	sp := shapeOK(t, e, Paragraph{Spans: spans(obj)})
-	pl := sp.Layout(Inf)
+	pl := sp.Layout(inf)
 	if len(pl.Lines) != 1 || pl.Lines[0].Width != 18+14+18 {
 		t.Fatalf("line width %v, %d lines", pl.Lines[0].Width, len(pl.Lines))
 	}
@@ -384,7 +384,7 @@ func TestInlineObjects(t *testing.T) {
 	}
 	// Top alignment against the line box.
 	top := &InlineObject{Width: 5, Height: 30, Align: InlineTop}
-	pl = shapeOK(t, e, Paragraph{Spans: spans(top)}).Layout(Inf)
+	pl = shapeOK(t, e, Paragraph{Spans: spans(top)}).Layout(inf)
 	if !approx(pl.Lines[0].Height, 30) {
 		t.Errorf("top-aligned object: line height %v", pl.Lines[0].Height)
 	}

@@ -141,7 +141,7 @@ type Word struct {
 	Bounds device.Rect
 	// Visible is false when every glyph of the word is invisible.
 	Visible bool
-	// Glyphs are indices into [Page.Glyphs], in visual order along the
+	// Glyphs are indices into [PageText.Glyphs], in visual order along the
 	// reading direction.
 	Glyphs []int
 }
@@ -234,7 +234,7 @@ type PageText struct {
 // Glyphs returns the glyphs that took part in extraction: clipped and
 // off-page glyphs and duplicates are gone unless the options kept them. It is
 // nil when the extraction did not keep glyphs (whole-document extraction
-// drops them by default to bound memory); [Page.ReadGlyphs] reads them
+// drops them by default to bound memory); [PageText.ReadGlyphs] reads them
 // on request.
 func (p *PageText) Glyphs() []Glyph { return p.glyphs }
 
@@ -336,7 +336,7 @@ func FlagHeadersAndFooters(pages []*PageText) {
 	textlayout.FlagPages(fp)
 }
 
-// GlyphPage is a page of glyphs supplied by the caller, for [Analyze].
+// GlyphPage is a page of glyphs supplied by the caller, for [AnalyzeGlyphs].
 // Glyphs are in content order in upright page space.
 type GlyphPage struct {
 	Index         int

@@ -119,10 +119,6 @@ func Resolve(tag string) (id string, ok bool) {
 	return "", false
 }
 
-// Supported reports whether patterns are bundled for the tag, as [Resolve]
-// reads it.
-func Supported(tag string) bool { _, ok := Resolve(tag); return ok }
-
 func findLang(id string) int {
 	i, ok := slices.BinarySearchFunc(langs, id, func(l langInfo, id string) int { return strings.Compare(l.id, id) })
 	if !ok {

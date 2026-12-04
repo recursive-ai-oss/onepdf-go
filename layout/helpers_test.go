@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"recursiveai.org/go/onepdf/device"
 	"strings"
 	"testing"
 )
@@ -11,16 +12,16 @@ import (
 // recorder is a Canvas that keeps what was drawn.
 type recorder struct {
 	runs   []GlyphRun
-	rects  []Rect
+	rects  []Frame
 	lines  int
-	paths  []Path
+	paths  []device.Path
 	styles []PathStyle
-	links  []Rect
+	links  []Frame
 	depth  int
 	tags   []string
 	bal    int
 	// glyph boxes of the text drawn, for overlap checks
-	boxes []Rect
+	boxes []Frame
 }
 
 func (r *recorder) GlyphRun(g *GlyphRun) {
@@ -29,33 +30,33 @@ func (r *recorder) GlyphRun(g *GlyphRun) {
 	c.Clusters = append([]Cluster(nil), g.Clusters...)
 	r.runs = append(r.runs, c)
 	for _, gl := range g.Glyphs {
-		r.boxes = append(r.boxes, Rect{X: gl.X, Y: g.Y - 0.8*g.Size, W: gl.Advance, H: g.Size})
+		r.boxes = append(r.boxes, Frame{X: gl.X, Y: g.Y - 0.8*g.Size, W: gl.Advance, H: g.Size})
 	}
 }
-func (r *recorder) FillRect(rc Rect, c Color) { r.rects = append(r.rects, rc) }
-func (r *recorder) FillRoundedRect(rc Rect, rad float64, c Color) {
+func (r *recorder) FillRect(rc Frame, c Color) { r.rects = append(r.rects, rc) }
+func (r *recorder) FillRoundedRect(rc Frame, rad float64, c Color) {
 	r.rects = append(r.rects, rc)
 }
-func (r *recorder) FillGradient(rc Rect, rad float64, g *Gradient) { r.rects = append(r.rects, rc) }
-func (r *recorder) DrawPath(p *Path, s *PathStyle) {
+func (r *recorder) FillGradient(rc Frame, rad float64, g *Gradient) { r.rects = append(r.rects, rc) }
+func (r *recorder) DrawPath(p *device.Path, s *PathStyle) {
 	r.paths = append(r.paths, *p)
 	r.styles = append(r.styles, *s)
 }
-func (r *recorder) ClipPath(p *Path, eo bool)                            {}
-func (r *recorder) StrokeRoundedRect(rc Rect, rad, w float64, c Color)   {}
+func (r *recorder) ClipPath(p *device.Path, eo bool)                     {}
+func (r *recorder) StrokeRoundedRect(rc Frame, rad, w float64, c Color)  {}
 func (r *recorder) Line(x0, y0, x1, y1, w float64, c Color, s LineStyle) { r.lines++ }
-func (r *recorder) Image(src any, rc Rect)                               { r.rects = append(r.rects, rc) }
+func (r *recorder) Image(src any, rc Frame)                              { r.rects = append(r.rects, rc) }
 func (r *recorder) Save()                                                { r.bal++ }
 func (r *recorder) Restore()                                             { r.bal-- }
-func (r *recorder) Concat(m Matrix)                                      {}
-func (r *recorder) ClipRect(rc Rect)                                     {}
-func (r *recorder) ClipRoundedRect(rc Rect, rad float64)                 {}
+func (r *recorder) Concat(m device.Matrix)                               {}
+func (r *recorder) ClipRect(rc Frame)                                    {}
+func (r *recorder) ClipRoundedRect(rc Frame, rad float64)                {}
 func (r *recorder) SetOpacity(a float64)                                 {}
-func (r *recorder) BeginTag(t *Tag)                                      { r.tags = append(r.tags, t.Role); r.depth++ }
+func (r *recorder) BeginTag(t *Tag)                                      { r.tags = append(r.tags, t.Role.String()); r.depth++ }
 func (r *recorder) EndTag()                                              { r.depth-- }
 func (r *recorder) BeginArtifact(k ArtifactKind)                         { r.depth++ }
 func (r *recorder) EndArtifact()                                         { r.depth-- }
-func (r *recorder) Link(rc Rect, l Link)                                 { r.links = append(r.links, rc) }
+func (r *recorder) Link(rc Frame, l Link)                                { r.links = append(r.links, rc) }
 func (r *recorder) Anchor(n string, x, y float64)                        {}
 func (r *recorder) Bookmark(t string, l int, x, y float64)               {}
 

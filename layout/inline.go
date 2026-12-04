@@ -1,6 +1,9 @@
 package layout
 
-import "fmt"
+import (
+	"fmt"
+	"recursiveai.org/go/onepdf/tag"
+)
 
 // InlineAlign says where an inline object sits on its line.
 type InlineAlign uint8
@@ -31,7 +34,7 @@ type InlineObject struct {
 	Align         InlineAlign
 	// Paint draws the object in r, in the coordinates of the page (it may
 	// call any Canvas method). A nil Paint leaves the box empty.
-	Paint func(c Canvas, r Rect)
+	Paint func(c Canvas, r Frame)
 	// Alt is the alternate text of the object; a non-empty Alt draws the
 	// object inside a "Figure" structure element. An object with no Alt, or
 	// with Artifact set, is drawn as an artifact.
@@ -99,7 +102,7 @@ func (o *InlineObject) top(baseY, lineTop, lineH, asc, desc float64) float64 {
 	return baseY - o.BaselineOffset + o.InnerBaseline - o.Height
 }
 
-func (o *InlineObject) draw(c Canvas, r Rect, alt *GlyphRun) {
+func (o *InlineObject) draw(c Canvas, r Frame, alt *GlyphRun) {
 	if o.Paint == nil {
 		return
 	}
@@ -111,7 +114,7 @@ func (o *InlineObject) draw(c Canvas, r Rect, alt *GlyphRun) {
 	}
 	if o.Alt != "" {
 		if o.tag == nil {
-			o.tag = &Tag{Role: "Figure", Alt: o.Alt}
+			o.tag = &Tag{Role: tag.Figure, Alt: o.Alt}
 		}
 		c.BeginTag(o.tag)
 		o.Paint(c, r)
@@ -147,7 +150,7 @@ func InlineElement(ctx *Context, e Element, maxWidth float64, align InlineAlign,
 	if maxWidth > 0 {
 		w = min(w, maxWidth)
 	}
-	r := ctx.Layout("Inline", -1, e, Constraint{W: w, H: Inf, AtTop: true})
+	r := ctx.Layout("Inline", -1, e, Constraint{W: w, H: inf, AtTop: true})
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -165,7 +168,7 @@ func InlineElement(ctx *Context, e Element, maxWidth float64, align InlineAlign,
 			inner = max(r.H-pr.y, 0)
 		}
 	}
-	return &InlineObject{Width: w, Height: r.H, Align: align, Alt: alt, InnerBaseline: inner, Paint: func(c Canvas, rc Rect) {
+	return &InlineObject{Width: w, Height: r.H, Align: align, Alt: alt, InnerBaseline: inner, Paint: func(c Canvas, rc Frame) {
 		if node != nil {
 			node.Draw(c, &DrawState{}, rc.X, rc.Y)
 		}

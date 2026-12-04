@@ -90,6 +90,15 @@ func (d *Document) pageopsSetPages(pages []*Dict) error {
 			return editErr("the catalog is used as a page")
 		}
 	}
+	// /Type /Page is required on every page (ISO 32000-2 7.7.3.3). A damaged file can have pages without it
+	// or with another name; readers count a tree leaf only by that type, so write it.
+	for _, pd := range pages {
+		if ty, _ := pd.Name("Type"); ty != "Page" {
+			if err := pd.Set("Type", Name("Page")); err != nil {
+				return err
+			}
+		}
+	}
 	cur := d.pagesFlat().pages
 	byDict := make(map[*Dict]*Page, len(cur))
 	for _, p := range cur {

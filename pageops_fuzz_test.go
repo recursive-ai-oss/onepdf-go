@@ -173,3 +173,23 @@ func TestPageopsCatalogIsPage(t *testing.T) {
 		t.Fatalf("a refused import changed the page count to %d", d.PageCount())
 	}
 }
+
+// TestPageopsPageWithoutType: a page whose /Type is not /Page is still counted by the reader that
+// found it. Copies written by a merge must say /Type /Page or the saved file reads as empty.
+func TestPageopsPageWithoutType(t *testing.T) {
+	d, err := OpenBytes([]byte("1 0 obj<</Type/Catalog/Pages<</Type/"), WithEditing())
+	if err != nil || d.PageCount() != 1 {
+		t.Fatalf("file reads differently: %v", err)
+	}
+	m, err := Merge([]*Document{d, d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := m.Save(&out); err != nil {
+		t.Fatal(err)
+	}
+	if re, err := OpenBytes(out.Bytes()); err != nil || re.PageCount() != 2 {
+		t.Fatalf("saved 2 pages, reopened %v", err)
+	}
+}

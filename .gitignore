@@ -13,6 +13,7 @@
 !/device/
 !/layout/
 !/go.sum
+!/redact/
 !/sign/
 !/pdfa/
 !/pdfua/

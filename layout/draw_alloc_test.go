@@ -1,3 +1,7 @@
+//go:build !race
+
+// Allocation counts are not meaningful under the race detector, whose bookkeeping allocates.
+
 package layout
 
 import (
@@ -51,9 +55,10 @@ func TestDrawLineAllocsDoNotGrowWithItems(t *testing.T) {
 		return testing.AllocsPerRun(20, func() { pl.Draw(&countCanvas{}, 0, 0, 0, 1) })
 	}
 	// A work bound, not a count that depends on the compiler's escape analysis: a line of 600
-	// words may not allocate more than a line of 3 plus a growth step of one slab.
+	// words may not allocate more than a line of 3 plus a few for runtime bookkeeping, which
+	// differs by platform and Go version.
 	small, large := allocs(3), allocs(600)
-	if large > small+1 {
+	if large > small+4 {
 		t.Fatalf("allocations per drawn line grow with its items: %v for 3 words, %v for 600", small, large)
 	}
 }

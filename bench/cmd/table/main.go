@@ -103,7 +103,7 @@ func main() {
 		}
 	}
 
-	fmt.Println("| Row | onepdf | best Go competitor | onepdf / competitor | C# 1.25.2 | onepdf / C# | verdict |")
+	fmt.Println("| Row | onepdf | best Go competitor | onepdf / competitor | C# 1.26.0 | onepdf / C# | verdict |")
 	fmt.Println("|---|---:|---|---:|---:|---:|---|")
 	var behind []string
 	for _, row := range order {

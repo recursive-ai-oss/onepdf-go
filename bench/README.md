@@ -50,7 +50,7 @@ A row a library cannot do is marked n/a with the reason, printed as an `NA` line
 
 ## The C# floor
 
-`reference/` is a .NET console over the published `RecursiveAI.OnePdf` 1.25.2 packages, public API only, with a lock file. It times the same workloads on the same files at the same parallelism (`BENCH_PAR`, `DOTNET_PROCESSOR_COUNT`) and writes medians to JSON. Rows with no pure-Go competitor (words with positions, parallel extraction, interpretation, PDF/A conversion, signature verification) are judged against it.
+`reference/` is a .NET console over the published `RecursiveAI.OnePdf` 1.26.0 packages, public API only, with a lock file. It times the same workloads on the same files at the same parallelism (`BENCH_PAR`, `DOTNET_PROCESSOR_COUNT`) and writes medians to JSON. Rows with no pure-Go competitor (words with positions, parallel extraction, interpretation, PDF/A conversion, signature verification) are judged against it.
 
 ## Competitors
 

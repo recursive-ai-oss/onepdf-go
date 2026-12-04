@@ -4,17 +4,17 @@
     "net10.0": {
       "RecursiveAI.OnePdf": {
         "type": "Direct",
-        "requested": "[1.25.2, )",
-        "resolved": "1.25.2",
-        "contentHash": "S/Mkj5OJ55gR9OrZ2neMBHqTfiGQdXh6NTy5ttxvmlbvcYwAGzHAo29u4zXh6A8gQMKIDZb8oVmgintBzEm/6g=="
+        "requested": "[1.26.0, )",
+        "resolved": "1.26.0",
+        "contentHash": "9oRy6JRH4LDZF6zwRE3yV+3Q99rCWW3aG3/ycBLG8ZXTDAZwgaTl5whf/gtGIccABSvAkYc23bXHpyFZFWoOtA=="
       },
       "RecursiveAI.OnePdf.Fonts": {
         "type": "Direct",
-        "requested": "[1.25.2, )",
-        "resolved": "1.25.2",
-        "contentHash": "6d0KukI4fjqxxBGtwERzAABUp3DQ1rAnDrLCFGpvE71FwAYRaWpxlpAOZRc26Z+O0nV1xwFNpvXk/rY3NRSi5A==",
+        "requested": "[1.26.0, )",
+        "resolved": "1.26.0",
+        "contentHash": "Jz838nfM9r0lFi4ZkcrmdokrX1sW9UJBgHBne8uinn+8tv6DRRIjKDnLsTmmkJG1D1Irb2VYQkOGTNxZFAl+bQ==",
         "dependencies": {
-          "RecursiveAI.OnePdf": "1.25.2"
+          "RecursiveAI.OnePdf": "1.26.0"
         }
       }
     }

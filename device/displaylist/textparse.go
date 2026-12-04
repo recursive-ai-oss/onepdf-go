@@ -32,6 +32,7 @@ type ParseError struct {
 	Msg string
 }
 
+// Error returns the problem with the line it was found on.
 func (e *ParseError) Error() string {
 	return fmt.Sprintf("displaylist: line %d: %s", e.Line, e.Msg)
 }

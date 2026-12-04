@@ -62,6 +62,7 @@ type FormError struct {
 	Message string
 }
 
+// Error returns the failure message, naming the field when one is involved.
 func (e *FormError) Error() string {
 	return "onepdf: form field " + fmt.Sprintf("%q", e.Field) + ": " + e.Reason.String() + ": " + e.Message
 }
@@ -214,6 +215,9 @@ func (f *AcroForm) Fill(values map[string]any, opts ...FillOption) error {
 // FillContext is Fill that stops with ctx.Err() when ctx is done, between fields; fields filled
 // before then stay filled.
 func (f *AcroForm) FillContext(ctx context.Context, values map[string]any, opts ...FillOption) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	names := make([]string, 0, len(values))
 	for k := range values {
 		names = append(names, k)
@@ -262,6 +266,9 @@ func (f *AcroForm) ResetAll(opts ...FillOption) (int, error) {
 // ResetAllContext is ResetAll that stops with ctx.Err() when ctx is done, between
 // fields, returning how many it had reset.
 func (f *AcroForm) ResetAllContext(ctx context.Context, opts ...FillOption) (int, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if f == nil {
 		return 0, nil
 	}

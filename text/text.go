@@ -23,6 +23,9 @@ func Extract(doc *onepdf.Document, opts ...Option) ([]*PageText, error) {
 
 // ExtractContext is [Extract] with a context that stops the work.
 func ExtractContext(ctx context.Context, doc *onepdf.Document, opts ...Option) ([]*PageText, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	x, err := NewExtractor(doc, opts...)
 	if err != nil {
 		return nil, err
@@ -42,6 +45,9 @@ func Page(page *onepdf.Page, opts ...Option) (*PageText, error) {
 
 // PageContext is [Page] with a context that stops the work.
 func PageContext(ctx context.Context, page *onepdf.Page, opts ...Option) (*PageText, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if page == nil {
 		return nil, errors.New("text: nil page")
 	}
@@ -68,6 +74,9 @@ func Plain(doc *onepdf.Document, opts ...Option) (string, error) {
 
 // PlainContext is [Plain] with a context that stops the work.
 func PlainContext(ctx context.Context, doc *onepdf.Document, opts ...Option) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	pages, err := ExtractContext(ctx, doc, opts...)
 	if err != nil {
 		return "", err
@@ -123,6 +132,9 @@ func (x *Extractor) Page(i int) (*PageText, error) { return x.PageContext(contex
 
 // PageContext is [Extractor.Page] with a context.
 func (x *Extractor) PageContext(ctx context.Context, i int) (*PageText, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return x.x.Page(ctx, i)
 }
 
@@ -131,6 +143,9 @@ func (x *Extractor) All() ([]*PageText, error) { return x.AllContext(context.Bac
 
 // AllContext is [Extractor.All] with a context.
 func (x *Extractor) AllContext(ctx context.Context) ([]*PageText, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return x.x.All(ctx)
 }
 

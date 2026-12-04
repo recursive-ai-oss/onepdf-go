@@ -71,6 +71,7 @@ type SigningError struct {
 	Err error
 }
 
+// Error returns the reason signing failed, with the underlying error when there is one.
 func (e *SigningError) Error() string {
 	s := "sign: " + e.Message
 	if e.Err != nil {

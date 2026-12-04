@@ -21,6 +21,9 @@ import (
 // WithTimestamp the signature carries a time-stamp token (B-T). The field is the unsigned signature field
 // named by WithFieldName, or a new one, invisible unless WithRect gives a rectangle.
 //
+// The signing time (/M) is the current time unless WithSigningTime or WithClock is given; pass one of them for
+// output that is the same on every run.
+//
 // Nothing is written to w unless the whole signature succeeded: the update is built in memory, about the
 // size of the file. After a call, whether it succeeded or not, doc holds the pending signature objects:
 // open the output again to sign a second time. A second call on the same document is refused with
@@ -34,6 +37,9 @@ func Sign(doc *onepdf.Document, w io.Writer, cred *Credential, opts ...SignOptio
 
 // SignContext is Sign with cancellation, checked while the update is built.
 func SignContext(ctx context.Context, doc *onepdf.Document, w io.Writer, cred *Credential, opts ...SignOption) (*Result, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if cred == nil {
 		return nil, argument("nil credential")
 	}
@@ -172,6 +178,9 @@ func AddDocumentTimestamp(doc *onepdf.Document, w io.Writer, tsa TimestampFunc, 
 
 // AddDocumentTimestampContext is AddDocumentTimestamp with cancellation.
 func AddDocumentTimestampContext(ctx context.Context, doc *onepdf.Document, w io.Writer, tsa TimestampFunc, opts ...SignOption) (*Result, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if tsa == nil {
 		return nil, argument("nil time-stamp function")
 	}

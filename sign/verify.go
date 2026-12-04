@@ -28,6 +28,9 @@ func Verify(doc *onepdf.Document, opts ...VerifyOption) (*Report, error) {
 // while the signed bytes are hashed. On cancellation it returns the verdicts
 // made so far and the context's error.
 func VerifyContext(ctx context.Context, doc *onepdf.Document, opts ...VerifyOption) (*Report, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	cfg := newConfig(opts)
 	cfg.ctx = ctx
 	v := &verifier{cfg: cfg, doc: doc}
@@ -55,6 +58,9 @@ func (s *Signature) Verify(opts ...VerifyOption) (*Verification, error) {
 
 // VerifyContext is Verify with cancellation.
 func (s *Signature) VerifyContext(ctx context.Context, opts ...VerifyOption) (*Verification, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	cfg := newConfig(opts)
 	cfg.ctx = ctx
 	v := &verifier{cfg: cfg, doc: s.doc, sigs: Signatures(s.doc)}

@@ -128,6 +128,9 @@ func (d *Document) WritePDF(out io.Writer, opts ...PDFOption) ([]Diagnostic, err
 // pages and every few elements within one. It returns an error wrapping
 // ctx.Err() and what was already written to out is not a complete file.
 func (d *Document) WritePDFContext(ctx context.Context, out io.Writer, opts ...PDFOption) ([]Diagnostic, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	cfg := newPDFConfig(opts)
 	if cfg.saving {
 		doc, diags, err := d.PDFContext(ctx, opts...)
@@ -170,6 +173,9 @@ func (d *Document) RenderPDF(w *onepdf.DocumentWriter, opts ...PDFOption) ([]Dia
 
 // RenderPDFContext is [Document.RenderPDF] that stops when ctx is done.
 func (d *Document) RenderPDFContext(ctx context.Context, w *onepdf.DocumentWriter, opts ...PDFOption) ([]Diagnostic, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	cfg := newPDFConfig(opts)
 	if d.Options.Untagged {
 		cfg.tagged = false
@@ -1148,6 +1154,9 @@ func (d *Document) PDF(opts ...PDFOption) (*onepdf.Document, []Diagnostic, error
 
 // PDFContext is [Document.PDF] that stops when ctx is done.
 func (d *Document) PDFContext(ctx context.Context, opts ...PDFOption) (*onepdf.Document, []Diagnostic, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	cfg := newPDFConfig(opts)
 	var buf bytes.Buffer
 	w := onepdf.NewDocumentWriter(&buf, pdfWriterOptions(cfg)...)

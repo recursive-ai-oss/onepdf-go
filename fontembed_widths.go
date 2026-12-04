@@ -106,6 +106,9 @@ func (d *Document) MatchEmbeddedFontWidths(opts ...WidthMatchOption) (*WidthMatc
 // MatchEmbeddedFontWidthsContext is [Document.MatchEmbeddedFontWidths] with
 // cancellation, checked between pages and between fonts.
 func (d *Document) MatchEmbeddedFontWidthsContext(ctx context.Context, opts ...WidthMatchOption) (*WidthMatchReport, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if !d.Editable() {
 		return nil, ErrNotEditable
 	}

@@ -81,7 +81,13 @@ var errUATest = errors.New("pdfua test refusal")
 
 type uaTestError struct{ Violations []uaViolation }
 
-func (e *uaTestError) Error() string        { return "pdfua test refusal" }
+func (e *uaTestError) Error() string {
+	msg := "pdfua test refusal:"
+	for _, v := range e.Violations {
+		msg += " [PDF/UA-" + itoa(v.Part) + " " + v.Clause + ": " + v.Message + "]"
+	}
+	return msg
+}
 func (e *uaTestError) Is(target error) bool { return target == errUATest }
 
 func uaTestMake(vs []uaViolation) error { return &uaTestError{Violations: vs} }

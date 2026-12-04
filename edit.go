@@ -669,6 +669,11 @@ func (d *Document) RemoveObject(num int) error {
 	if r, ok := d.trailer.Raw("Root").(Ref); ok && r.Number == num {
 		return argErr("object %d is the catalog", num)
 	}
+	// /Root may reach the catalog through other references (object 1 is "2 0 R", object 2 the dictionary):
+	// the object that holds the dictionary is the catalog too.
+	if cat := d.Catalog(); cat != nil && cat.Ref().Number == num {
+		return argErr("object %d is the catalog", num)
+	}
 	d.mu.Lock()
 	delete(d.ed.pinned, num)
 	if _, existed := d.entryAt(num, d.newest); existed {

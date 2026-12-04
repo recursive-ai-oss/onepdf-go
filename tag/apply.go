@@ -5,7 +5,6 @@ import (
 
 	"recursiveai.org/go/onepdf"
 	"recursiveai.org/go/onepdf/internal/hook"
-	"recursiveai.org/go/onepdf/internal/pagetext"
 	"recursiveai.org/go/onepdf/text"
 )
 
@@ -145,7 +144,7 @@ func (c Content) resolve() (hook.TagContent, error) {
 		h := hook.TagContent{Kind: hook.TagKGraphics, Page: page, Rect: c.rect}
 		if c.pt != nil {
 			h.HasText = true
-			h.Owner, h.Retained, _ = pagetext.State(c.pt)
+			h.Owner, h.Retained = ownerOf(c.pt), c.pt.GlyphsKept()
 		}
 		return h, nil
 	case tagKAnnot:
@@ -154,7 +153,7 @@ func (c Content) resolve() (hook.TagContent, error) {
 	pt := c.pt
 	h := hook.TagContent{Kind: hook.TagKText, Page: pt.Index, HasText: true, Text: c.text()}
 	var retained bool
-	h.Owner, retained, h.SlotsN = pagetext.State(pt)
+	h.Owner, retained, h.SlotsN = ownerOf(pt), pt.GlyphsKept(), pt.GlyphSlots()
 	h.Retained = retained
 	glyphs := pt.Glyphs()
 	for _, gi := range c.glyphIndices() {
@@ -250,3 +249,12 @@ func (c Content) text() string {
 type wordT = text.Word
 
 var _ = onepdf.ErrArgument
+
+// ownerOf is the document a page text came from, as the writer compares it; a page made
+// without a document has none.
+func ownerOf(pt *text.PageText) any {
+	if d := pt.Document(); d != nil {
+		return d
+	}
+	return nil
+}

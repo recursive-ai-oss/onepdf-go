@@ -6,7 +6,6 @@ import (
 
 	"recursiveai.org/go/onepdf"
 	"recursiveai.org/go/onepdf/device"
-	"recursiveai.org/go/onepdf/internal/pagetext"
 	"recursiveai.org/go/onepdf/text"
 )
 
@@ -360,9 +359,9 @@ func (pg *tagPager) page(pt *text.PageText) error {
 			figs = figs[1:]
 		}
 		tb := &BlockInfo{Page: pt, PageIndex: pt.Index, BlockIndex: bi, Block: blk}
-		if !pg.cfg.keepHF && (blk.Role == pagetext.Header || blk.Role == pagetext.Footer) {
+		if !pg.cfg.keepHF && (blk.Role == text.Header || blk.Role == text.Footer) {
 			kind := ArtifactHeader
-			if blk.Role == pagetext.Footer {
+			if blk.Role == text.Footer {
 				kind = ArtifactFooter
 			}
 			if err := pg.plan.Artifact(Block(pt, bi), kind); err != nil {

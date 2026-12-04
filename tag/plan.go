@@ -2,7 +2,6 @@ package tag
 
 import (
 	"recursiveai.org/go/onepdf"
-	"recursiveai.org/go/onepdf/internal/pagetext"
 	"recursiveai.org/go/onepdf/text"
 )
 
@@ -145,9 +144,9 @@ func (p *Plan) ArtifactHeadersAndFooters(pages []*text.PageText) {
 		for bi := range pt.Blocks {
 			var kind ArtifactKind
 			switch pt.Blocks[bi].Role {
-			case pagetext.Header:
+			case text.Header:
 				kind = ArtifactHeader
-			case pagetext.Footer:
+			case text.Footer:
 				kind = ArtifactFooter
 			default:
 				continue

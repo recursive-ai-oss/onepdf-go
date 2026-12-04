@@ -54,6 +54,12 @@ type spanState struct {
 	text    string
 }
 
+// Result returns what the device recorded: the glyphs in content order, the page size in
+// points, and whether the page showed more glyphs than MaxGlyphs.
+func (d *Device) Result() (glyphs []textlayout.Glyph, width, height float64, overflow bool) {
+	return d.glyphs, d.width, d.height, d.overflow
+}
+
 func NewDevice() *Device {
 	return &Device{MaxGlyphs: DefaultMaxGlyphs, fontIDs: map[*device.Font]int{}, span: spanState{next: 1}}
 }

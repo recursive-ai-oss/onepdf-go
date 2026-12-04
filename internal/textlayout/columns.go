@@ -1,9 +1,6 @@
 package textlayout
 
-import (
-	"math"
-	"sort"
-)
+import "math"
 
 // Column rules for regions the plain gutter rule leaves whole.
 //
@@ -33,29 +30,40 @@ type glyphSegment struct {
 	cover  int
 }
 
+type sweepEvent struct {
+	x float64
+	d int
+}
+
 // sweepCoverage counts, along the line, how many glyph boxes of the region's
-// fragments cover each stretch. Spaces are left out.
+// fragments cover each stretch. Spaces are left out. The two column rules that
+// need it look at the same region one after the other, so the last answer is
+// kept.
 func (c *layoutClass) sweepCoverage(r []int) (segs []glyphSegment, peak int) {
-	type ev struct {
-		x float64
-		d int
+	if len(r) > 0 && c.sweepFor == &r[0] && c.sweepLen == len(r) {
+		return c.sweepSegs, c.sweepPeak
 	}
-	var evs []ev
+	evs := c.sc.evs[:0]
 	for _, f := range r {
 		for _, ix := range c.frags[f].items {
 			it := &c.items[ix]
 			if it.space || it.x1 <= it.x0 {
 				continue
 			}
-			evs = append(evs, ev{it.x0, 1}, ev{it.x1, -1})
+			evs = append(evs, sweepEvent{it.x0, 1}, sweepEvent{it.x1, -1})
 		}
 	}
-	sort.Slice(evs, func(a, b int) bool {
-		if evs[a].x != evs[b].x {
-			return evs[a].x < evs[b].x
+	c.sc.evs = evs
+	bucketSort(c.sc, evs, grow(&c.sc.evTmp, len(evs)), func(e *sweepEvent) float64 { return e.x }, func(a, b sweepEvent) int {
+		switch {
+		case a.x < b.x:
+			return -1
+		case a.x > b.x:
+			return 1
 		}
-		return evs[a].d < evs[b].d
+		return a.d - b.d
 	})
+	segs = c.sc.segs[:0]
 	cur := 0
 	for i := 0; i < len(evs); i++ {
 		cur += evs[i].d
@@ -65,6 +73,10 @@ func (c *layoutClass) sweepCoverage(r []int) (segs []glyphSegment, peak int) {
 		if i+1 < len(evs) && evs[i+1].x > evs[i].x {
 			segs = append(segs, glyphSegment{evs[i].x, evs[i+1].x, cur})
 		}
+	}
+	c.sc.segs = segs
+	if len(r) > 0 {
+		c.sweepFor, c.sweepLen, c.sweepSegs, c.sweepPeak = &r[0], len(r), segs, peak
 	}
 	return segs, peak
 }
@@ -98,7 +110,7 @@ func meanCoverage(segs []glyphSegment, lo, hi float64) float64 {
 	}
 	var sum float64
 	for _, s := range segs {
-		a, b := math.Max(s.lo, lo), math.Min(s.hi, hi)
+		a, b := max(s.lo, lo), min(s.hi, hi)
 		if b > a {
 			sum += float64(float64(s.cover) * (b - a))
 		}
@@ -272,12 +284,12 @@ func (c *layoutClass) crossedColumns(r []int, unit float64) [][]int {
 			}
 			x0, x1 := math.Inf(1), math.Inf(-1)
 			for _, f := range col {
-				x0 = math.Min(x0, c.frags[f].x0)
-				x1 = math.Max(x1, c.frags[f].x1)
+				x0 = min(x0, c.frags[f].x0)
+				x1 = max(x1, c.frags[f].x1)
 			}
 			w := x1 - x0
-			minW = math.Min(minW, w)
-			maxW = math.Max(maxW, w)
+			minW = min(minW, w)
+			maxW = max(maxW, w)
 		}
 		if good && maxW <= crossedWidthRatio*minW {
 			return cols

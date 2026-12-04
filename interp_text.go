@@ -2,6 +2,7 @@ package onepdf
 
 import (
 	"math"
+	"sync"
 
 	"recursiveai.org/go/onepdf/device"
 )
@@ -96,7 +97,10 @@ func (in *interp) textOperator(s *stream, op string) {
 		for i := 0; i < arr.Len(); i++ {
 			switch v := arr.Get(i).(type) {
 			case String:
-				in.showString(s, []byte(v))
+				// One buffer serves every string; showString copies the codes of a
+				// run it keeps.
+				in.strBuf = append(in.strBuf[:0], v...)
+				in.showString(s, in.strBuf)
 			case Int, Real:
 				n := toReal(v, 0)
 				if math.IsNaN(n) || math.IsInf(n, 0) {
@@ -149,12 +153,28 @@ func (in *interp) showString(s *stream, b []byte) {
 		b, cut = b[:room], true
 	}
 	in.glyphs += len(b)
-	run := &device.GlyphRun{
+	// A run is valid only for the ShowText call (see device.Device), so one run
+	// and one glyph buffer serve every string of the page. Clipping modes keep
+	// their runs until the text object ends, and Type 3 glyph procedures run
+	// nested strings while the run is still being read; both get their own.
+	var run *device.GlyphRun
+	var buf []device.Glyph
+	if g.mode.Clips() || fe.type3 {
+		run = &device.GlyphRun{}
+		buf = make([]device.Glyph, 0, len(b))
+		b = append([]byte(nil), b...) // the caller may reuse its buffer
+	} else {
+		run = &in.runBuf
+		if cap(in.glyphBuf) < len(b) {
+			in.glyphBuf = interpGlyphBuffer(in.glyphBuf, len(b))
+		}
+		buf = in.glyphBuf[:0]
+	}
+	*run = device.GlyphRun{
 		Font: fe.dev, Size: g.size, Mode: g.mode,
 		CharSpacing: g.tc, WordSpacing: g.tw, HScale: g.th, Rise: g.rise,
-		Matrix: s.tm, Vertical: vert, Codes: b,
+		Matrix: s.tm, Vertical: vert, Codes: b, Glyphs: buf,
 	}
-	run.Glyphs = make([]device.Glyph, 0, len(b))
 	var x, y float64
 	for i := 0; i < len(b); {
 		code, n := tf.nextCode(b[i:])
@@ -194,6 +214,9 @@ func (in *interp) showString(s *stream, b []byte) {
 		run.Glyphs = append(run.Glyphs, gl)
 	}
 	run.AdvX, run.AdvY = x, y
+	if run == &in.runBuf {
+		in.glyphBuf = run.Glyphs[:0]
+	}
 	if in.hidden == 0 && in.spendCall() {
 		in.dev.ShowText(run, &g.st)
 	}
@@ -249,4 +272,31 @@ func (in *interp) type3Glyphs(s *stream, fe *fontEntry, run *device.GlyphRun) {
 		delete(in.active, proc)
 	}
 	in.gs = saved
+}
+
+// interpGlyphPool keeps glyph buffers between pages, so a document read page
+// after page does not grow a new one for every page.
+var interpGlyphPool sync.Pool
+
+// interpGlyphBuffer returns a buffer with room for n glyphs, taking the pooled
+// one when it is large enough and handing the too-small old one back.
+func interpGlyphBuffer(old []device.Glyph, n int) []device.Glyph {
+	if cap(old) > 0 {
+		interpGlyphPool.Put(&old)
+	}
+	if p, ok := interpGlyphPool.Get().(*[]device.Glyph); ok && cap(*p) >= n {
+		return (*p)[:0]
+	}
+	// Grow in steps so a page of short strings settles after a few runs.
+	return make([]device.Glyph, 0, max(n, 512))
+}
+
+// releaseGlyphBuffer returns the page's glyph buffer to the pool.
+func (in *interp) releaseGlyphBuffer() {
+	if c := cap(in.glyphBuf); c > 0 && c <= 1<<16 {
+		clear(in.glyphBuf[:c])
+		b := in.glyphBuf[:0]
+		in.glyphBuf = nil
+		interpGlyphPool.Put(&b)
+	}
 }

@@ -91,6 +91,23 @@ type layoutClass struct {
 
 	glArena   []int     // the glyph lists of the words, back to back
 	wordArena []visWord // the words of the fragments, back to back
+	cs        *classScratch
+}
+
+// lineSpan is a run of the sorted item order.
+type lineSpan struct{ lo, hi int }
+
+// useScratch makes c work in the slot of direction class k.
+func (c *layoutClass) useScratch(k int) {
+	c.cs = &c.sc.cls[k]
+	c.wordArena = c.cs.words[:0]
+}
+
+// releaseScratch gives the slot its words array back, emptied so that it holds
+// no strings, once the words have been copied into the result.
+func (c *layoutClass) releaseScratch() {
+	clear(c.wordArena)
+	c.cs.words = c.wordArena[:0]
 }
 
 func isCJKRune(r rune) bool {
@@ -341,7 +358,7 @@ func (c *layoutClass) buildItems(idx []int, stacked []bool) {
 // buildLines groups items into lines by baseline.
 func (c *layoutClass) buildLines() {
 	n := len(c.items)
-	order := make([]int, n)
+	order := grow(&c.cs.order, n)
 	for i := range order {
 		order[i] = i
 	}
@@ -361,9 +378,7 @@ func (c *layoutClass) buildLines() {
 	})
 	// Clusters are runs of the sorted order, so each is a slice of it, and
 	// sorting a cluster by x sorts that part of the order in place.
-	type span struct{ lo, hi int }
-	var spans []span
-	var cl []cluster
+	spans, cl := c.cs.spans[:0], c.cs.cl[:0]
 	var sum, sizeSum float64
 	var cnt int
 	for pos, ix := range order {
@@ -379,10 +394,11 @@ func (c *layoutClass) buildLines() {
 				continue
 			}
 		}
-		spans = append(spans, span{pos, pos + 1})
+		spans = append(spans, lineSpan{pos, pos + 1})
 		cl = append(cl, cluster{})
 		sum, sizeSum, cnt = it.base, it.size, 1
 	}
+	c.cs.spans, c.cs.cl = spans, cl
 	// Aggregates per cluster.
 	for i := range cl {
 		sp := spans[i]

@@ -77,14 +77,14 @@ func TestTextDeviceGlyphs(t *testing.T) {
 	if len(g) != 2+2+1+1+1+1 {
 		t.Fatalf("%d glyphs", len(g))
 	}
-	if g[0].Text != "a" || g[0].MCID != 7 || g[0].Color != 0xff0000 || g[0].Font != "Helvetica" {
+	if g[0].Text != "a" || g[0].MCID != 7 || g[0].Color != 0xff0000 || d.Side().FontName(&g[0]) != "Helvetica" {
 		t.Fatalf("first glyph %+v", g[0])
 	}
 	// The glyph stands on the upright page at its user-space baseline.
 	if g[0].M[5] != 170 || g[0].M[3] != 12 || g[1].M[4] != 26 {
 		t.Fatalf("matrix %v %v", g[0].M, g[1].M)
 	}
-	if g[2].Span != 1 || !g[2].HasActualText || g[2].ActualText != "X" || g[3].HasActualText || g[3].Span != 1 {
+	if g[2].Span != 1 || func() bool { a, ok := d.Side().ActualText(&g[2]); return !ok || a != "X" }() || g[3].Actual != 0 || g[3].Span != 1 {
 		t.Fatalf("span %+v %+v", g[2], g[3])
 	}
 	if !g[4].Invisible || !g[5].Invisible || g[0].Invisible {

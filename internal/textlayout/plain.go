@@ -167,12 +167,14 @@ func layoutText(gs []Glyph, o *Options, sc *Scratch) string {
 			continue
 		}
 		c := &layoutClass{gs: gs, stacked: stacked, sc: sc}
+		c.useScratch(k)
 		c.frame = classFrame(gs, ix, k, sc)
 		c.buildItems(ix, stacked)
 		c.buildLines()
 		if s := c.gridText(o); s != "" {
 			parts = append(parts, s)
 		}
+		c.releaseScratch()
 	}
 	return strings.Join(parts, "\n\n")
 }

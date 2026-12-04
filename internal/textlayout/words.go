@@ -52,7 +52,9 @@ func countStrong(s string) (ltr, rtl int) {
 func (c *layoutClass) fragWords(f *frag, arabicSpaced bool) []visWord {
 	if c.glArena == nil {
 		c.glArena = make([]int, 0, len(c.items))
-		c.wordArena = make([]visWord, 0, len(c.items)/4+16)
+		if cap(c.wordArena) == 0 {
+			c.wordArena = make([]visWord, 0, len(c.items)/4+16)
+		}
 	}
 	wordsFrom := len(c.wordArena)
 	cur := visWord{bounds: emptyRect}

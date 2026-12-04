@@ -1,6 +1,7 @@
 package text
 
 import (
+	"context"
 	"testing"
 
 	"recursiveai.org/go/onepdf"
@@ -53,5 +54,49 @@ func TestPlainFormsOnDemand(t *testing.T) {
 				t.Fatalf("page %d mode %v: %q != %q", i, m, a, b)
 			}
 		}
+	}
+}
+
+// Plain in content order skips the layout; its text must equal the content
+// text of a full extraction, at every degree of parallelism.
+func TestPlainContentOrderSkipsLayout(t *testing.T) {
+	doc, err := onepdf.OpenBytes(benchDocument(5, 12))
+	if err != nil {
+		t.Fatal(err)
+	}
+	full, err := Extract(doc, WithMode(ContentOrder))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want string
+	for _, p := range full {
+		if t := p.Text(); t != "" {
+			if want != "" {
+				want += "\n\n"
+			}
+			want += t
+		}
+	}
+	for _, n := range []int{1, 3} {
+		got, err := Plain(doc, WithMode(ContentOrder), WithParallelism(n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got == "" || got != want {
+			t.Fatalf("degree %d: %q != %q", n, got, want)
+		}
+	}
+}
+
+// The same, with a context that is already over: the error comes back.
+func TestPlainContentOrderCancelled(t *testing.T) {
+	doc, err := onepdf.OpenBytes(benchDocument(2, 4))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := PlainContext(ctx, doc, WithMode(ContentOrder)); err == nil {
+		t.Fatal("want an error from a cancelled context")
 	}
 }

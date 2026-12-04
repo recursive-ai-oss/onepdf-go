@@ -31,6 +31,9 @@ type Device struct {
 	width   float64
 	height  float64
 	fontIDs map[*device.Font]int
+	side    textlayout.Side // font names and /ActualText strings the glyphs index
+	lastFnt *device.Font    // the font of the previous run, whose id is lastID
+	lastID  int32
 
 	Clips []device.Rect // the clip bounds in page space, innermost last
 	mc    []mcFrame
@@ -58,6 +61,15 @@ type spanState struct {
 // points, and whether the page showed more glyphs than MaxGlyphs.
 func (d *Device) Result() (glyphs []textlayout.Glyph, width, height float64, overflow bool) {
 	return d.glyphs, d.width, d.height, d.overflow
+}
+
+// Side returns the tables the recorded glyphs refer to; it is nil when no
+// glyph refers to one.
+func (d *Device) Side() *textlayout.Side {
+	if len(d.side.Names) == 0 && len(d.side.Actuals) == 0 {
+		return nil
+	}
+	return &d.side
 }
 
 // UseBuffer makes the device record into buf's storage, from its start, so that
@@ -178,18 +190,24 @@ func (d *Device) ShowText(run *device.GlyphRun, st *device.State) {
 		}
 	}
 	color := textColor(&st.Fill)
-	fontID := -1
-	fontName := ""
+	var fontID int32 = -1
 	if run.Font != nil {
-		id, ok := d.fontIDs[run.Font]
-		if !ok {
-			id = len(d.fontIDs)
-			d.fontIDs[run.Font] = id
+		if run.Font == d.lastFnt {
+			fontID = d.lastID
+		} else {
+			id, ok := d.fontIDs[run.Font]
+			if !ok {
+				id = len(d.fontIDs)
+				d.fontIDs[run.Font] = id
+				// Font ids count up from zero, so a font's name is Names[id].
+				d.side.Names = append(d.side.Names, pdfstr.StripSubsetTag(run.Font.BaseFont))
+			}
+			fontID = int32(id)
+			d.lastFnt, d.lastID = run.Font, fontID
 		}
-		fontID = id
-		fontName = pdfstr.StripSubsetTag(run.Font.BaseFont)
 	}
-	mcid := d.innermostMCID()
+	nameIdx := fontID + 1
+	mcid := int32(d.innermostMCID())
 	first := d.Slot
 	d.Slot += len(run.Glyphs)
 	// Within a horizontal run only each glyph's offset changes, so the four
@@ -198,6 +216,9 @@ func (d *Device) ShowText(run *device.GlyphRun, st *device.State) {
 	// GlyphMatrix followed by the multiplication with Flip.
 	rm, ctm, flip := run.Matrix, st.CTM, d.Flip
 	lin := device.Matrix{A: float64(run.Size * run.HScale), D: run.Size}.Mul(rm).Mul(ctm).Mul(flip)
+	// A horizontal glyph's four linear terms are the run's, so they are checked
+	// once; a glyph's own check is then its offset only.
+	linOK := lin.A-lin.A == 0 && lin.B-lin.B == 0 && lin.C-lin.C == 0 && lin.D-lin.D == 0 && (lin.C != 0 || lin.D != 0)
 	for i := range run.Glyphs {
 		g := &run.Glyphs[i]
 		text := g.Unicode
@@ -229,14 +250,20 @@ func (d *Device) ShowText(run *device.GlyphRun, st *device.State) {
 			m.E = float64(e2*flip.A) + float64(f2*flip.C) + flip.E
 			m.F = float64(e2*flip.B) + float64(f2*flip.D) + flip.F
 		}
-		if !m.IsFinite() || (m.C == 0 && m.D == 0) { // the y axis has no length
+		if run.Vertical {
+			if !m.IsFinite() || (m.C == 0 && m.D == 0) { // the y axis has no length
+				continue
+			}
+		} else if !linOK || m.E-m.E != 0 || m.F-m.F != 0 {
 			continue
 		}
-		tg := textlayout.Glyph{
+		// The glyph is built where it will stay.
+		d.glyphs = append(d.glyphs, textlayout.Glyph{
 			Text: text, M: [6]float64{m.A, m.B, m.C, m.D, m.E, m.F}, Advance: adv,
-			Vertical: run.Vertical, RenderMode: int(run.Mode), Invisible: invisible,
-			Color: color, MCID: mcid, FontID: fontID, Font: fontName, Source: first + i,
-		}
+			Vertical: run.Vertical, RenderMode: int8(run.Mode), Invisible: invisible,
+			Color: color, MCID: mcid, FontID: fontID, Name: nameIdx, Source: int32(first + i),
+		})
+		tg := &d.glyphs[len(d.glyphs)-1]
 		// The glyph origin lies on the glyph's box, so an origin inside the clip
 		// settles the common case without measuring the box.
 		if len(d.Clips) > 0 && !(m.E >= clip.X0 && m.E <= clip.X1 && m.F >= clip.Y0 && m.F <= clip.Y1) {
@@ -248,13 +275,13 @@ func (d *Device) ShowText(run *device.GlyphRun, st *device.State) {
 			}
 		}
 		if d.span.cur != 0 {
-			tg.Span = d.span.cur
+			tg.Span = int32(d.span.cur)
 			if d.span.pending {
-				tg.ActualText, tg.HasActualText = d.span.text, true
+				d.side.Actuals = append(d.side.Actuals, d.span.text)
+				tg.Actual = int32(len(d.side.Actuals))
 				d.span.pending = false
 			}
 		}
-		d.glyphs = append(d.glyphs, tg)
 	}
 }
 

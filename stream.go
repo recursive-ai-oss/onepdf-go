@@ -208,6 +208,10 @@ func (s *Stream) decodePartial(ctx context.Context, maxOut int64) (data []byte, 
 	}
 	lim := filter.Limits{}
 	if s.doc != nil {
+		// Checked before any stage runs, so a chain of thousands of filters costs nothing.
+		if n := bound(int64(s.doc.limits.MaxFilterChain)); n > 0 && int64(len(filters)) > n {
+			return nil, nil, &LimitError{Limit: "MaxFilterChain", Max: n, Object: s.ref.Number, Offset: s.off}
+		}
 		lim = filter.Limits{
 			MaxOutput:  bound(s.doc.limits.MaxDecodedStream),
 			MaxRatio:   bound(s.doc.limits.MaxExpansionRatio),

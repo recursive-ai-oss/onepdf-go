@@ -17,6 +17,43 @@ type Scratch struct {
 	evs, evTmp                       []sweepEvent
 	segs                             []glyphSegment
 	cellX, cellY, cellNext, cellHead []int32
+	// cls holds the work arrays of each direction class; a page uses a class
+	// once, so the slot of the class is free while the page is analysed.
+	cls [4]classScratch
+	// wslab holds the words of the lines [orderLineLTR] builds for one page,
+	// from woff on; the page's Blocks refer to it until the Scratch is used for
+	// another page.
+	wslab []Word
+	woff  int
+}
+
+// takeWords returns an empty slice with room for k words, carved from the
+// page's slab. A slab too small for the page is replaced, not grown: the
+// lines already built keep the old one.
+func (s *Scratch) takeWords(k int) []Word {
+	if s == nil {
+		return make([]Word, 0, k)
+	}
+	if s.woff+k > len(s.wslab) {
+		s.wslab, s.woff = make([]Word, max(2*len(s.wslab), k, 256)), 0
+	}
+	out := s.wslab[s.woff : s.woff : s.woff+k]
+	s.woff += k
+	return out
+}
+
+// classScratch is the part of a [Scratch] that one direction class of a page
+// uses: the order of its items, the line clusters and the words of its
+// fragments. The words are copied into the page's result before the next
+// page starts, so the arrays are free for it.
+type classScratch struct {
+	idx   []int // the glyph indices of the class
+	order []int
+	frags []frag
+	lines []lineT
+	spans []lineSpan
+	cl    []cluster
+	words []visWord
 }
 
 // grow returns *p resized to n elements, reallocating only when it is too small.
@@ -32,6 +69,14 @@ func grow[T any](p *[]T, n int) []T {
 // its memory for the rest of the worker's life.
 func (s *Scratch) Trim() {
 	const big = 1 << 17
+	for k := range s.cls {
+		if cap(s.cls[k].order) > big || cap(s.cls[k].words) > big {
+			s.cls[k] = classScratch{}
+		}
+	}
+	if len(s.wslab) > 2*big {
+		s.wslab = nil
+	}
 	if cap(s.dup) > big || cap(s.floats) > 2*big || cap(s.items) > big || cap(s.evs) > 2*big || cap(s.segs) > 2*big {
 		*s = Scratch{}
 	}

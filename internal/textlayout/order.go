@@ -156,9 +156,9 @@ func lineNeedsBidi(vl *visLine) bool {
 // orderLineLTR is orderLine for a line that needs no reordering: the words
 // stay in visual order, a tab separates a word that starts a cell, and a word
 // with no text is left out.
-func orderLineLTR(vl *visLine) Line {
+func orderLineLTR(vl *visLine, sc *Scratch) Line {
 	line := Line{Vertical: vl.vertical, Bounds: emptyRect}
-	line.Words = make([]Word, 0, len(vl.words))
+	line.Words = sc.takeWords(len(vl.words))
 	pending := true // the next word starts a cell
 	for wi := range vl.words {
 		w := &vl.words[wi]
@@ -185,9 +185,9 @@ func orderLineLTR(vl *visLine) Line {
 
 // orderLine puts a visual line into logical order with UAX #9 and returns the
 // words in logical order, with the cell starts.
-func orderLine(vl *visLine, rtl, removeCtl bool, gs []Glyph) Line {
+func orderLine(vl *visLine, rtl, removeCtl bool, gs []Glyph, sc *Scratch) Line {
 	if !rtl && !removeCtl && !lineNeedsBidi(vl) {
-		return orderLineLTR(vl)
+		return orderLineLTR(vl, sc)
 	}
 	var rs []rune
 	var own []int32
@@ -272,14 +272,14 @@ func orderLine(vl *visLine, rtl, removeCtl bool, gs []Glyph) Line {
 
 // finishBlocks decides directions, puts lines into logical order and builds
 // the public blocks.
-func finishBlocks(vbs []visBlock, gs []Glyph, pageRTL bool, o *Options) []Block {
+func finishBlocks(vbs []visBlock, gs []Glyph, pageRTL bool, o *Options, sc *Scratch) []Block {
 	out := make([]Block, 0, len(vbs))
 	for bi := range vbs {
 		vb := &vbs[bi]
 		dirs := blockDirections(vb, pageRTL)
 		blk := Block{Table: vb.table, Bounds: emptyRect, Lines: make([]Line, 0, len(vb.lines))}
 		for li := range vb.lines {
-			ln := orderLine(&vb.lines[li], dirs[li], o.RemoveBidiControls, gs)
+			ln := orderLine(&vb.lines[li], dirs[li], o.RemoveBidiControls, gs, sc)
 			if len(ln.Words) == 0 {
 				continue
 			}

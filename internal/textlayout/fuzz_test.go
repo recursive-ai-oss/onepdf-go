@@ -9,9 +9,10 @@ import (
 
 // glyphsFromBytes builds a page of glyphs from fuzz data: 12 bytes per glyph
 // give a position, a size, a direction, a rune and some flags.
-func glyphsFromBytes(data []byte) []Glyph {
+func glyphsFromBytes(data []byte) ([]Glyph, *Side) {
 	texts := []string{"a", "b", " ", "x", "\u05d0", "\u05d1", "1", "(", ")", "\u0627", "\u0640", "\u200d", "\u202e", "\ufb01", "\u65e5", "\u2f00", "", "-", "\u00ad", "\ufffd"}
 	var gs []Glyph
+	side := &Side{}
 	for len(data) >= 12 && len(gs) < 4096 {
 		b := data[:12]
 		data = data[12:]
@@ -28,18 +29,19 @@ func glyphsFromBytes(data []byte) []Glyph {
 		}
 		g := Glyph{
 			Text: texts[int(b[6])%len(texts)], M: [6]float64{size * cs, size * sn, -size * sn, size * cs, x, y},
-			Advance: float64(b[7]) / 128, Vertical: b[8]&1 == 1, RenderMode: int(b[8] >> 1 & 7), Invisible: b[8]&16 != 0,
-			Clipped: b[8]&32 != 0, Color: -1, MCID: int(b[9]%8) - 1, FontID: int(b[10] % 4),
+			Advance: float64(b[7]) / 128, Vertical: b[8]&1 == 1, RenderMode: int8(b[8] >> 1 & 7), Invisible: b[8]&16 != 0,
+			Clipped: b[8]&32 != 0, Color: -1, MCID: int32(b[9]%8) - 1, FontID: int32(b[10] % 4),
 		}
 		if b[11]&1 == 1 {
-			g.Span = int(b[11]>>1)%3 + 1
+			g.Span = int32(b[11]>>1)%3 + 1
 			if b[11]&16 != 0 {
-				g.ActualText, g.HasActualText = texts[int(b[11])%len(texts)], true
+				side.Actuals = append(side.Actuals, texts[int(b[11])%len(texts)])
+				g.Actual = int32(len(side.Actuals))
 			}
 		}
 		gs = append(gs, g)
 	}
-	return gs
+	return gs, side
 }
 
 func checkPage(t testing.TB, p *Page) {
@@ -81,7 +83,7 @@ func FuzzAnalyze(f *testing.F) {
 	}
 	f.Add(seed)
 	f.Fuzz(func(t *testing.T, data []byte) {
-		gs := glyphsFromBytes(data)
+		gs, side := glyphsFromBytes(data)
 		o := DefaultOptions()
 		if len(data) > 0 {
 			o.CollapseDuplicates = data[0]&1 == 0
@@ -90,7 +92,7 @@ func FuzzAnalyze(f *testing.F) {
 			o.IncludeClippedAndOffPage = data[0]&8 != 0
 			o.UseStructureTree = data[0]&16 != 0
 		}
-		in := Input{Width: 600, Height: 800, Glyphs: gs}
+		in := Input{Width: 600, Height: 800, Glyphs: gs, Side: side}
 		if o.UseStructureTree {
 			in.Tree = &TreeInfo{Group: map[int]int{0: 0, 1: 1, 2: 0}}
 		}

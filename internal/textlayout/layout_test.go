@@ -11,7 +11,7 @@ import (
 
 // glyphAt makes one glyph of the given advance (em) with its origin at x, y.
 func glyphAt(text string, x, y, size, adv float64) Glyph {
-	return Glyph{Text: text, M: [6]float64{size, 0, 0, size, x, y}, Advance: adv, Color: 0, MCID: -1, FontID: 0, Font: "Helvetica"}
+	return Glyph{Text: text, M: [6]float64{size, 0, 0, size, x, y}, Advance: adv, Color: 0, MCID: -1, FontID: 0}
 }
 
 // run sets text left to right from x, y: 0.5 em per letter, 0.25 em per space.
@@ -323,8 +323,8 @@ func TestLigaturesFoldingAndActualText(t *testing.T) {
 	for i := range span {
 		span[i].Span = 1
 	}
-	span[0].ActualText, span[0].HasActualText = "\ufb01x", true
-	p = analyze(span, defaults())
+	span[0].Actual = 1
+	p = Analyze(Input{Width: 500, Height: 400, Glyphs: span, Side: &Side{Actuals: []string{"\ufb01x"}}}, defaults())
 	eq(t, []string{p.Glyphs[0].Text, p.Glyphs[1].Text, p.Glyphs[2].Text}, []string{"fix", "", ""})
 	eq(t, blockTexts(p), []string{"fix"})
 }

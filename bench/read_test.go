@@ -180,6 +180,17 @@ func onepdfText(data []byte, parallel int) (string, int, error) {
 	return sb.String(), len(pages), nil
 }
 
+// onepdfContentText is the document's plain text in content order, the way a
+// caller who wants only text asks for it.
+func onepdfContentText(data []byte, parallel int) (string, int, error) {
+	d, err := onepdf.OpenBytes(data)
+	if err != nil {
+		return "", 0, err
+	}
+	s, err := text.Plain(d, text.WithMode(text.ContentOrder), text.WithParallelism(parallel))
+	return s, d.PageCount(), err
+}
+
 func ledongthucText(data []byte, pw bool) (string, error) {
 	var r *pdf.Reader
 	var err error
@@ -219,19 +230,26 @@ func dslipakText(data []byte, pw bool) (string, error) {
 }
 
 func BenchmarkText(b *testing.B) {
-	for _, name := range []string{"text300", "cjk", "aes256"} {
-		data := input(b, name+".pdf")
-		want := expectedText(name)
+	// text300-content is the same file read as plain text in content order,
+	// which does the work the competitors do (no reading-order analysis).
+	for _, name := range []string{"text300", "text300-content", "cjk", "aes256"} {
+		file := strings.TrimSuffix(name, "-content")
+		data := input(b, file+".pdf")
+		want := expectedText(file)
 		enc := name == "aes256"
+		onepdfFn := onepdfText
+		if name != file {
+			onepdfFn = onepdfContentText
+		}
 		b.Run(name+"/onepdf", func(b *testing.B) {
-			got, _, err := onepdfText(data, 1)
+			got, _, err := onepdfFn(data, 1)
 			must(b, err)
 			if squash(got) != want {
 				b.Fatalf("text differs: similarity %.4f", similar(want, squash(got)))
 			}
 			b.ReportAllocs()
 			for b.Loop() {
-				if _, _, err := onepdfText(data, 1); err != nil {
+				if _, _, err := onepdfFn(data, 1); err != nil {
 					b.Fatal(err)
 				}
 			}

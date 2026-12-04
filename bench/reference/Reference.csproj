@@ -10,7 +10,7 @@
     <TieredPGO>true</TieredPGO>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="RecursiveAI.OnePdf" Version="1.25.2" />
-    <PackageReference Include="RecursiveAI.OnePdf.Fonts" Version="1.25.2" />
+    <PackageReference Include="RecursiveAI.OnePdf" Version="1.26.0" />
+    <PackageReference Include="RecursiveAI.OnePdf.Fonts" Version="1.26.0" />
   </ItemGroup>
 </Project>

@@ -138,10 +138,9 @@ median of six runs; allocations are per operation.
 | Open, 1 page | 2.8 µs | ledongthuc/pdf 6.0 µs | 0.47 | 4.7 µs | 0.60 | 37 / 123 |
 | Open, 1,000 pages | 268.5 µs | ledongthuc/pdf 466.2 µs | 0.58 | 1.41 ms | 0.19 | 53 / 11,881 |
 | Open, needs repair | 13.4 µs | pdfcpu 102.2 µs | 0.13 | | | 201 / 853 |
+| Read Info, XMP and page count, 300 pages | 90.4 µs | pdfcpu 8.57 ms | 0.01 | 397.3 µs | 0.23 | 324 / 78,356 |
 | Read every object, 300 pages | 5.27 ms | pdfcpu 11.30 ms | 0.47 | | | 15,416 / 52,892 |
 | Read every object, 1,000 pages | 8.12 ms | pdfcpu 20.80 ms | 0.39 | | | 50,686 / 167,419 |
-| Extract text, AES-256, 300 pages | 217.96 ms | none | | | | 178,431 |
-| Words with positions, 300 pages | 216.25 ms | none | | 214.17 ms | 1.01 | 173,885 |
 | Interpret, 5,000-path page | 3.03 ms | none | | 3.68 ms | 0.82 | 129 |
 | Interpret, dense text page | 596.8 µs | none | | 1.11 ms | 0.54 | 750 |
 | Save, 300 pages | 1.41 ms | pdfcpu 14.30 ms | 0.10 | | | 16,717 / 71,730 |
@@ -161,7 +160,22 @@ No pure-Go library appends an incremental update to an edited document, flattens
 extraction, or returns words with bounds, so those rows are timed alone or against C#. Competitors that fail a row's check are
 listed as not applicable in the benchmark module's `results/table.md` rather than timed.
 
-<!-- text rows -->
+### Text extraction
+
+| Row | onepdf | fastest pure-Go competitor | onepdf / Go | C# 1.26.0 | onepdf / C# | allocs (onepdf / competitor) |
+|---|---:|---|---:|---:|---:|---:|
+| Plain text, content order, 300 pages | 71.10 ms | dslipak/pdf 127.56 ms | 0.56 | | | 52,905 / 3,077,914 |
+| Plain text, reading order, 300 pages | 156.35 ms | none | | 178.63 ms | 0.88 | 156,209 |
+| Words with positions, 300 pages | 151.34 ms | none | | 237.22 ms | 0.64 | 153,777 |
+| Plain text, reading order, 300 pages, 4 workers | 45.24 ms | none | | 53.58 ms | 0.84 | 156,607 |
+| Plain text, 100 CJK pages (Type 0 font, predefined CMap) | 64.84 ms | none | | | | 606,711 |
+| Plain text, AES-256, 300 pages | 157.04 ms | none | | | | 158,317 |
+
+The pure-Go competitors (ledongthuc/pdf, dslipak/pdf) return text in content order with no reading-order analysis, so the
+content-order row is the like-for-like comparison with them; on the reading-order rows onepdf does more work than they do and
+is compared with C#. Neither competitor extracts the CJK file (ledongthuc fails, dslipak returns the wrong characters) or opens the
+AES-256 file. C# is the floor for words and the parallel row; its words time varied between 186 and 237 ms across runs on the same
+machine, so that ratio is the least stable one here.
 
 <!-- layout rows -->
 

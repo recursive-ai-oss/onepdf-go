@@ -48,6 +48,15 @@ type ParagraphLayout struct {
 	lineBuf [1]Line // the usual one-line paragraph, with no allocation of its own
 }
 
+// offset returns the shaper's offset of the glyph at index g of the paragraph's glyphs.
+func (sp *Shaped) offset(g int) (dx, dy float64) {
+	i := sort.Search(len(sp.offs), func(k int) bool { return int(sp.offs[k].g) >= g })
+	if i < len(sp.offs) && int(sp.offs[i].g) == g {
+		return sp.offs[i].dx, sp.offs[i].dy
+	}
+	return 0, 0
+}
+
 // Text returns the text of line i (without hanging spaces).
 func (pl *ParagraphLayout) Text(i int) string {
 	l := &pl.Lines[i]
@@ -715,7 +724,32 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 			last := di == len(order)-1
 			stretch := it.flags&itemStretch != 0
 			pos := int(it.start)
-			for gi := 0; gi < len(gl); {
+			plainDone := false
+			if sp.plain && !rtl && !disablePlainRun {
+				// Plain text: a glyph is a character and a cluster is a glyph, so the item is drawn
+				// in one pass and the run's text is cut once, at its end.
+				ex := l.letterExtra
+				if stretch {
+					ex = l.spaceExtra + l.letterExtra
+				}
+				gs, t0 := len(cur.gr.Glyphs), cur.t0
+				for k := range gl {
+					e := ex
+					if last && k == len(gl)-1 {
+						e = 0 // the line's last cluster takes no extra
+					}
+					adv := gl[k].adv + e
+					cur.gr.Glyphs = append(cur.gr.Glyphs, Glyph{ID: gl[k].id, X: pen, Y: negZero, Advance: adv})
+					pen += adv
+					cur.gr.Clusters = append(cur.gr.Clusters, Cluster{TextStart: pos - t0 + k, TextEnd: pos - t0 + k + 1, GlyphStart: gs + k, GlyphEnd: gs + k + 1, Simple: true})
+				}
+				if len(gl) > 0 {
+					cur.gr.Text = sp.text[t0 : pos+len(gl)]
+					cur.lastEnd = pos + len(gl)
+				}
+				plainDone = true
+			}
+			for gi := 0; !plainDone && gi < len(gl); {
 				// One cluster: the glyph that starts it and those that follow with no length.
 				gj := gi + 1
 				for gj < len(gl) && gl[gj].clen == 0 {
@@ -737,7 +771,11 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 					if k == gj-1 {
 						adv += extra
 					}
-					cur.gr.Glyphs = append(cur.gr.Glyphs, Glyph{ID: g.id, X: pen + g.dx, Y: -g.dy, Advance: adv})
+					var dx, dy float64
+					if g.off {
+						dx, dy = sp.offset(int(it.g0) + k)
+					}
+					cur.gr.Glyphs = append(cur.gr.Glyphs, Glyph{ID: g.id, X: pen + dx, Y: -dy, Advance: adv})
 					pen += adv
 				}
 				txt := sp.text[pos : pos+clen]
@@ -758,8 +796,12 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 					cur.gr.Text = sp.text[cur.t0 : pos+clen]
 					cur.lastEnd = pos + clen
 				}
-				r, w := utf8.DecodeRuneInString(txt)
-				cl.Simple = w == len(txt) && r != utf8.RuneError && gj-gi == 1
+				if len(txt) == 1 && txt[0] < utf8.RuneSelf {
+					cl.Simple = gj-gi == 1
+				} else {
+					r, w := utf8.DecodeRuneInString(txt)
+					cl.Simple = w == len(txt) && r != utf8.RuneError && gj-gi == 1
+				}
 				cur.gr.Clusters = append(cur.gr.Clusters, cl)
 				pos += clen
 				gi = gj

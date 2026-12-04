@@ -31,9 +31,6 @@ func Text(s string) *TextBlock { return &TextBlock{Paragraph: NewParagraph(s)} }
 type textCache struct {
 	sp *Shaped
 	pl *ParagraphLayout
-	// p is the paragraph as shaped: a copy of the block's, with the defaults filled in. The
-	// Shaped keeps pointing at it, so it lives as long as the cache entry does.
-	p Paragraph
 }
 
 // DefaultLineHeight is the line height, in ems, of a [TextBlock] whose style
@@ -46,18 +43,15 @@ func (t *TextBlock) shaped(ctx *Context) (*Shaped, bool) {
 	if tc := ctx.texts[t]; tc != nil {
 		return tc.sp, true
 	}
-	tc := &textCache{p: t.Paragraph}
-	p := &tc.p
-	if p.Style.LineHeight == 0 && ctx.Engine.Defaults.LineHeight == 0 {
-		p.Style.LineHeight = DefaultLineHeight
-	}
+	tc := &textCache{}
 	// The base direction of text in a document is the direction of its
 	// surroundings (left to right unless the document or an enclosing element
 	// says otherwise), not the first strong character of each line.
-	if p.Direction == Auto {
-		p.Direction = ctx.Direction()
+	dir := t.Paragraph.Direction
+	if dir == Auto {
+		dir = ctx.Direction()
 	}
-	sp, err := ctx.Engine.Shape(p)
+	sp, err := ctx.Engine.shape(&t.Paragraph, true, dir)
 	if err != nil {
 		ctx.Fail(err)
 		return nil, false
@@ -86,6 +80,9 @@ func (t *TextBlock) MinMax(ctx *Context) (float64, float64) {
 
 // Layout implements [Element].
 func (t *TextBlock) Layout(ctx *Context, c Constraint) Result {
+	if r, ok := t.simpleText(ctx, c); ok {
+		return r
+	}
 	sp, ok := t.shaped(ctx)
 	if !ok {
 		return Result{Status: NoFit}

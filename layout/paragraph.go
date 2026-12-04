@@ -152,12 +152,20 @@ func (e *Engine) chainForSlow(st *TextStyle) (*chainEntry, error) {
 
 // glyphRec is one shaped glyph, in points.
 type glyphRec struct {
-	id uint16
+	adv float64
 	// clen is the byte length of the cluster this glyph starts, and 0 for a glyph that
 	// continues the cluster before it. An item holds the glyphs of one or more clusters.
-	clen   uint32
-	adv    float64
-	dx, dy float64 // dy is y up
+	clen uint32
+	id   uint16
+	// off is set when the shaper moved the glyph: its offsets are in Shaped.offs. Only marks
+	// are moved, so the usual glyph record stays small.
+	off bool
+}
+
+// glyphOff is the shaper's offset of the glyph at index g of Shaped.glyphs, in points (dy is y up).
+type glyphOff struct {
+	g      int32
+	dx, dy float64
 }
 
 const (
@@ -203,13 +211,17 @@ type Shaped struct {
 	styles   []TextStyle
 	items    []item
 	glyphs   []glyphRec
+	offs     []glyphOff // sorted by glyph index
 	opps     []opp
 	hls      []hardLine
 	endBuf   [1]int
-	hlBuf    [1]hardLine // the usual single hard line, with no allocation of its own
-	cum      []float64   // prefix advance sums, one per item boundary of a hard line (indexed i - hardline offset)
-	trim     []int32     // for each item boundary, the index after dropping trailing hanging items
-	hyph     map[hyphKey]hyphGlyph
+	// plain is true while every glyph is one ASCII character in a left-to-right run with no offset,
+	// which lets drawing take a shorter way.
+	plain bool
+	hlBuf [1]hardLine // the usual single hard line, with no allocation of its own
+	cum   []float64   // prefix advance sums, one per item boundary of a hard line (indexed i - hardline offset)
+	trim  []int32     // for each item boundary, the index after dropping trailing hanging items
+	hyph  map[hyphKey]hyphGlyph
 	// Warnings lists characters no font of their style had; they are drawn
 	// as the first font's missing-glyph box.
 	Warnings []string
@@ -352,6 +364,12 @@ func (sp *Shaped) Text() string { return sp.text }
 // wrapping [ErrFontNotRegistered] when a style resolves to no font and
 // [ErrLimit] for a paragraph over [MaxParagraphChars].
 func (e *Engine) Shape(p *Paragraph) (*Shaped, error) {
+	return e.shape(p, false, p.Direction)
+}
+
+// shape is Shape with two changes to the paragraph made without copying it: the default line
+// height of a text block, and the direction of the surroundings.
+func (e *Engine) shape(p *Paragraph, defaultLH bool, dir Direction) (*Shaped, error) {
 	total := 0
 	for i := range p.Spans {
 		total += len(p.Spans[i].Text)
@@ -370,7 +388,7 @@ func (e *Engine) Shape(p *Paragraph) (*Shaped, error) {
 			}
 		}
 	}
-	sp := &Shaped{p: p, align: p.Align, dir: p.Direction, indent: p.FirstLineIndent, jls: p.JustifyWithLetterSpacing}
+	sp := &Shaped{p: p, align: p.Align, dir: dir, indent: p.FirstLineIndent, jls: p.JustifyWithLetterSpacing}
 	var shy []int
 	if len(p.Spans) == 1 && p.Spans[0].Inline == nil && isPlainText(p.Spans[0].Text) {
 		// The usual cell or label: nothing for normalise to change, so the text is used as it is.
@@ -389,9 +407,14 @@ func (e *Engine) Shape(p *Paragraph) (*Shaped, error) {
 		sp.text = string(textB)
 	}
 	sp.Notes = notes
+	sp.plain = true
 	base := e.Defaults.merge(&p.Style)
-	// Items are words, spaces and the like: about one in four characters is a good first guess.
-	sp.items = carve(&e.itemArena, 0, min(len(sp.text)/4+4, 1<<20), 512)
+	if defaultLH && p.Style.LineHeight == 0 && e.Defaults.LineHeight == 0 {
+		base.LineHeight = DefaultLineHeight
+	}
+	// Items are words and the spaces between them, so about two to a space; a text with other
+	// break opportunities (hyphens, ideographs) grows past the guess, which costs a copy.
+	sp.items = carve(&e.itemArena, 0, min(2*strings.Count(sp.text, " ")+len(sp.text)/16+4, 1<<20), 512)
 	sp.opps = carve(&e.oppArena, 0, min(len(sp.text)/4+4, 1<<20), 1024)
 	sp.hls = sp.hlBuf[:0]
 	sp.glyphs = carve(&e.glyphArena, 0, min(len(sp.text)+4, 1<<20), 1024)
@@ -797,23 +820,41 @@ func (e *Engine) itemsFromRun(sp *Shaped, face *FontFace, off, n, si int, level 
 	if ng == 0 {
 		return
 	}
+	if !disablePlainRun && e.itemsFromPlainRun(sp, face, off, n, si, level, scale, raise) {
+		return
+	}
+	sp.plain = false
 	upem := float64(face.Font.UnitsPerEm())
 	rtl := level&1 == 1
 	// Group boundaries in array order.
-	groups := e.groups[:0]
-	for i := 0; i < ng; {
-		j := i + 1
-		for j < ng && run.Clusters[j] == run.Clusters[i] {
-			j++
+	// Most runs have one glyph to a cluster, and then a group is just a glyph: no table.
+	single := true
+	for i := 1; i < ng; i++ {
+		if run.Clusters[i] == run.Clusters[i-1] {
+			single = false
+			break
 		}
-		groups = append(groups, grp{i, j})
-		i = j
 	}
-	e.groups = groups
-	nGroups := len(groups)
+	groups := e.groups[:0]
+	nGroups := ng
+	if !single {
+		for i := 0; i < ng; {
+			j := i + 1
+			for j < ng && run.Clusters[j] == run.Clusters[i] {
+				j++
+			}
+			groups = append(groups, grp{i, j})
+			i = j
+		}
+		e.groups = groups
+		nGroups = len(groups)
+	}
 	logical := func(k int) grp {
 		if rtl {
-			return groups[nGroups-1-k]
+			k = nGroups - 1 - k
+		}
+		if single {
+			return grp{k, k + 1}
 		}
 		return groups[k]
 	}
@@ -878,9 +919,11 @@ func (e *Engine) itemsFromRun(sp *Shaped, face *FontFace, off, n, si int, level 
 		var adv float64
 		for i := g.a; i < g.b; i++ {
 			gl := glyphRec{id: uint16(run.Glyphs[i]),
-				adv: float64(run.AdvanceX[i]) * size / upem,
-				dx:  float64(run.OffsetX[i]) * size / upem,
-				dy:  float64(run.OffsetY[i]) * size / upem}
+				adv: float64(run.AdvanceX[i]) * size / upem}
+			if run.OffsetX[i] != 0 || run.OffsetY[i] != 0 {
+				gl.off = true
+				sp.offs = append(sp.offs, glyphOff{g: int32(len(sp.glyphs)), dx: float64(run.OffsetX[i]) * size / upem, dy: float64(run.OffsetY[i]) * size / upem})
+			}
 			if i == g.a {
 				gl.clen = uint32(ce - cs)
 			}
@@ -901,6 +944,55 @@ func (e *Engine) itemsFromRun(sp *Shaped, face *FontFace, off, n, si int, level 
 			pend = -1
 		}
 	}
+}
+
+// disablePlainRun turns itemsFromPlainRun off, for the test that compares it with the general code.
+var disablePlainRun bool
+
+// itemsFromPlainRun is itemsFromRun for the usual run: left-to-right ASCII text in one span with
+// one glyph to a character, none of them missing or moved, and no letter spacing. It cuts the
+// run into words and spaces without the cluster bookkeeping the general case needs, and gives the
+// items and glyphs the general code would. It returns false, having changed nothing, for any
+// other run.
+func (e *Engine) itemsFromPlainRun(sp *Shaped, face *FontFace, off, n, si int, level uint8, scale, raise float64) bool {
+	run := &e.run
+	ng := run.Len()
+	if level&1 != 0 || sp.jls || ng != n || si >= len(sp.styles) || sp.styles[si].LetterSpacing != 0 || off+n > sp.spanEnds[si] ||
+		(si < len(sp.p.Spans) && sp.p.Spans[si].Inline != nil) {
+		return false
+	}
+	text := sp.text[off : off+n]
+	for i := 0; i < ng; i++ {
+		if run.Glyphs[i] == 0 || run.Clusters[i] != i || run.OffsetX[i] != 0 || run.OffsetY[i] != 0 || text[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	size := sp.styles[si].Size * scale
+	upem := float64(face.Font.UnitsPerEm())
+	pend := -1
+	for i := 0; i < ng; i++ {
+		start := off + i
+		var flags uint8
+		if text[i] == ' ' {
+			flags = itemHang | itemStretch
+		}
+		join := pend >= 0 && flags == 0 && sp.items[pend].flags == 0 && int(sp.items[pend].span) == si &&
+			!(start-e.bhs >= 0 && start-e.bhs < len(e.bound) && e.bound[start-e.bhs])
+		if !join {
+			sp.items = append(sp.items, item{start: int32(start), g0: int32(len(sp.glyphs)), face: face, span: int32(si), level: level, size: size, raise: raise, flags: flags})
+			pend = len(sp.items) - 1
+		}
+		it := &sp.items[pend]
+		adv := float64(run.AdvanceX[i]) * size / upem
+		sp.glyphs = append(sp.glyphs, glyphRec{id: uint16(run.Glyphs[i]), adv: adv, clen: 1})
+		it.end = int32(start + 1)
+		it.g1 = int32(len(sp.glyphs))
+		it.adv += adv
+		if flags != 0 {
+			pend = -1
+		}
+	}
+	return true
 }
 
 func isInvisibleRune(r rune) bool {

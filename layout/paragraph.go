@@ -234,6 +234,17 @@ func normalise(spans []Span) (text []byte, ends []int, shy []int) {
 	return text, ends, shy
 }
 
+// isPlainASCII reports whether s holds only printable ASCII and tab: no
+// character that can be right-to-left or direct the bidirectional algorithm.
+func isPlainASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c < 0x20 && c != '\t' || c >= 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
 func dirOf(d Direction) onefont.Direction {
 	switch d {
 	case LTR:
@@ -296,8 +307,15 @@ func (e *Engine) Shape(p *Paragraph) (*Shaped, error) {
 	sp.items = make([]item, 0, min(len(sp.text)+4, 1<<20))
 	sp.glyphs = make([]glyphRec, 0, min(len(sp.text)+4, 1<<20))
 	sp.styles = make([]TextStyle, len(p.Spans))
-	gids := make([]int, len(p.Spans))
-	keys := map[string]int{}
+	var gidBuf [4]int
+	gids := gidBuf[:0]
+	for range p.Spans {
+		gids = append(gids, 0)
+	}
+	var keys map[string]int
+	if len(p.Spans) > 1 {
+		keys = map[string]int{}
+	}
 	for i := range p.Spans {
 		st := base.merge(&p.Spans[i].Style)
 		if st.Palette != nil {
@@ -307,13 +325,15 @@ func (e *Engine) Shape(p *Paragraph) (*Shaped, error) {
 		}
 		st.finish()
 		sp.styles[i] = st
-		k := groupKey(&st)
-		id, ok := keys[k]
-		if !ok {
-			id = len(keys)
-			keys[k] = id
+		if keys != nil { // a lone span is its own group
+			k := groupKey(&st)
+			id, ok := keys[k]
+			if !ok {
+				id = len(keys)
+				keys[k] = id
+			}
+			gids[i] = id
 		}
-		gids[i] = id
 	}
 	if len(p.Spans) == 0 {
 		st := base
@@ -381,20 +401,30 @@ func (e *Engine) shapeLine(sp *Shaped, hs, he int, gids []int, shy []int) error 
 		return nil
 	}
 	line := text[hs:he]
-	e.bidi.Resolve(line, dirOf(sp.dir))
-	hl.rtl = e.bidi.ParagraphLevel()&1 == 1
 	type brun struct {
 		s, e  int
 		level uint8
 	}
-	var bruns []brun
-	for r := range e.bidi.Runs(0, len(line)) {
-		bruns = append(bruns, brun{r.Start, r.End, uint8(r.Level)})
+	var brunBuf [1]brun
+	bruns := brunBuf[:0]
+	if sp.dir != RTL && isPlainASCII(line) {
+		// Without a right-to-left paragraph or any strong right-to-left character
+		// the algorithm gives every character level 0: one run, no resolution.
+		hl.rtl = false
+		bruns = append(bruns, brun{0, len(line), 0})
+	} else {
+		e.bidi.Resolve(line, dirOf(sp.dir))
+		hl.rtl = e.bidi.ParagraphLevel()&1 == 1
+		for r := range e.bidi.Runs(0, len(line)) {
+			bruns = append(bruns, brun{r.Start, r.End, uint8(r.Level)})
+		}
+		// Runs come in visual order; items are kept in logical order, which line
+		// breaking, trailing-space trimming and the reordering of a drawn line
+		// (rule L2) all expect.
+		if len(bruns) > 1 {
+			sort.SliceStable(bruns, func(i, j int) bool { return bruns[i].s < bruns[j].s })
+		}
 	}
-	// Runs come in visual order; items are kept in logical order, which line
-	// breaking, trailing-space trimming and the reordering of a drawn line
-	// (rule L2) all expect.
-	sort.SliceStable(bruns, func(i, j int) bool { return bruns[i].s < bruns[j].s })
 	for _, br := range bruns {
 		// Split at group changes of the spans.
 		a := br.s
@@ -422,9 +452,14 @@ func (e *Engine) shapeLine(sp *Shaped, hs, he int, gids []int, shy []int) error 
 	// Break opportunities: UAX #14, then soft hyphens and hyphenator points
 	// where UAX #14 offers none.
 	e.breaks = e.seg.AppendLineBreaks(e.breaks[:0], line)
-	uax := map[int]bool{}
-	for _, b := range e.breaks {
-		uax[b.Pos] = true
+	// The set of UAX #14 positions is needed only to place soft hyphens and
+	// hyphenator points.
+	var uax map[int]bool
+	if len(shy) > 0 || sp.p.Hyphenator != nil {
+		uax = make(map[int]bool, len(e.breaks))
+		for _, b := range e.breaks {
+			uax[b.Pos] = true
+		}
 	}
 	var extra []int
 	for _, p := range shy {
@@ -446,9 +481,12 @@ func (e *Engine) shapeLine(sp *Shaped, hs, he int, gids []int, shy []int) error 
 		return -1
 	}
 	// No break next to an object that asks to stay with its neighbours.
-	keep := map[int]bool{}
+	var keep map[int]bool
 	for si, s := range sp.p.Spans {
 		if s.Inline != nil && s.Inline.KeepWithNeighbours {
+			if keep == nil {
+				keep = map[int]bool{}
+			}
 			keep[sp.spanEnds[si]-3], keep[sp.spanEnds[si]] = true, true
 		}
 	}
@@ -561,7 +599,17 @@ func (e *Engine) shapePiece(sp *Shaped, hs, a, b, si int, level uint8) error {
 	if level&1 == 1 {
 		dir = onefont.DirectionRTL
 	}
-	for fr := range ce.chain.Runs(piece) {
+	var runBuf [1]onefont.FontRun
+	runs := runBuf[:0]
+	if len(ce.faces) == 1 {
+		// A chain of one font has nothing to choose between: the piece is one run.
+		runs = append(runs, onefont.FontRun{Start: 0, End: len(piece), Font: 0})
+	} else {
+		for fr := range ce.chain.Runs(piece) {
+			runs = append(runs, fr)
+		}
+	}
+	for _, fr := range runs {
 		face := ce.faces[fr.Font]
 		sub := piece[fr.Start:fr.End]
 		off := hs + a + fr.Start

@@ -129,6 +129,8 @@ type opTarget struct {
 	fonts map[*layout.FontFace]onepdf.CreatedFont
 	page  *onepdf.StreamPage
 	cv    opCanvas
+	gl    []onepdf.ShapedGlyph
+	u16   []int
 }
 
 type opCanvas struct {
@@ -171,14 +173,23 @@ func (c *opCanvas) GlyphRun(r *layout.GlyphRun) {
 	pg := c.t.page
 	pg.SetFont(c.font(r.Font), r.Size)
 	pg.SetFillRGB(float64(r.Color.R)/255, float64(r.Color.G)/255, float64(r.Color.B)/255)
-	gl := make([]onepdf.ShapedGlyph, len(r.Glyphs))
+	// The writer keeps nothing of the glyph slice, so one buffer serves every run.
+	gl := c.t.gl[:0]
+	for range r.Glyphs {
+		gl = append(gl, onepdf.ShapedGlyph{})
+	}
+	c.t.gl = gl
 	pen := r.Glyphs[0].X
 	for i, g := range r.Glyphs {
 		gl[i] = onepdf.ShapedGlyph{GID: int(g.ID), DX: float64(g.X-pen) * 1000 / r.Size, DY: float64(-g.Y) * 1000 / r.Size, Advance: g.Advance * 1000 / r.Size}
 		pen = g.X + g.Advance
 	}
 	// UTF-16 offset of every byte of the run's text, built once.
-	u16 := make([]int, len(r.Text)+1)
+	u16 := c.t.u16[:0]
+	for range len(r.Text) + 1 {
+		u16 = append(u16, 0)
+	}
+	c.t.u16 = u16
 	n := 0
 	for i, ch := range r.Text {
 		u16[i] = n
@@ -503,6 +514,7 @@ func BenchmarkLayout(b *testing.B) {
 					}
 				}
 				b.ReportMetric(float64(n), "pages")
+				b.ReportMetric(float64(buf.Len()), "pdf-bytes")
 			})
 		}
 	}

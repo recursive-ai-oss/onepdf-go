@@ -352,3 +352,18 @@ type logFS struct{ logDev }
 func (d *logFS) FillStrokePath(*device.Path, device.FillRule, *device.State) {
 	*d.log = append(*d.log, "fillstroke")
 }
+
+// A NaN coordinate makes the box unbounded, wherever it sits in the path, and
+// the box of ordinary points is exact.
+func TestPathBoundsNaNAndExact(t *testing.T) {
+	nan := math.NaN()
+	p := &device.Path{Verbs: []device.Verb{device.VerbMove, device.VerbLine, device.VerbLine}, Points: []device.Point{{X: 1, Y: 2}, {X: nan, Y: 3}, {X: 4, Y: -5}}}
+	if p.Bounds() != device.InfiniteRect || p.BoundsUnder(device.Identity) != device.InfiniteRect {
+		t.Errorf("NaN path: %v, %v, want the infinite box", p.Bounds(), p.BoundsUnder(device.Identity))
+	}
+	q := &device.Path{Verbs: []device.Verb{device.VerbMove, device.VerbLine, device.VerbLine}, Points: []device.Point{{X: 1, Y: 2}, {X: -3, Y: 3}, {X: 4, Y: -5}}}
+	want := device.Rect{X0: -3, Y0: -5, X1: 4, Y1: 3}
+	if q.Bounds() != want || q.BoundsUnder(device.Identity) != want {
+		t.Errorf("bounds %v, %v, want %v", q.Bounds(), q.BoundsUnder(device.Identity), want)
+	}
+}

@@ -245,7 +245,12 @@ func (r *Recorder) state(st *device.State) int32 {
 	if r.last >= 0 && l.states.at(int(r.last)).Equal(st) {
 		return r.last
 	}
-	l.states.push(st.Clone())
+	// Copy straight into the chunk: one write of the state, not two.
+	dst := l.states.grow()
+	*dst = *st
+	if st.Dash != nil {
+		dst.Dash = append([]float64(nil), st.Dash...)
+	}
 	r.last = int32(l.states.n - 1)
 	return r.last
 }
@@ -542,13 +547,16 @@ const (
 	chunkLen   = 1 << chunkShift
 )
 
-func (c *chunked[T]) push(v T) {
+// grow appends a zero element and returns it.
+func (c *chunked[T]) grow() *T {
 	if k := len(c.chunks); k == 0 || len(c.chunks[k-1]) == chunkLen {
 		c.chunks = append(c.chunks, make([]T, 0, chunkLen))
 	}
 	k := len(c.chunks) - 1
-	c.chunks[k] = append(c.chunks[k], v)
+	n := len(c.chunks[k])
+	c.chunks[k] = c.chunks[k][:n+1]
 	c.n++
+	return &c.chunks[k][n]
 }
 
 func (c *chunked[T]) at(i int) *T { return &c.chunks[i>>chunkShift][i&(chunkLen-1)] }

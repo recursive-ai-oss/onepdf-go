@@ -54,3 +54,18 @@ func TestActualTextSpanGeometry(t *testing.T) {
 		}
 	}
 }
+
+// TestActualTextSpanStaysOneWordRun: the zero-advance glyphs of a replaced span
+// do not open a gap before the text that follows it, so no cell break appears.
+func TestActualTextSpanStaysOneWordRun(t *testing.T) {
+	gs := run("a ", 20, 300, 12)
+	span := run("xyz", endX("a ", 20, 12), 300, 12)
+	for i := range span {
+		span[i].Span = 1
+	}
+	span[0].Actual = 1
+	gs = append(gs, span...)
+	gs = append(gs, run(" b", endX("xyz", endX("a ", 20, 12), 12), 300, 12)...)
+	p := Analyze(Input{Width: 500, Height: 400, Glyphs: gs, Side: &Side{Actuals: []string{"Hello"}}}, defaults())
+	eq(t, blockTexts(p), []string{"a Hello b"})
+}

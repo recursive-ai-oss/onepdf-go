@@ -26,11 +26,6 @@ var imageColorNames = []string{"Gray", "RGB", "CMYK"}
 // String returns "Gray", "RGB" or "CMYK".
 func (c ImageColor) String() string { return enumName(imageColorNames, int(c), "ImageColor") }
 
-var structRemovalNames = []string{"Unwrap", "ToArtifacts"}
-
-// String returns "Unwrap" or "ToArtifacts".
-func (r StructRemoval) String() string { return enumName(structRemovalNames, int(r), "StructRemoval") }
-
 // String returns the subtype's PDF name, or "None".
 func (s ArtifactSubtype) String() string {
 	if s == ArtifactSubtypeNone {
@@ -78,24 +73,10 @@ var notdefScopeNames = []string{"Invisible", "All"}
 // String returns "Invisible" or "All".
 func (s NotdefScope) String() string { return enumName(notdefScopeNames, int(s), "NotdefScope") }
 
-var tagArtifactKindNames = []string{"Plain", "Header", "Footer", "Watermark", "Layout", "Page"}
-
-// String returns the kind's name.
-func (k TagArtifactKind) String() string {
-	return enumName(tagArtifactKindNames, int(k), "TagArtifactKind")
-}
-
 var xrefFormatNames = []string{"Auto", "Table", "Stream"}
 
 // String returns "Auto", "Table" or "Stream".
 func (f XRefFormat) String() string { return enumName(xrefFormatNames, int(f), "XRefFormat") }
-
-var markedContentRemovalNames = []string{"RemoveSequences", "ConvertSequencesToBMC"}
-
-// String returns the mode's name.
-func (m MarkedContentRemoval) String() string {
-	return enumName(markedContentRemovalNames, int(m), "MarkedContentRemoval")
-}
 
 var textRenderModeNames = []string{"Fill", "Stroke", "FillStroke", "Invisible", "FillClip", "StrokeClip", "FillStrokeClip", "Clip"}
 
@@ -114,13 +95,6 @@ var contentPlacementNames = []string{"Over", "Under"}
 // String returns "Over" or "Under".
 func (p ContentPlacement) String() string {
 	return enumName(contentPlacementNames, int(p), "ContentPlacement")
-}
-
-var structChildKindNames = []string{"Element", "Content", "Object"}
-
-// String returns "Element", "Content" or "Object".
-func (k StructChildKind) String() string {
-	return enumName(structChildKindNames, int(k), "StructChildKind")
 }
 
 var appearanceKindNames = []string{"Normal", "Rollover", "Down"}

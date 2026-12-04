@@ -121,7 +121,7 @@ func PageContext(ctx context.Context, page *onepdf.Page, opts ...Option) (*PageT
 	doc := page.Document()
 	var tree *textlayout.TreeInfo
 	if cfg.Opts.UseStructureTree {
-		tree = treeFor(doc.Structure(), page.Index())
+		tree = treeFor(doc, page.Index())
 	}
 	return pagetext.ExtractPage(ctx, source{doc}, page, page.Index(), cfg, retain, tree, note)
 }
@@ -185,7 +185,7 @@ func NewExtractor(doc *onepdf.Document, opts ...Option) (*Extractor, error) {
 	cfg := newConfig(opts)
 	var tree map[int]*textlayout.TreeInfo
 	if cfg.Opts.UseStructureTree {
-		tree = treesByPage(doc.Structure(), doc.PageCount())
+		tree = treesByPage(doc, doc.PageCount())
 	}
 	return &Extractor{doc: doc, x: pagetext.NewExtractor(source{doc}, cfg, tree, note)}, nil
 }

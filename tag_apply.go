@@ -5,56 +5,30 @@ import (
 	"sort"
 
 	"recursiveai.org/go/onepdf/device"
-	"recursiveai.org/go/onepdf/internal/pagetext"
+	"recursiveai.org/go/onepdf/internal/hook"
 )
 
-// ApplyTags writes the plan into the document: marked content in the page streams,
-// a structure tree, a parent tree and the catalog entries a tagged file needs. See
-// ApplyTagsContext.
-func (d *Document) ApplyTags(plan *TagPlan) (*TagResult, error) {
-	return d.ApplyTagsContext(context.Background(), plan)
+func init() {
+	hook.TagApply = func(ctx context.Context, doc any, plan *hook.TagPlan) (*hook.TagResult, error) {
+		d, ok := doc.(*Document)
+		if !ok || d == nil {
+			return nil, argErr("tagging needs an open document")
+		}
+		return d.tagApply(ctx, plan)
+	}
 }
 
-// ApplyTagsContext is ApplyTags with cancellation, checked between pages. Every page is
-// read before anything is changed, so a refusal or a cancelled call leaves the document
-// as it was.
-//
-// The document needs WithEditing and must be untagged: no /StructTreeRoot, no /MarkInfo
-// /Marked true, no marked content with an /MCID (RemoveTags clears those). A plan can be
-// applied once, and only to the document it was made for. It changes the editable view;
-// nothing is written until Save or SaveIncremental.
-//
-// Content is rewritten as follows. A text-showing operator whose glyphs belong to
-// different owners is split at glyph boundaries, with the same positions. A form XObject
-// whose content belongs to one owner is wrapped whole at its Do; a form with several
-// owners is copied for that use, the copy carrying its own marked content, and the
-// original is left alone. Everything painted that no element holds becomes an artifact,
-// and /Artifact sequences the file had are rebuilt from the plan. Other marked content
-// (optional content, spans) is kept.
-//
-// Refusals are *TagError values (matching ErrTagging) with a reason, ErrLimit when the
-// tree or a tagged page would pass a limit, ErrNotEditable for a read-only document or a
-// plan applied before, and ErrArgument for a plan made for another document.
-func (d *Document) ApplyTagsContext(ctx context.Context, plan *TagPlan) (*TagResult, error) {
+// tagApply writes a validated plan into the editable document: marked content in the page streams,
+// a structure tree, a parent tree and the catalog entries a tagged file needs. Every page is read
+// before anything is changed, so a refusal or a cancelled call leaves the document as it was.
+func (d *Document) tagApply(ctx context.Context, plan *hook.TagPlan) (*hook.TagResult, error) {
 	if err := d.editCheck(d.newest); err != nil {
 		return nil, err
-	}
-	if plan == nil {
-		return nil, argErr("no plan")
-	}
-	if plan.doc != d {
-		return nil, argErr("the plan was made for another document")
-	}
-	if plan.applied {
-		return nil, editErr("the plan was applied already")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if err := d.tagCheckUntagged(); err != nil {
-		return nil, err
-	}
-	if err := plan.validate(); err != nil {
 		return nil, err
 	}
 	claims, roles, err := d.tagResolve(plan)
@@ -70,7 +44,7 @@ func (d *Document) ApplyTagsContext(ctx context.Context, plan *TagPlan) (*TagRes
 		}
 		p, err := d.Page(i)
 		if err != nil {
-			return nil, tagErr(TagContentUnreadable, i, "the page could not be read")
+			return nil, tagErr(hook.TagContentUnreadable, i, "the page could not be read")
 		}
 		pc := claims[i]
 		if pc == nil {
@@ -91,11 +65,10 @@ func (d *Document) ApplyTagsContext(ctx context.Context, plan *TagPlan) (*TagRes
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	res := &TagResult{}
+	res := &hook.TagResult{}
 	if err := d.tagWrite(plan, claims, units, res); err != nil {
 		return nil, err
 	}
-	plan.applied = true
 	res.Warnings = append(append([]string(nil), plan.Warnings...), res.Warnings...)
 	return res, nil
 }
@@ -118,7 +91,7 @@ func (d *Document) tagCheckOps(u *tagUnit) error {
 func (d *Document) tagCheckUntagged() error {
 	cat := d.Catalog()
 	if cat != nil && (cat.Has("StructTreeRoot") || cat.Dict("MarkInfo").BoolOr("Marked", false)) {
-		return tagErr(TagAlreadyTagged, -1, "the document is tagged already; RemoveTags first")
+		return tagErr(hook.TagAlreadyTagged, -1, "the document is tagged already; RemoveTags first")
 	}
 	for i := 0; i < d.numPages(); i++ {
 		p, err := d.Page(i)
@@ -141,7 +114,7 @@ func (d *Document) tagCheckUntagged() error {
 			return true
 		})
 		if found {
-			return tagErr(TagAlreadyTagged, i, "the page has marked content with an /MCID")
+			return tagErr(hook.TagAlreadyTagged, i, "the page has marked content with an /MCID")
 		}
 	}
 	return nil
@@ -149,7 +122,7 @@ func (d *Document) tagCheckUntagged() error {
 
 // tagResolve turns the plan's content references into claims on glyph slots, areas and
 // annotations, per page. roles maps an element id to its structure type.
-func (d *Document) tagResolve(plan *TagPlan) (map[int]*tagPageClaims, []string, error) {
+func (d *Document) tagResolve(plan *hook.TagPlan) (map[int]*tagPageClaims, []string, error) {
 	claims := map[int]*tagPageClaims{}
 	roles := []string{""}
 	pageClaims := func(i int) *tagPageClaims {
@@ -160,40 +133,36 @@ func (d *Document) tagResolve(plan *TagPlan) (map[int]*tagPageClaims, []string, 
 		}
 		return pc
 	}
-	claim := func(c TagContent, cl tagClaim) error {
-		page := c.page
-		if c.pt != nil {
-			page = c.pt.Index
-			if owner, retained, _ := pagetext.State(c.pt); owner != any(d) || !retained {
-				return tagErr(TagForeignContent, page, "the extraction is from another document or kept no glyphs")
+	claim := func(c hook.TagContent, cl tagClaim) error {
+		page := c.Page
+		if c.HasText {
+			if c.Owner != any(d) || !c.Retained {
+				return tagErr(hook.TagForeignContent, page, "the extraction is from another document or kept no glyphs")
 			}
 		}
 		if page < 0 || page >= d.numPages() {
-			return tagErr(TagForeignContent, page, "the page does not exist")
+			return tagErr(hook.TagForeignContent, page, "the page does not exist")
 		}
 		pc := pageClaims(page)
-		switch c.kind {
-		case tagKGraphics:
-			r := device.Rect{X0: c.rect.X0 - 1, Y0: c.rect.Y0 - 1, X1: c.rect.X1 + 1, Y1: c.rect.Y1 + 1}
+		switch c.Kind {
+		case hook.TagKGraphics:
+			r := device.Rect{X0: c.Rect.X0 - 1, Y0: c.Rect.Y0 - 1, X1: c.Rect.X1 + 1, Y1: c.Rect.Y1 + 1}
 			pc.areas = append(pc.areas, tagArea{r: r, c: cl})
-		case tagKAnnot:
-			if c.annot.Page.doc != d {
-				return tagErr(TagForeignContent, page, "the annotation is from another document")
+		case hook.TagKAnnot:
+			an, _ := c.Annot.(*Annotation)
+			if an == nil || an.Page == nil || an.Page.doc != d {
+				return tagErr(hook.TagForeignContent, page, "the annotation is from another document")
 			}
 			if cl.owner < 1 {
 				return nil
 			}
-			if _, dup := pc.annots[c.annot.Dict]; dup {
-				return tagErr(TagDuplicateContent, page, "the annotation is held by two elements")
+			if _, dup := pc.annots[an.Dict]; dup {
+				return tagErr(hook.TagDuplicateContent, page, "the annotation is held by two elements")
 			}
-			pc.annots[c.annot.Dict] = cl.owner
+			pc.annots[an.Dict] = cl.owner
 		default:
-			_, _, pc.slotsN = pagetext.State(c.pt)
-			for _, gi := range c.glyphIndices() {
-				if gi < 0 || gi >= len(c.pt.Glyphs()) {
-					return tagErr(TagForeignContent, page, "the extraction does not match its own glyphs")
-				}
-				slot := c.pt.Glyphs()[gi].SourceIndex
+			pc.slotsN = c.SlotsN
+			for _, slot := range c.Slots {
 				old, held := pc.slots[slot]
 				switch {
 				case !held:
@@ -202,129 +171,52 @@ func (d *Document) tagResolve(plan *TagPlan) (map[int]*tagPageClaims, []string, 
 					pc.slots[slot] = cl
 				case cl.weak:
 				default:
-					return tagErr(TagDuplicateContent, page, "a glyph is referenced twice")
+					return tagErr(hook.TagDuplicateContent, page, "a glyph is referenced twice")
 				}
 			}
 		}
 		return nil
 	}
-	var stack []*TagElement
-	for i := len(plan.top) - 1; i >= 0; i-- {
-		stack = append(stack, plan.top[i])
+	var stack []*hook.TagElement
+	for i := len(plan.Top) - 1; i >= 0; i-- {
+		stack = append(stack, plan.Top[i])
 	}
 	for len(stack) > 0 {
 		e := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		for len(roles) <= e.id {
+		for len(roles) <= e.ID {
 			roles = append(roles, "")
 		}
-		roles[e.id] = string(e.Role)
-		for i := len(e.children) - 1; i >= 0; i-- {
-			if e.children[i].elem != nil {
-				stack = append(stack, e.children[i].elem)
+		roles[e.ID] = string(e.Role)
+		for i := len(e.Children) - 1; i >= 0; i-- {
+			if e.Children[i].Elem != nil {
+				stack = append(stack, e.Children[i].Elem)
 			}
 		}
-		for ci, c := range e.children {
-			if c.elem != nil {
+		for ci, c := range e.Children {
+			if c.Elem != nil {
 				continue
 			}
-			if err := claim(c.cont, tagClaim{owner: e.id, cref: ci}); err != nil {
+			if err := claim(c.Cont, tagClaim{owner: e.ID, cref: ci}); err != nil {
 				return nil, nil, err
 			}
 		}
 	}
-	for _, a := range plan.artifacts {
-		if err := claim(a.cont, tagClaim{owner: tagArtOwner(a.kind), cref: -1, weak: a.weak}); err != nil {
+	for _, a := range plan.Artifacts {
+		if err := claim(a.Cont, tagClaim{owner: tagArtOwner(a.Kind), cref: -1, weak: a.Weak}); err != nil {
 			return nil, nil, err
 		}
 	}
 	return claims, roles, nil
 }
 
-// glyphIndices returns the page glyph indices a text reference names.
-func (c TagContent) glyphIndices() []int {
-	pt := c.pt
-	var out []int
-	words := func(ws []textWord) {
-		for _, w := range ws {
-			out = append(out, w.Glyphs...)
-		}
-	}
-	switch c.kind {
-	case tagKBlock:
-		for _, l := range pt.Blocks[c.block].Lines {
-			words(l.Words)
-		}
-	case tagKLines:
-		for _, l := range pt.Blocks[c.block].Lines[c.first : c.first+c.count] {
-			words(l.Words)
-		}
-	case tagKWords:
-		words(pt.Blocks[c.block].Lines[c.line].Words[c.first : c.first+c.count])
-	case tagKCell:
-		l := &pt.Blocks[c.block].Lines[c.line]
-		from, to := l.CellStarts[c.cell], len(l.Words)
-		if c.cell+1 < len(l.CellStarts) {
-			to = l.CellStarts[c.cell+1]
-		}
-		if from < 0 {
-			from = 0
-		}
-		if to > len(l.Words) {
-			to = len(l.Words)
-		}
-		if from < to {
-			words(l.Words[from:to])
-		}
-	}
-	return out
-}
-
-// text is the words' text of a text reference, joined by spaces.
-func (c TagContent) text() string {
-	pt := c.pt
-	if pt == nil {
-		return ""
-	}
-	var ws []textWord
-	switch c.kind {
-	case tagKBlock:
-		for _, l := range pt.Blocks[c.block].Lines {
-			ws = append(ws, l.Words...)
-		}
-	case tagKLines:
-		for _, l := range pt.Blocks[c.block].Lines[c.first : c.first+c.count] {
-			ws = append(ws, l.Words...)
-		}
-	case tagKWords:
-		ws = pt.Blocks[c.block].Lines[c.line].Words[c.first : c.first+c.count]
-	case tagKCell:
-		l := &pt.Blocks[c.block].Lines[c.line]
-		from, to := l.CellStarts[c.cell], len(l.Words)
-		if c.cell+1 < len(l.CellStarts) {
-			to = l.CellStarts[c.cell+1]
-		}
-		if from >= 0 && from < to && to <= len(l.Words) {
-			ws = l.Words[from:to]
-		}
-	}
-	s := ""
-	for i, w := range ws {
-		if i > 0 {
-			s += " "
-		}
-		s += w.Text
-	}
-	return s
-}
-
 // ---- writing --------------------------------------------------------------------------------------
 
 type tagOut struct {
 	d      *Document
-	plan   *TagPlan
+	plan   *hook.TagPlan
 	claims map[int]*tagPageClaims
-	res    *TagResult
+	res    *hook.TagResult
 	// seqs by owner, in page and stream order
 	byOwner  map[int][]tagSeqRef
 	keys     int
@@ -341,7 +233,7 @@ type tagSeqRef struct {
 	form Ref // the copy's object, for a seq in a copied form
 }
 
-func (d *Document) tagWrite(plan *TagPlan, claims map[int]*tagPageClaims, units []*tagUnit, res *TagResult) error {
+func (d *Document) tagWrite(plan *hook.TagPlan, claims map[int]*tagPageClaims, units []*tagUnit, res *hook.TagResult) error {
 	w := &tagOut{d: d, plan: plan, claims: claims, res: res, byOwner: map[int][]tagSeqRef{}, parents: map[int]Object{}, refs: map[int]Ref{}, annotKey: map[*Dict]int{}}
 	if d.redactHasSignatures() {
 		res.Warnings = append(res.Warnings, "the document has signatures; saving the tagged document with a full save invalidates them")
@@ -353,25 +245,25 @@ func (d *Document) tagWrite(plan *TagPlan, claims map[int]*tagPageClaims, units 
 	}
 	w.root = rootRef
 	var docRef Ref
-	if len(plan.top) > 0 {
+	if len(plan.Top) > 0 {
 		docRef, err = d.AddObject(NewDict())
 		if err != nil {
 			return err
 		}
 		res.ElementsWritten++
 	}
-	var all []*TagElement
-	var stack []*TagElement
-	for i := len(plan.top) - 1; i >= 0; i-- {
-		stack = append(stack, plan.top[i])
+	var all []*hook.TagElement
+	var stack []*hook.TagElement
+	for i := len(plan.Top) - 1; i >= 0; i-- {
+		stack = append(stack, plan.Top[i])
 	}
 	for len(stack) > 0 {
 		e := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		all = append(all, e)
-		for i := len(e.children) - 1; i >= 0; i-- {
-			if e.children[i].elem != nil {
-				stack = append(stack, e.children[i].elem)
+		for i := len(e.Children) - 1; i >= 0; i-- {
+			if e.Children[i].Elem != nil {
+				stack = append(stack, e.Children[i].Elem)
 			}
 		}
 	}
@@ -380,7 +272,7 @@ func (d *Document) tagWrite(plan *TagPlan, claims map[int]*tagPageClaims, units 
 		if err != nil {
 			return err
 		}
-		w.refs[e.id] = r
+		w.refs[e.ID] = r
 		res.ElementsWritten++
 	}
 	// Pages.
@@ -399,14 +291,14 @@ func (d *Document) tagWrite(plan *TagPlan, claims map[int]*tagPageClaims, units 
 			return err
 		}
 	}
-	if len(plan.top) > 0 {
+	if len(plan.Top) > 0 {
 		nd := NewDict()
 		nd.set("Type", Name("StructElem"))
 		nd.set("S", Name("Document"))
 		nd.set("P", rootRef)
 		k := NewArray()
-		for _, t := range plan.top {
-			k.push(w.refs[t.id])
+		for _, t := range plan.Top {
+			k.push(w.refs[t.ID])
 		}
 		nd.set("K", singleOrArray(k))
 		if err := d.SetObject(docRef.Number, nd); err != nil {
@@ -577,14 +469,14 @@ func (w *tagOut) formCopy(u *tagUnit, page int) (Ref, error) {
 }
 
 // element fills in the dictionary of one planned element.
-func (w *tagOut) element(e *TagElement, docRef Ref) error {
+func (w *tagOut) element(e *hook.TagElement, docRef Ref) error {
 	d := w.d
 	// A fresh dictionary: SetObject attaches its nested arrays and dictionaries to the document.
 	nd := NewDict()
 	nd.set("Type", Name("StructElem"))
 	nd.set("S", Name(string(e.Role)))
-	if e.parent != nil {
-		nd.set("P", w.refs[e.parent.id])
+	if e.Parent != nil {
+		nd.set("P", w.refs[e.Parent.ID])
 	} else {
 		nd.set("P", docRef)
 	}
@@ -597,10 +489,10 @@ func (w *tagOut) element(e *TagElement, docRef Ref) error {
 	if e.Lang != "" {
 		nd.set("Lang", TextString(e.Lang))
 	}
-	if e.Scope != TagScopeNone || e.RowSpan > 1 || e.ColSpan > 1 {
+	if e.Scope != "" || e.RowSpan > 1 || e.ColSpan > 1 {
 		a := NewDict()
 		a.set("O", Name("Table"))
-		if e.Scope != TagScopeNone {
+		if e.Scope != "" {
 			a.set("Scope", Name(string(e.Scope)))
 		}
 		// A span of 1 is the default (ISO 32000-2 14.8.5.7), so it is not written.
@@ -613,14 +505,14 @@ func (w *tagOut) element(e *TagElement, docRef Ref) error {
 		nd.set("A", a)
 	}
 	// The element's page: that of its first sequence, else of its first annotation.
-	seqs := w.byOwner[e.id]
+	seqs := w.byOwner[e.ID]
 	pg := -1
 	if len(seqs) > 0 {
 		pg = seqs[0].page
 	}
-	for _, c := range e.children {
-		if pg < 0 && c.elem == nil && c.cont.kind == tagKAnnot {
-			pg = c.cont.page
+	for _, c := range e.Children {
+		if pg < 0 && c.Elem == nil && c.Cont.Kind == hook.TagKAnnot {
+			pg = c.Cont.Page
 		}
 	}
 	pageRef := func(i int) Ref {
@@ -634,13 +526,13 @@ func (w *tagOut) element(e *TagElement, docRef Ref) error {
 		nd.set("Pg", pageRef(pg))
 	}
 	k := NewArray()
-	for ci, c := range e.children {
-		if c.elem != nil {
-			k.push(w.refs[c.elem.id])
+	for ci, c := range e.Children {
+		if c.Elem != nil {
+			k.push(w.refs[c.Elem.ID])
 			continue
 		}
-		if c.cont.kind == tagKAnnot {
-			ent, err := w.objr(e, c.cont, pageRef(c.cont.page))
+		if c.Cont.Kind == hook.TagKAnnot {
+			ent, err := w.objr(e, c.Cont, pageRef(c.Cont.Page))
 			if err != nil {
 				return err
 			}
@@ -673,13 +565,17 @@ func (w *tagOut) element(e *TagElement, docRef Ref) error {
 	default:
 		nd.set("K", singleOrArray(k))
 	}
-	return d.SetObject(w.refs[e.id].Number, nd)
+	return d.SetObject(w.refs[e.ID].Number, nd)
 }
 
 // objr writes the object reference of an annotation held by e and ties the annotation to the parent tree.
-func (w *tagOut) objr(e *TagElement, c TagContent, pg Ref) (Object, error) {
+func (w *tagOut) objr(e *hook.TagElement, c hook.TagContent, pg Ref) (Object, error) {
 	d := w.d
-	a := c.annot.Dict
+	an, _ := c.Annot.(*Annotation)
+	if an == nil {
+		return nil, argErr("the object reference names no annotation")
+	}
+	a := an.Dict
 	ref := a.Ref()
 	if ref.IsZero() {
 		r, err := d.AddObject(a)
@@ -687,7 +583,7 @@ func (w *tagOut) objr(e *TagElement, c TagContent, pg Ref) (Object, error) {
 			return nil, err
 		}
 		ref = r
-		arr := c.annot.Page.dict.Array("Annots")
+		arr := an.Page.dict.Array("Annots")
 		for i := 0; arr != nil && i < arr.Len(); i++ {
 			if x, ok := arr.Get(i).(*Dict); ok && x == a {
 				if err := arr.SetAt(i, ref); err != nil {
@@ -706,15 +602,15 @@ func (w *tagOut) objr(e *TagElement, c TagContent, pg Ref) (Object, error) {
 		if err := a.Set("StructParent", Int(key)); err != nil {
 			return nil, err
 		}
-		w.parents[key] = w.refs[e.id]
+		w.parents[key] = w.refs[e.ID]
 		w.res.AnnotationsTagged++
 	}
 	if !a.Has("Contents") {
 		text := e.Alt
 		if text == "" {
-			for _, ch := range e.children {
-				if ch.elem == nil && ch.cont.kind != tagKAnnot {
-					if t := ch.cont.text(); t != "" {
+			for _, ch := range e.Children {
+				if ch.Elem == nil && ch.Cont.Kind != hook.TagKAnnot {
+					if t := ch.Cont.Text; t != "" {
 						if text != "" {
 							text += " "
 						}

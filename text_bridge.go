@@ -13,9 +13,6 @@ import (
 // package cannot import.
 type (
 	pageTextData = pagetext.Page[Diagnostic]
-	textBlock    = pagetext.Block
-	textWord     = pagetext.Word
-	textGlyph    = pagetext.Glyph
 )
 
 func textNote(m string) Diagnostic {

@@ -1,14 +1,16 @@
-package onepdf
+package tag
 
 import (
 	"context"
 	"strings"
 
+	"recursiveai.org/go/onepdf"
 	"recursiveai.org/go/onepdf/device"
+	"recursiveai.org/go/onepdf/text"
 )
 
 // block turns one block into elements, by the role the caller gave it.
-func (pg *tagPager) block(pt *pageTextData, bi int, tb *TagBlockInfo, role BlockRole) error {
+func (pg *tagPager) block(pt *text.PageText, bi int, tb *BlockInfo, role BlockRole) error {
 	blk := tb.Block
 	switch role.kind {
 	case blockArtifact:
@@ -19,21 +21,21 @@ func (pg *tagPager) block(pt *pageTextData, bi int, tb *TagBlockInfo, role Block
 		if role.level < 1 || role.level > 6 {
 			return argErr("a heading level is 1 to 6")
 		}
-		e, err := pg.add(nil, TagRole("H"+itoa(role.level)), tb)
+		e, err := pg.add(nil, H1+Role(role.level-1), tb)
 		if err != nil {
 			return err
 		}
 		return pg.fill(e, pt, bi, tb, pg.lineSegs(blk, 0, len(blk.Lines)))
 	case blockParagraph:
 		pg.curList, pg.table = nil, nil
-		e, err := pg.add(nil, TagP, tb)
+		e, err := pg.add(nil, P, tb)
 		if err != nil {
 			return err
 		}
 		return pg.fill(e, pt, bi, tb, pg.lineSegs(blk, 0, len(blk.Lines)))
 	case blockFigure:
 		pg.curList, pg.table = nil, nil
-		e, err := pg.add(nil, TagFigure, tb)
+		e, err := pg.add(nil, Figure, tb)
 		if err != nil {
 			return err
 		}
@@ -52,7 +54,7 @@ func (pg *tagPager) block(pt *pageTextData, bi int, tb *TagBlockInfo, role Block
 // tagSeg is the words [w0, w1) of one line of the block.
 type tagSeg struct{ line, w0, w1 int }
 
-func (pg *tagPager) lineSegs(blk *textBlock, from, to int) []tagSeg {
+func (pg *tagPager) lineSegs(blk *text.Block, from, to int) []tagSeg {
 	var out []tagSeg
 	for li := from; li < to; li++ {
 		out = append(out, tagSeg{li, 0, len(blk.Lines[li].Words)})
@@ -61,7 +63,7 @@ func (pg *tagPager) lineSegs(blk *textBlock, from, to int) []tagSeg {
 }
 
 // fill gives e the content of segs, with the links that sit in them as Link elements.
-func (pg *tagPager) fill(e *TagElement, pt *pageTextData, bi int, tb *TagBlockInfo, segs []tagSeg) error {
+func (pg *tagPager) fill(e *Element, pt *text.PageText, bi int, tb *BlockInfo, segs []tagSeg) error {
 	for _, s := range segs {
 		if s.w1 <= s.w0 {
 			continue
@@ -80,7 +82,7 @@ func (pg *tagPager) fill(e *TagElement, pt *pageTextData, bi int, tb *TagBlockIn
 					a = p
 				}
 				if a > p {
-					if err := e.AddContent(TagWords(pt, bi, s.line, p, a-p)); err != nil {
+					if err := e.AddContent(Words(pt, bi, s.line, p, a-p)); err != nil {
 						return err
 					}
 				}
@@ -97,7 +99,7 @@ func (pg *tagPager) fill(e *TagElement, pt *pageTextData, bi int, tb *TagBlockIn
 			}
 		}
 		if p < s.w1 {
-			if err := e.AddContent(TagWords(pt, bi, s.line, p, s.w1-p)); err != nil {
+			if err := e.AddContent(Words(pt, bi, s.line, p, s.w1-p)); err != nil {
 				return err
 			}
 		}
@@ -105,20 +107,20 @@ func (pg *tagPager) fill(e *TagElement, pt *pageTextData, bi int, tb *TagBlockIn
 	return nil
 }
 
-func (pg *tagPager) linkElem(parent *TagElement, pt *pageTextData, bi int, tb *TagBlockInfo, lk *tagLink) error {
-	var content []TagContent
+func (pg *tagPager) linkElem(parent *Element, pt *text.PageText, bi int, tb *BlockInfo, lk *tagLink) error {
+	var content []Content
 	for _, sp := range lk.spans {
-		content = append(content, TagWords(pt, bi, sp.line, sp.w0, sp.w1-sp.w0))
+		content = append(content, Words(pt, bi, sp.line, sp.w0, sp.w1-sp.w0))
 	}
-	content = append(content, TagAnnotation(lk.annot))
-	_, err := pg.add(parent, TagLink, tb, content...)
+	content = append(content, Annotation(lk.annot))
+	_, err := pg.add(parent, Link, tb, content...)
 	return err
 }
 
 // ---- links ---------------------------------------------------------------------------------------
 
 // findLinks lists the link annotations of the page and the words each covers.
-func (pg *tagPager) findLinks(pt *pageTextData) {
+func (pg *tagPager) findLinks(pt *text.PageText) {
 	if !pg.cfg.links {
 		return
 	}
@@ -126,7 +128,7 @@ func (pg *tagPager) findLinks(pt *pageTextData) {
 	if err != nil {
 		return
 	}
-	seen := map[*Dict]bool{}
+	seen := map[*onepdf.Dict]bool{}
 	repeats := 0
 	for _, a := range p.Annotations() {
 		if a.Subtype != "Link" {
@@ -181,7 +183,7 @@ func (pg *tagPager) findLinks(pt *pageTextData) {
 }
 
 // noteLinksOver warns about the links whose words are in block bi, which no element holds.
-func (pg *tagPager) noteLinksOver(pt *pageTextData, bi int, what string) {
+func (pg *tagPager) noteLinksOver(pt *text.PageText, bi int, what string) {
 	for _, lk := range pg.links[pt.Index] {
 		if lk.block == bi && !lk.made {
 			lk.made = true
@@ -192,10 +194,10 @@ func (pg *tagPager) noteLinksOver(pt *pageTextData, bi int, what string) {
 
 // ---- lists ---------------------------------------------------------------------------------------
 
-func (pg *tagPager) listBlock(pt *pageTextData, bi int, tb *TagBlockInfo) error {
+func (pg *tagPager) listBlock(pt *text.PageText, bi int, tb *BlockInfo) error {
 	blk := tb.Block
 	if pg.curList == nil {
-		l, err := pg.add(nil, TagL, tb)
+		l, err := pg.add(nil, L, tb)
 		if err != nil {
 			return err
 		}
@@ -221,14 +223,14 @@ func (pg *tagPager) listBlock(pt *pageTextData, bi int, tb *TagBlockInfo) error 
 		items = []item{{0, len(blk.Lines)}}
 	}
 	for _, it := range items {
-		li, err := pg.add(pg.curList, TagLI, tb)
+		li, err := pg.add(pg.curList, LI, tb)
 		if err != nil {
 			return err
 		}
 		var rest []tagSeg
 		first := blk.Lines[it.first]
 		if pg.cfg.splitLabels && len(first.Words) > 0 && pg.cfg.isLabel(first.Words[0].Text) {
-			lb, err := pg.add(li, TagLbl, tb, TagWords(pt, bi, it.first, 0, 1))
+			lb, err := pg.add(li, Lbl, tb, Words(pt, bi, it.first, 0, 1))
 			if err != nil {
 				return err
 			}
@@ -238,7 +240,7 @@ func (pg *tagPager) listBlock(pt *pageTextData, bi int, tb *TagBlockInfo) error 
 		} else {
 			rest = pg.lineSegs(blk, it.first, it.end)
 		}
-		body, err := pg.add(li, TagLBody, tb)
+		body, err := pg.add(li, LBody, tb)
 		if err != nil {
 			return err
 		}
@@ -251,17 +253,17 @@ func (pg *tagPager) listBlock(pt *pageTextData, bi int, tb *TagBlockInfo) error 
 
 // ---- tables --------------------------------------------------------------------------------------
 
-func (pg *tagPager) tableBlock(pt *pageTextData, bi int, tb *TagBlockInfo, continued bool) error {
+func (pg *tagPager) tableBlock(pt *text.PageText, bi int, tb *BlockInfo, continued bool) error {
 	blk := tb.Block
 	if !continued || pg.table == nil {
-		t, err := pg.add(nil, TagTable, tb)
+		t, err := pg.add(nil, Table, tb)
 		if err != nil {
 			return err
 		}
 		pg.table, pg.rows = t, 0
 	}
 	for li := range blk.Lines {
-		tr, err := pg.add(pg.table, TagTR, tb)
+		tr, err := pg.add(pg.table, TR, tb)
 		if err != nil {
 			return err
 		}
@@ -272,20 +274,20 @@ func (pg *tagPager) tableBlock(pt *pageTextData, bi int, tb *TagBlockInfo, conti
 			ncell = 1
 		}
 		for ci := 0; ci < ncell; ci++ {
-			role := TagTD
-			scope := TagScopeNone
+			role := TD
+			scope := ScopeNone
 			switch {
 			case pg.rows < pg.cfg.headerRows:
-				role, scope = TagTH, pg.cfg.rowScope
+				role, scope = TH, pg.cfg.rowScope
 			case ci < pg.cfg.headerCols:
-				role, scope = TagTH, pg.cfg.colScope
+				role, scope = TH, pg.cfg.colScope
 			}
 			c, err := tr.Add(role)
 			if err != nil {
 				return err
 			}
 			c.Scope = scope
-			pg.hook(c, tb)
+			pg.custom(c, tb)
 			from, to := 0, len(line.Words)
 			if len(starts) > 0 {
 				from = starts[ci]
@@ -304,7 +306,7 @@ func (pg *tagPager) tableBlock(pt *pageTextData, bi int, tb *TagBlockInfo, conti
 
 // ---- annotations -----------------------------------------------------------------------------------
 
-func (pg *tagPager) annotations(pt *pageTextData) error {
+func (pg *tagPager) annotations(pt *text.PageText) error {
 	// Links nobody held (their words were in a list label, say) are noted.
 	for _, lk := range pg.links[pt.Index] {
 		if !lk.made {
@@ -319,7 +321,7 @@ func (pg *tagPager) annotations(pt *pageTextData) error {
 		return nil
 	}
 	var texts map[tagAnnotKey]string
-	seen := map[*Dict]bool{}
+	seen := map[*onepdf.Dict]bool{}
 	repeats := 0
 	for _, a := range p.Annotations() {
 		switch a.Subtype {
@@ -331,7 +333,7 @@ func (pg *tagPager) annotations(pt *pageTextData) error {
 			continue
 		}
 		seen[a.Dict] = true
-		e, err := pg.plan.Add(TagAnnot, TagAnnotation(a))
+		e, err := pg.plan.Add(Annot, Annotation(a))
 		if err != nil {
 			return err
 		}
@@ -341,7 +343,7 @@ func (pg *tagPager) annotations(pt *pageTextData) error {
 			}
 			e.Alt = texts[tagKeyOf(a.Subtype, a.Rect)]
 		}
-		pg.hook(e, nil)
+		pg.custom(e, nil)
 	}
 	if repeats > 0 {
 		pg.plan.Warnings = append(pg.plan.Warnings, "page "+itoa(pt.Index)+" lists an annotation "+itoa(repeats)+" more times; it is tagged once")
@@ -354,7 +356,7 @@ type tagAnnotKey struct {
 	r   [4]float64
 }
 
-func tagKeyOf(sub string, r Rect) tagAnnotKey {
+func tagKeyOf(sub string, r device.Rect) tagAnnotKey {
 	return tagAnnotKey{sub, [4]float64{r.X0, r.Y0, r.X1, r.Y1}}
 }
 
@@ -391,9 +393,9 @@ func (t *tagAnnotText) ShowText(run *device.GlyphRun, _ *device.State) {
 }
 
 // tagAnnotTexts reads the text each annotation appearance on the page shows.
-func tagAnnotTexts(d *Document, p *Page) map[tagAnnotKey]string {
+func tagAnnotTexts(d *onepdf.Document, p *onepdf.Page) map[tagAnnotKey]string {
 	dev := &tagAnnotText{out: map[tagAnnotKey]string{}}
-	_ = p.InterpretContext(context.Background(), dev, WithBox(device.CropBox), WithRotation(false), WithUserUnit(false), WithScale(1),
-		WithAnnotations(AnnotationsView), WithGlyphOutlines(false))
+	_ = p.InterpretContext(context.Background(), dev, onepdf.WithBox(device.CropBox), onepdf.WithRotation(false), onepdf.WithUserUnit(false), onepdf.WithScale(1),
+		onepdf.WithAnnotations(onepdf.AnnotationsView), onepdf.WithGlyphOutlines(false))
 	return dev.out
 }

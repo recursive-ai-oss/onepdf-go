@@ -267,13 +267,13 @@ func duplicatePossible(gs []Glyph, sc *Scratch) bool {
 		}
 		// Which neighbouring column and row could hold a close glyph, if any.
 		var dx, dy int32
-		switch fr := gs[i].M[4]*inv - float64(x); {
+		switch fr := float64(gs[i].M[4]*inv) - float64(x); {
 		case fr < 0.25:
 			dx = -1
 		case fr > 0.75:
 			dx = 1
 		}
-		switch fr := gs[i].M[5]*inv - float64(y); {
+		switch fr := float64(gs[i].M[5]*inv) - float64(y); {
 		case fr < 0.25:
 			dy = -1
 		case fr > 0.75:

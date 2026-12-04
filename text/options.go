@@ -1,7 +1,6 @@
 package text
 
 import (
-	"recursiveai.org/go/onepdf/internal/pagetext"
 	"recursiveai.org/go/onepdf/internal/textlayout"
 )
 
@@ -10,15 +9,15 @@ import (
 // A WithX() with no argument turns on something that is off by default; a
 // WithX(bool) sets something that is on by default.
 type Option interface {
-	apply(*pagetext.Config)
+	apply(*config)
 }
 
-type option func(*pagetext.Config)
+type option func(*config)
 
-func (f option) apply(c *pagetext.Config) { f(c) }
+func (f option) apply(c *config) { f(c) }
 
-func newConfig(opts []Option) pagetext.Config {
-	c := pagetext.NewConfig()
+func newConfig(opts []Option) config {
+	c := defaultConfig()
 	for _, o := range opts {
 		if o != nil {
 			o.apply(&c)
@@ -31,32 +30,32 @@ func newConfig(opts []Option) pagetext.Config {
 // is [ReadingOrder]. Every form can be read afterwards with
 // [PageText.TextIn], whatever the option says.
 func WithMode(m Mode) Option {
-	return option(func(c *pagetext.Config) { c.Opts.Mode = textlayout.Mode(m) })
+	return option(func(c *config) { c.Opts.Mode = textlayout.Mode(m) })
 }
 
 // WithCollapseDuplicates sets whether a glyph with the same text, direction
 // and size (within 5%) as an earlier one, whose origin is within 0.1 em on
 // both axes, is dropped (fake bold, drop shadows). Default true.
 func WithCollapseDuplicates(on bool) Option {
-	return option(func(c *pagetext.Config) { c.Opts.CollapseDuplicates = on })
+	return option(func(c *config) { c.Opts.CollapseDuplicates = on })
 }
 
 // WithDecomposeLigatures sets whether the ligatures U+FB00 to U+FB06 become
 // their letters. Default true.
 func WithDecomposeLigatures(on bool) Option {
-	return option(func(c *pagetext.Config) { c.Opts.DecomposeLigatures = on })
+	return option(func(c *config) { c.Opts.DecomposeLigatures = on })
 }
 
 // WithDetectHeadersAndFooters sets whether whole-document extraction flags
 // running headers and footers (see [FlagHeadersAndFooters]). Default true.
 func WithDetectHeadersAndFooters(on bool) Option {
-	return option(func(c *pagetext.Config) { c.Opts.DetectHeadersAndFooters = on })
+	return option(func(c *config) { c.Opts.DetectHeadersAndFooters = on })
 }
 
 // WithExcludeHeadersAndFooters leaves flagged blocks out of the reading-order
 // text. Default false: they keep their place and role.
 func WithExcludeHeadersAndFooters() Option {
-	return option(func(c *pagetext.Config) { c.Opts.ExcludeHeadersAndFooters = true })
+	return option(func(c *config) { c.Opts.ExcludeHeadersAndFooters = true })
 }
 
 // WithFoldCompatibilityForms sets whether presentation forms and
@@ -64,20 +63,20 @@ func WithExcludeHeadersAndFooters() Option {
 // ideographs, Hebrew and Arabic presentation forms) become the characters
 // they stand for. Default true.
 func WithFoldCompatibilityForms(on bool) Option {
-	return option(func(c *pagetext.Config) { c.Opts.FoldCompatibilityForms = on })
+	return option(func(c *config) { c.Opts.FoldCompatibilityForms = on })
 }
 
 // WithIncludeClippedAndOffPage keeps glyphs that the clip path removes and
 // glyphs whose centre is more than a point outside the page. Default false.
 func WithIncludeClippedAndOffPage() Option {
-	return option(func(c *pagetext.Config) { c.Opts.IncludeClippedAndOffPage = true })
+	return option(func(c *config) { c.Opts.IncludeClippedAndOffPage = true })
 }
 
 // WithJoinHyphenatedWords joins a line that ends in a hyphen (-, U+00AD or
 // U+2010) after a letter to a following line that starts with a lower-case
 // letter, without the hyphen, in the reading-order text. Default false.
 func WithJoinHyphenatedWords() Option {
-	return option(func(c *pagetext.Config) { c.Opts.JoinHyphenatedWords = true })
+	return option(func(c *config) { c.Opts.JoinHyphenatedWords = true })
 }
 
 // WithRemoveBidiControls removes the directional formatting characters
@@ -90,21 +89,21 @@ func WithJoinHyphenatedWords() Option {
 // text display differently from its logical order (CVE-2021-42574). U+200C
 // and U+200D are never removed, and glyphs keep their text.
 func WithRemoveBidiControls() Option {
-	return option(func(c *pagetext.Config) { c.Opts.RemoveBidiControls = true })
+	return option(func(c *config) { c.Opts.RemoveBidiControls = true })
 }
 
 // WithUseStructureTree sets whether a tagged document is read in structure
 // order when its tree covers the page (at least 90% of the visible glyphs
 // carry a marked-content id the tree lists). Default true.
 func WithUseStructureTree(on bool) Option {
-	return option(func(c *pagetext.Config) { c.Opts.UseStructureTree = on })
+	return option(func(c *config) { c.Opts.UseStructureTree = on })
 }
 
 // WithParallelism sets how many pages whole-document extraction runs at
 // once. The default is the smaller of 4 and the number of CPUs; 1 runs
 // serially. The result never depends on it.
 func WithParallelism(n int) Option {
-	return option(func(c *pagetext.Config) { c.Parallelism = n })
+	return option(func(c *config) { c.Parallelism = n })
 }
 
 // WithRetainGlyphs sets whether [PageText.Glyphs] is kept. The default keeps
@@ -113,5 +112,5 @@ func WithParallelism(n int) Option {
 // words, lines and blocks are there either way, and [PageText.ReadGlyphs]
 // reads them on request.
 func WithRetainGlyphs(on bool) Option {
-	return option(func(c *pagetext.Config) { c.Retain = &on })
+	return option(func(c *config) { c.Retain = &on })
 }

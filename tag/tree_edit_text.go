@@ -1,9 +1,11 @@
-package onepdf
+package tag
 
 import (
 	"context"
 	"math"
 	"strings"
+
+	"recursiveai.org/go/onepdf/text"
 )
 
 // Text returns the text of the element's marked content and of everything below
@@ -13,7 +15,7 @@ import (
 // Content in form XObjects is matched by identifier alone, because extraction
 // does not say which stream a glyph came from. It returns "" for an element with
 // no readable content.
-func (e *StructElem) Text() string {
+func (e *Elem) Text() string {
 	s, _ := e.TextContext(context.Background())
 	return s
 }
@@ -21,16 +23,16 @@ func (e *StructElem) Text() string {
 // TextContext is Text that stops when ctx is done, between pages, and returns
 // ctx's error with the text read so far. Reading the text of a page is the
 // costly step; each page is read once per call.
-func (e *StructElem) TextContext(ctx context.Context) (string, error) {
+func (e *Elem) TextContext(ctx context.Context) (string, error) {
 	t := e.tree()
 	if t == nil {
 		return "", nil
 	}
 	type frame struct {
-		kids []StructChild
+		kids []Node
 		i    int
 	}
-	var order []StructChild
+	var order []Node
 	fr := []frame{{e.Children, 0}}
 	for len(fr) > 0 && len(order) < structWalkCap {
 		f := &fr[len(fr)-1]
@@ -41,13 +43,13 @@ func (e *StructElem) TextContext(ctx context.Context) (string, error) {
 		c := f.kids[f.i]
 		f.i++
 		switch c.Kind {
-		case StructElement:
+		case NodeElement:
 			fr = append(fr, frame{c.Elem.Children, 0})
-		case StructContent:
+		case NodeContent:
 			order = append(order, c)
 		}
 	}
-	glyphs := map[int][]textGlyph{}
+	glyphs := map[int][]text.Glyph{}
 	var sb strings.Builder
 	for _, c := range order {
 		if c.Page < 0 || c.MCID < 0 {
@@ -59,13 +61,13 @@ func (e *StructElem) TextContext(ctx context.Context) (string, error) {
 				return strings.TrimSpace(sb.String()), err
 			}
 			if p, err := t.doc.Page(c.Page); err == nil {
-				if pt, err := extractPageText(ctx, p); err == nil {
+				if pt, err := text.PageContext(ctx, p, text.WithUseStructureTree(false), text.WithDetectHeadersAndFooters(false), text.WithRetainGlyphs(true)); err == nil {
 					gs = pt.Glyphs()
 				}
 			}
 			glyphs[c.Page] = gs
 		}
-		var prev *textGlyph
+		var prev *text.Glyph
 		for i := range gs {
 			g := &gs[i]
 			if g.MCID != c.MCID || g.Text == "" {
@@ -85,7 +87,7 @@ func (e *StructElem) TextContext(ctx context.Context) (string, error) {
 }
 
 // structGap reports whether a space belongs between two consecutive glyphs of one run.
-func structGap(a, b *textGlyph) bool {
+func structGap(a, b *text.Glyph) bool {
 	size := a.Size()
 	if size <= 0 {
 		return false

@@ -2,114 +2,37 @@ package onepdf
 
 import (
 	"context"
+
+	"recursiveai.org/go/onepdf/internal/hook"
 )
 
-// MarkedContentRemoval says what RemoveTags does with a sequence that has an /MCID.
-type MarkedContentRemoval int
-
-const (
-	// RemoveSequences drops the BDC and EMC around the content.
-	RemoveSequences MarkedContentRemoval = iota
-	// ConvertSequencesToBMC keeps the tag as a plain BMC sequence.
-	ConvertSequencesToBMC
-)
-
-// RemoveTagsOption changes what RemoveTags does. Without options every sequence
-// with an /MCID is dropped and artifact marks are kept.
-type RemoveTagsOption interface {
-	applyRemoveTags(*removeTagsConfig)
-}
-
-type removeTagsOpt func(*removeTagsConfig)
-
-func (f removeTagsOpt) applyRemoveTags(c *removeTagsConfig) { f(c) }
-
-// WithMarkedContentRemoval says what happens to a sequence with an /MCID:
-// RemoveSequences (the default) or ConvertSequencesToBMC.
-func WithMarkedContentRemoval(m MarkedContentRemoval) RemoveTagsOption {
-	return removeTagsOpt(func(c *removeTagsConfig) { c.MarkedContent = m })
-}
-
-// WithRemoveTagsDryRun reads everything and returns the counts without changing the document;
-// it works on a document opened without WithEditing.
-func WithRemoveTagsDryRun() RemoveTagsOption {
-	return removeTagsOpt(func(c *removeTagsConfig) { c.DryRun = true })
-}
-
-// WithRemoveArtifactMarks drops /Artifact sequences as well. By default they stay.
-func WithRemoveArtifactMarks() RemoveTagsOption {
-	return removeTagsOpt(func(c *removeTagsConfig) { c.RemoveArtifactMarks = true })
-}
-
-func newRemoveTagsConfig(opts []RemoveTagsOption) removeTagsConfig {
-	var c removeTagsConfig
-	for _, o := range opts {
-		if o != nil {
-			o.applyRemoveTags(&c)
+func init() {
+	hook.TagRemove = func(ctx context.Context, doc any, cfg hook.RemoveConfig) (*hook.RemoveResult, error) {
+		d, ok := doc.(*Document)
+		if !ok || d == nil {
+			return nil, argErr("removing tags needs an open document")
 		}
+		return d.tagRemove(ctx, cfg)
 	}
-	return c
 }
 
-// removeTagsConfig is what the RemoveTags options set.
-type removeTagsConfig struct {
-	// MarkedContent says what happens to a sequence with an /MCID.
-	MarkedContent MarkedContentRemoval
-	// DryRun reads everything and returns the counts without changing the document;
-	// it works on a document opened without WithEditing.
-	DryRun bool
-	// RemoveArtifactMarks drops /Artifact sequences as well.
-	RemoveArtifactMarks bool
-}
-
-// RemoveTagsResult counts what RemoveTags did, or with DryRun would do. A file
-// holds tags or remnants of them when any count is non-zero.
-type RemoveTagsResult struct {
-	MarkInfoRemoved          bool
-	StructureTreeRemoved     bool
-	ActualTextKept           int
-	ArtifactSequencesRemoved int
-	SequencesRemoved         int
-	StreamsChanged           int
-	StructParentsRemoved     int
-	Warnings                 []string
-}
-
-// RemoveTags makes the file untagged. It removes the structure tree with its
-// parent tree, id tree, role map and class map, /MarkInfo, every /StructParents
-// and /StructParent (pages, forms, images, annotations) and every marked-content
-// sequence that has an /MCID, in pages, form XObjects (also shared ones, edited
-// once), tiling patterns, Type 3 glyph procedures, soft-mask groups and
-// annotation appearances. What the pages paint does not change: only BDC and EMC
-// operators are touched.
-//
-// By default a sequence with an /MCID loses its BDC and EMC; /Artifact sequences,
-// optional content and other marked content stay; a sequence whose property list
-// has /ActualText keeps a BDC with that text alone, because extraction reads it from
-// the content. Half-tagged files are cleaned too, so Tag accepts them afterwards.
-//
-// The document needs WithEditing unless DryRun is set. A structure tree read before
-// is stale afterwards. A full save invalidates signatures; an incremental save keeps
-// the signed revision.
-func (d *Document) RemoveTags(opts ...RemoveTagsOption) (*RemoveTagsResult, error) {
-	return d.RemoveTagsContext(context.Background(), opts...)
-}
-
-// RemoveTagsContext is RemoveTags with cancellation, checked between pages; a cancelled call changes nothing it had not already written.
-func (d *Document) RemoveTagsContext(ctx context.Context, options ...RemoveTagsOption) (*RemoveTagsResult, error) {
-	opts := newRemoveTagsConfig(options)
+// tagRemove makes the file untagged: it removes the structure tree with its parent tree, id tree, role
+// map and class map, /MarkInfo, every /StructParents and /StructParent and every marked-content sequence
+// that has an /MCID, in pages, form XObjects (shared ones edited once), tiling patterns, Type 3 glyph
+// procedures, soft-mask groups and annotation appearances.
+func (d *Document) tagRemove(ctx context.Context, opts hook.RemoveConfig) (*hook.RemoveResult, error) {
 	if !opts.DryRun {
 		if err := d.editCheck(d.newest); err != nil {
 			return nil, err
 		}
 	}
-	res := &RemoveTagsResult{}
+	res := &hook.RemoveResult{}
 	decide := func(tag string, props *Dict, named string) tagMCAction {
 		if props != nil && props.IntOr("MCID", -1) >= 0 {
 			if props.Has("ActualText") {
 				return tagMCAction{kind: tagMCActual}
 			}
-			if opts.MarkedContent == ConvertSequencesToBMC {
+			if opts.MarkedContent == 1 {
 				return tagMCAction{kind: tagMCBMC}
 			}
 			return tagMCAction{kind: tagMCDrop}
@@ -158,7 +81,7 @@ type tagWalker struct {
 	seen   map[any]bool
 	decide tagMCDecide
 	dry    bool
-	res    *RemoveTagsResult
+	res    *hook.RemoveResult
 	work   []tagWork
 }
 
@@ -332,83 +255,4 @@ func (w *tagWalker) drain() error {
 		w.collect(it.res, it.res)
 	}
 	return nil
-}
-
-// FindMissingContent lists the marked-content references of the tree whose /MCID no
-// sequence carries in the page's content, or in the form stream a reference names.
-// A Link or Figure that points at content that is not there is common in files from
-// some producers.
-func (t *StructTree) FindMissingContent() ([]StructChild, error) {
-	return t.FindMissingContentContext(context.Background())
-}
-
-// FindMissingContentContext is FindMissingContent that stops when ctx is done
-// and returns ctx's error with what it had found. It checks between references.
-func (t *StructTree) FindMissingContentContext(ctx context.Context) ([]StructChild, error) {
-	if t.stale {
-		return nil, structStaleError{}
-	}
-	d := t.doc
-	pageIDs := map[int]map[int]bool{}
-	streamIDs := map[*Stream]map[int]bool{}
-	collect := func(data []byte, res *Dict) map[int]bool {
-		ids := map[int]bool{}
-		tagScan(d, data, func(op *tagOp) bool {
-			if op.name == "BDC" {
-				if _, props, _ := tagMarkProps(op, res); props != nil {
-					if m := int(props.IntOr("MCID", -1)); m >= 0 {
-						ids[m] = true
-					}
-				}
-			}
-			return true
-		})
-		return ids
-	}
-	var out []StructChild
-	type frame struct {
-		kids []StructChild
-		i    int
-	}
-	stack := []frame{{t.Children, 0}}
-	for len(stack) > 0 {
-		f := &stack[len(stack)-1]
-		if f.i >= len(f.kids) {
-			stack = stack[:len(stack)-1]
-			continue
-		}
-		c := f.kids[f.i]
-		f.i++
-		switch c.Kind {
-		case StructElement:
-			stack = append(stack, frame{c.Elem.Children, 0})
-		case StructContent:
-			if err := ctx.Err(); err != nil {
-				return out, err
-			}
-			var ids map[int]bool
-			if c.Stream != nil {
-				if ids = streamIDs[c.Stream]; ids == nil {
-					data, _ := c.Stream.Decode()
-					ids = collect(data, c.Stream.Dict().Dict("Resources"))
-					streamIDs[c.Stream] = ids
-				}
-			} else if c.Page >= 0 && c.Page < d.numPages() {
-				if ids = pageIDs[c.Page]; ids == nil {
-					ids = map[int]bool{}
-					if p, err := d.Page(c.Page); err == nil {
-						data, _ := d.tagPageData(p)
-						ids = collect(data, p.Resources())
-					}
-					pageIDs[c.Page] = ids
-				}
-			} else {
-				ids = map[int]bool{}
-			}
-			if !ids[c.MCID] {
-				out = append(out, c)
-			}
-		}
-	}
-	return out, nil
 }

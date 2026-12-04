@@ -45,7 +45,7 @@ func uaHeadingLevel(t string) int {
 // stdType is the standard type an element counts as for the rules of the part being checked: for part 1 the
 // ISO 32000-1 type its /S reaches through the role map; for part 2 its own type when a standard namespace
 // defines it. "" when there is none.
-func (c *uaChecker) stdType(e *StructElem) string {
+func (c *uaChecker) stdType(e *structElem) string {
 	t := e.Type
 	if c.part == uaPart2 {
 		if uaPDF2Types[t] || uaPDF17Types[t] || uaHeadingLevel(t) > 0 {
@@ -69,14 +69,14 @@ func (c *uaChecker) stdType(e *StructElem) string {
 	return ""
 }
 
-func (c *uaChecker) elemNS(e *StructElem) string {
+func (c *uaChecker) elemNS(e *structElem) string {
 	s, _ := e.Dict.Dict("NS").Text("NS")
 	return s.Text()
 }
 
 // attrs returns the attribute dictionaries of an element: its /A entries, then the classes its /C names
 // resolved through the ClassMap (ISO 32000-2 14.7.6).
-func (c *uaChecker) attrs(e *StructElem) []*Dict {
+func (c *uaChecker) attrs(e *structElem) []*Dict {
 	var out []*Dict
 	add := func(o Object) {
 		switch v := o.(type) {
@@ -113,7 +113,7 @@ func (c *uaChecker) attrs(e *StructElem) []*Dict {
 }
 
 // attr finds the first value of key in the attribute dictionaries of the given owner.
-func (c *uaChecker) attr(e *StructElem, owner, key string) Object {
+func (c *uaChecker) attr(e *structElem, owner, key string) Object {
 	for _, a := range c.attrs(e) {
 		if o, _ := a.Name("O"); string(o) != owner {
 			continue
@@ -125,23 +125,23 @@ func (c *uaChecker) attr(e *StructElem, owner, key string) Object {
 	return nil
 }
 
-func (c *uaChecker) attrInt(e *StructElem, owner, key string, def int) int {
+func (c *uaChecker) attrInt(e *structElem, owner, key string, def int) int {
 	if v, ok := c.attr(e, owner, key).(Int); ok && v >= 1 && v <= 1<<10 {
 		return int(v)
 	}
 	return def
 }
 
-func (c *uaChecker) attrName(e *StructElem, owner, key string) string {
+func (c *uaChecker) attrName(e *structElem, owner, key string) string {
 	n, _ := c.attr(e, owner, key).(Name)
 	return string(n)
 }
 
 // elemKids are the element children of e.
-func uaElemKids(e *StructElem) []*StructElem {
-	var out []*StructElem
+func uaElemKids(e *structElem) []*structElem {
+	var out []*structElem
 	for _, k := range e.Children {
-		if k.Kind == StructElement && k.Elem != nil {
+		if k.Kind == structKindElement && k.Elem != nil {
 			out = append(out, k.Elem)
 		}
 	}
@@ -282,7 +282,7 @@ func uaSortedKeys(m map[string]string) []string {
 }
 
 // checkList: L holds LI (or a Caption), ISO 14289-1 7.6.
-func (c *uaChecker) checkList(e *StructElem) {
+func (c *uaChecker) checkList(e *structElem) {
 	for _, k := range uaElemKids(e) {
 		switch t := c.stdType(k); t {
 		case "LI", "Caption":
@@ -297,7 +297,7 @@ const uaMaxHeaderCells = 1 << 12
 
 // cell is one table cell placed on the grid.
 type uaCell struct {
-	e                *StructElem
+	e                *structElem
 	header           bool
 	row, col, rs, cs int
 	scope            string
@@ -306,12 +306,12 @@ type uaCell struct {
 }
 
 // checkTable: a header cell in part 1, a regular grid, and header cells the data cells can find (ISO 14289-1 7.5).
-func (c *uaChecker) checkTable(e *StructElem) {
+func (c *uaChecker) checkTable(e *structElem) {
 	p2 := c.part == uaPart2
 	clause := c.cl("7.5", "8.2.5.26")
-	var rows [][]*StructElem // cells per row, in order
+	var rows [][]*structElem // cells per row, in order
 	hasTH := false
-	var rowElems []*StructElem
+	var rowElems []*structElem
 	for _, k := range uaElemKids(e) {
 		switch c.stdType(k) {
 		case "TR":
@@ -328,7 +328,7 @@ func (c *uaChecker) checkTable(e *StructElem) {
 		}
 	}
 	for _, r := range rowElems {
-		var cells []*StructElem
+		var cells []*structElem
 		for _, k := range uaElemKids(r) {
 			switch c.stdType(k) {
 			case "TH":
@@ -355,7 +355,7 @@ func (c *uaChecker) checkTable(e *StructElem) {
 
 // placeCells puts cells on a grid with their row and column spans. It reports false when the rows cover
 // different numbers of columns (a row span carries into the rows below it).
-func (c *uaChecker) placeCells(rows [][]*StructElem) ([]uaCell, bool) {
+func (c *uaChecker) placeCells(rows [][]*structElem) ([]uaCell, bool) {
 	var cells []uaCell
 	carry := map[int]int{} // column -> rows below the current one still covered by a span from above
 	budget := 1 << 22
@@ -412,7 +412,7 @@ func (c *uaChecker) placeCells(rows [][]*StructElem) ([]uaCell, bool) {
 // checkHeaders implements "Header cells": a data cell is connected when its /Headers names the /ID of a cell,
 // when a Column or Both header lies entirely above it in its column, or when a Row or Both header lies entirely
 // to its left in its row. Only tables with an unscoped TH are judged; the finding is per unscoped TH.
-func (c *uaChecker) checkHeaders(table *StructElem, cells []uaCell) {
+func (c *uaChecker) checkHeaders(table *structElem, cells []uaCell) {
 	if len(cells) > uaMaxHeaderCells {
 		return // the connection search is quadratic; a table this large is not judged
 	}

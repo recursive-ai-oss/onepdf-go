@@ -48,10 +48,10 @@ func (d *Document) rebuild(cause error) error {
 	if len(sc.offs) == 0 {
 		return formatErr(-1, -1, "no objects found in the file")
 	}
-	entries := make(map[int]xrefEntry, len(sc.offs))
+	entries := newXrefMap(len(sc.offs), sc.highest)
 	defPos := make(map[int]int64, len(sc.offs))
 	for num, off := range sc.offs {
-		entries[num] = xrefEntry{kind: 1, a: off, b: int32(sc.gens[num])}
+		entries.set(num, xrefEntry{kind: 1, a: off, b: int32(sc.gens[num])})
 		defPos[num] = off
 	}
 	// The trailer: the last candidate with a /Root, with Root, Info, ID and
@@ -151,8 +151,8 @@ func (d *Document) expandObjStms() error {
 			}
 			d.rep.defPos[n] = c.off
 			e := xrefEntry{kind: 2, a: int64(c.num), b: int32(i)}
-			d.merged[n] = e
-			d.sections[0].entries[n] = e
+			d.merged.set(n, e)
+			d.sections[0].entries.set(n, e)
 			d.rep.members = append(d.rep.members, memberRef{n, i, c.off})
 			if n >= d.objects {
 				d.objects = n + 1
@@ -200,7 +200,7 @@ func (d *Document) ensureCatalog() error {
 	if err := d.warn(num, off, "the trailer's /Root does not lead to a dictionary; the last /Type /Catalog object (%d) was used", num); err != nil {
 		return err
 	}
-	d.trailer.set("Root", Ref{Number: num, Generation: int(d.merged[num].b)})
+	d.trailer.set("Root", Ref{Number: num, Generation: int(d.mergedEntry(num).b)})
 	return nil
 }
 
@@ -219,7 +219,7 @@ func (d *Document) lastCatalog() (int, int64) {
 		if m.off <= bestOff {
 			break
 		}
-		if e := d.merged[m.num]; e.kind != 2 || e.a == 0 || d.rep.defPos[m.num] != m.off {
+		if e := d.mergedEntry(m.num); e.kind != 2 || e.a == 0 || d.rep.defPos[m.num] != m.off {
 			continue
 		}
 		if o, _ := d.loadObject(m.num, 0, 0); o != nil {

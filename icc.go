@@ -3,6 +3,9 @@ package onepdf
 import (
 	"encoding/binary"
 	"math"
+	"sync"
+
+	"recursiveai.org/go/onepdf/internal/deflate"
 )
 
 // ICC profiles for PDF/A output intents (ISO 19005-2 6.2.3). The profiles are generated from published
@@ -121,8 +124,40 @@ func iccBuild(class, space, pcs string, tags []iccTag) []byte {
 	return append(out, body...)
 }
 
-// iccSRGBProfile returns the generated sRGB profile (class mntr, RGB, PCS XYZ).
+// iccSRGBProfile returns the generated sRGB profile (class mntr, RGB, PCS XYZ). It is built once and shared:
+// callers must not change it.
 func iccSRGBProfile() []byte {
+	iccSRGBOnce.Do(func() { iccSRGB = buildICCSRGBProfile() })
+	return iccSRGB
+}
+
+var (
+	iccSRGBOnce sync.Once
+	iccSRGB     []byte
+	iccCMYKOnce sync.Once
+	iccCMYK     []byte
+	iccZlib     sync.Map // first byte of a shared generated profile -> its zlib form
+)
+
+// iccProfileStream returns a new stream holding a shared generated profile (iccSRGBProfile or iccCMYKProfile)
+// with /N set and Flate applied. The compressed form is made once, since the profile never changes and
+// compressing it is a large part of converting a small file.
+func iccProfileStream(profile []byte, n int) *Stream {
+	ps := NewStream(NewDict(), nil)
+	ps.dict.set("N", Int(n))
+	var z []byte
+	if v, ok := iccZlib.Load(&profile[0]); ok {
+		z = v.([]byte)
+	} else {
+		z = deflate.Zlib(append([]byte(nil), profile...))
+		iccZlib.Store(&profile[0], z)
+	}
+	ps.dict.set("Filter", Name("FlateDecode"))
+	ps.setStored(append([]byte(nil), z...))
+	return ps
+}
+
+func buildICCSRGBProfile() []byte {
 	const n = 1024
 	curve := make([]byte, 0, 12+2*n)
 	curve = append(curve, "curv\x00\x00\x00\x00"...)
@@ -153,6 +188,11 @@ func iccSRGBProfile() []byte {
 // iccCMYKProfile returns the generated CMYK profile (class prtr, CMYK, PCS Lab) with an A2B0 table of
 // 2 grid points per channel built from a plain subtractive model.
 func iccCMYKProfile() []byte {
+	iccCMYKOnce.Do(func() { iccCMYK = buildICCCMYKProfile() })
+	return iccCMYK
+}
+
+func buildICCCMYKProfile() []byte {
 	lut := []byte("mft2\x00\x00\x00\x00")
 	lut = append(lut, 4, 3, 2, 0) // inputs, outputs, grid points, pad
 	for _, v := range []float64{1, 0, 0, 0, 1, 0, 0, 0, 1} {

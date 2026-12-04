@@ -1,6 +1,9 @@
 package layout
 
-import "strconv"
+import (
+	"recursiveai.org/go/onepdf/tag"
+	"strconv"
+)
 
 // NumberStyle is how a number is written in list markers and page labels.
 type NumberStyle uint8
@@ -163,7 +166,7 @@ func (l *List) build(ctx *Context) (items []*listItem, mw, gap float64, lt *Tag)
 	}
 	items = make([]*listItem, len(l.Items))
 	for i := range l.Items {
-		tb := &TextBlock{Role: "Lbl", Paragraph: Paragraph{Spans: []Span{{Text: l.markerText(ctx, i)}}, Style: l.MarkerStyle, Align: AlignEnd}}
+		tb := &TextBlock{Role: tag.Lbl, Paragraph: Paragraph{Spans: []Span{{Text: l.markerText(ctx, i)}}, Style: l.MarkerStyle, Align: AlignEnd}}
 		items[i] = &listItem{marker: tb, content: l.Items[i].Content, gap: gap}
 		if l.MarkerWidth == 0 {
 			ctx.noPara++
@@ -177,11 +180,11 @@ func (l *List) build(ctx *Context) (items []*listItem, mw, gap float64, lt *Tag)
 	}
 	for _, it := range items {
 		it.mw = mw
-		it.li = ctx.newTag("LI")
-		it.lbl = ctx.newTag("Lbl")
-		it.body = ctx.newTag("LBody")
+		it.li = ctx.newTag(tag.LI)
+		it.lbl = ctx.newTag(tag.Lbl)
+		it.body = ctx.newTag(tag.LBody)
 	}
-	lt = ctx.newTag("L")
+	lt = ctx.newTag(tag.L)
 	if lt != nil {
 		lt.ListNumbering = l.numbering(ctx)
 	}
@@ -254,7 +257,7 @@ func (it *listItem) Layout(ctx *Context, c Constraint) Result {
 	}
 	if !it.cont && it.marker != nil {
 		ctx.noPara++
-		mr := ctx.Layout("Marker", -1, it.marker, Constraint{W: it.mw, H: Inf})
+		mr := ctx.Layout("Marker", -1, it.marker, Constraint{W: it.mw, H: inf})
 		ctx.noPara--
 		if mr.Node != nil {
 			mx := 0.0
@@ -299,7 +302,7 @@ type tagWrap struct {
 func (t *tagWrap) Layout(ctx *Context, c Constraint) Result {
 	r := ctx.Layout("Tag", -1, t.child, c)
 	if r.Node != nil {
-		r.Node = &Node{W: r.W, H: r.H, Tag: t.tag, Children: []*Node{r.Node}, Name: t.tag.Role}
+		r.Node = &Node{W: r.W, H: r.H, Tag: t.tag, Children: []*Node{r.Node}, Name: t.tag.Role.String()}
 	}
 	if r.Next != nil {
 		r.Next = &tagWrap{child: r.Next, tag: t.tag}

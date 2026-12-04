@@ -142,54 +142,87 @@ func (l *Lexer) SkipSpace() {
 
 // Next returns the next token.
 func (l *Lexer) Next() Token {
-	l.SkipSpace()
+	var t Token
+	l.NextInto(&t)
+	return t
+}
+
+// NextInto scans the next token into t, replacing all of it. It is Next for
+// hot loops: the token is written once, where it is used, instead of being
+// copied out through each call.
+func (l *Lexer) NextInto(t *Token) {
 	b := l.buf
 	p := l.pos
+	// Most tokens follow one plain separator; step over it here and leave
+	// anything else (runs, comments, the end) to SkipSpace.
+	if p < len(b) && (b[p] == ' ' || b[p] == '\n') {
+		p++
+	}
+	if p >= len(b) || !(b[p] > ' ' && b[p] != '%') {
+		l.pos = p
+		l.SkipSpace()
+		p = l.pos
+	} else {
+		l.pos = p
+	}
 	if p >= len(b) {
-		return Token{Kind: EOF, Start: len(b), End: len(b)}
+		*t = Token{Kind: EOF, Start: len(b), End: len(b)}
+		return
 	}
 	c := b[p]
 	switch c {
 	case '[':
 		l.pos = p + 1
-		return Token{Kind: ArrayOpen, Start: p, End: p + 1}
+		*t = Token{Kind: ArrayOpen, Start: p, End: p + 1}
 	case ']':
 		l.pos = p + 1
-		return Token{Kind: ArrayClose, Start: p, End: p + 1}
+		*t = Token{Kind: ArrayClose, Start: p, End: p + 1}
 	case '{':
 		l.pos = p + 1
-		return Token{Kind: BraceOpen, Start: p, End: p + 1}
+		*t = Token{Kind: BraceOpen, Start: p, End: p + 1}
 	case '}':
 		l.pos = p + 1
-		return Token{Kind: BraceClose, Start: p, End: p + 1}
+		*t = Token{Kind: BraceClose, Start: p, End: p + 1}
 	case '<':
 		if p+1 < len(b) && b[p+1] == '<' {
 			l.pos = p + 2
-			return Token{Kind: DictOpen, Start: p, End: p + 2}
+			*t = Token{Kind: DictOpen, Start: p, End: p + 2}
+			return
 		}
 		if p+1 >= len(b) {
 			l.ranOff = true
 		}
-		return l.hexString(p)
+		*t = l.hexString(p)
 	case '>':
 		if p+1 < len(b) && b[p+1] == '>' {
 			l.pos = p + 2
-			return Token{Kind: DictClose, Start: p, End: p + 2}
+			*t = Token{Kind: DictClose, Start: p, End: p + 2}
+			return
 		}
 		if p+1 >= len(b) {
 			l.ranOff = true
 		}
 		l.pos = p + 1
-		return Token{Kind: Error, Start: p, End: p + 1}
+		*t = Token{Kind: Error, Start: p, End: p + 1}
 	case '(':
-		return l.litString(p)
+		*t = l.litString(p)
 	case ')':
 		l.pos = p + 1
-		return Token{Kind: Error, Start: p, End: p + 1}
+		*t = Token{Kind: Error, Start: p, End: p + 1}
 	case '/':
-		return l.name(p)
+		*t = l.name(p)
+	case '-', '+', '.', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+		if end, ok := fastNumber(b, p, t); ok {
+			l.pos = end
+			if end >= len(b) {
+				l.ranOff = true
+			}
+			return
+		}
+		l.regular(p, t)
+	default:
+		l.regular(p, t)
 	}
-	return l.regular(p)
 }
 
 func hexVal(c byte) int {
@@ -209,7 +242,7 @@ func (l *Lexer) name(start int) Token {
 	p := start + 1
 	q := p
 	plain := true
-	for q < len(b) && IsRegular(b[q]) {
+	for q < len(b) && regularTable[b[q]] {
 		if b[q] == '#' {
 			plain = false
 		}
@@ -381,29 +414,106 @@ func (l *Lexer) hexString(start int) Token {
 	return Token{Kind: String, Start: start, End: q, Bytes: s}
 }
 
+// regularTable is IsRegular for every byte, so the scan loops index instead of branching.
+var regularTable = func() (t [256]bool) {
+	for i := range t {
+		t[i] = IsRegular(byte(i))
+	}
+	return
+}()
+
+// fastNumber reads the common shapes, [+-]digits and [+-]digits.digits of at
+// most 18 digits ending at a non-regular byte, in one pass. It reports false
+// for anything else and the caller falls back to the general reader, which
+// gives the same value for every shape this accepts.
+func fastNumber(b []byte, start int, t *Token) (int, bool) {
+	q := start
+	neg := false
+	if c := b[q]; c == '-' || c == '+' {
+		neg = c == '-'
+		q++
+	}
+	// Two plain digit loops, one per side of the point. An accumulator that
+	// wraps on a long run is harmless: such a run is refused below by its
+	// digit count before the value is used.
+	var m uint64
+	i0 := q
+	for q < len(b) && b[q]-'0' <= 9 {
+		m = m*10 + uint64(b[q]-'0')
+		q++
+	}
+	digits, frac := q-i0, 0
+	isReal := false
+	if q < len(b) && b[q] == '.' {
+		isReal = true
+		q++
+		f0 := q
+		for q < len(b) && b[q]-'0' <= 9 {
+			m = m*10 + uint64(b[q]-'0')
+			q++
+		}
+		frac = q - f0
+		digits += frac
+	}
+	if digits == 0 || digits > 18 || (q < len(b) && regularTable[b[q]]) {
+		return 0, false
+	}
+	if !isReal {
+		if neg {
+			*t = Token{Kind: Int, Start: start, End: q, Int: -int64(m)}
+			return q, true
+		}
+		*t = Token{Kind: Int, Start: start, End: q, Int: int64(m)}
+		return q, true
+	}
+	if m >= 1<<53 {
+		return 0, false
+	}
+	f := float64(m) / pow10[frac]
+	if neg {
+		f = -f
+	}
+	*t = Token{Kind: Real, Start: start, End: q, Real: f}
+	return q, true
+}
+
 var pow10 = [...]float64{1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22}
 
 // regular scans a run of regular characters and classifies it as a number or a keyword.
-func (l *Lexer) regular(start int) Token {
+func (l *Lexer) regular(start int, t *Token) {
 	b := l.buf
+	if end, ok := fastNumber(b, start, t); ok {
+		l.pos = end
+		if end >= len(b) {
+			l.ranOff = true
+		}
+		return
+	}
 	q := start
-	for q < len(b) && IsRegular(b[q]) {
+	for q < len(b) && regularTable[b[q]] {
 		q++
 	}
 	if q >= len(b) {
 		l.ranOff = true
 	}
 	l.pos = q
-	t := b[start:q]
-	if tok, ok := number(t); ok {
-		tok.Start, tok.End = start, q
-		return tok
+	run := b[start:q]
+	if c := run[0]; !(c >= '0' && c <= '9') && c != '+' && c != '-' && c != '.' {
+		// Operators and names of values never start a number, not even a damaged one.
+		*t = Token{Kind: Keyword, Start: start, End: q, Bytes: run}
+		return
 	}
-	if tok, ok := damagedNumber(t); ok {
+	if tok, ok := number(run); ok {
 		tok.Start, tok.End = start, q
-		return tok
+		*t = tok
+		return
 	}
-	return Token{Kind: Keyword, Start: start, End: q, Bytes: t}
+	if tok, ok := damagedNumber(run); ok {
+		tok.Start, tok.End = start, q
+		*t = tok
+		return
+	}
+	*t = Token{Kind: Keyword, Start: start, End: q, Bytes: run}
 }
 
 // number reads t as an integer or a real (7.3.3). It reports false when t has

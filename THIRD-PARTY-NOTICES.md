@@ -1,7 +1,7 @@
 # Third-party notices
 
-The code of this library is `MIT OR Apache-2.0`. The generated tables in `internal/fontdata` are derived from the
-following public data.
+The code of this library is `MIT OR Apache-2.0`. The generated tables in `internal/fontdata` and `internal/textlayout`,
+and the data files under `layout/hyphen/data`, are derived from the following public data.
 
 ## Adobe Core 14 font metrics
 
@@ -47,6 +47,36 @@ https://github.com/adobe-type-tools/agl-aglfn.
 
 The standard strings, encodings and Expert charsets in `internal/fontdata/cff_gen.go` come from the appendices of
 Adobe Technical Note 5176, and the Latin, Expert, Symbol and ZapfDingbats encodings from ISO 32000-1 Annex D.
+
+## Unicode Character Database
+
+The bidirectional classes and paired brackets (UAX #9) and the presentation-form decompositions in
+`internal/textlayout/bidi_data.go` and `internal/textlayout/fold_data.go` are generated from `DerivedBidiClass.txt`,
+`BidiBrackets.txt` and `UnicodeData.txt` of Unicode 17.0.0 (https://www.unicode.org/Public/17.0.0/ucd/), under the
+Unicode License v3:
+
+> UNICODE LICENSE V3
+>
+> COPYRIGHT AND PERMISSION NOTICE
+>
+> Copyright © 1991-2026 Unicode, Inc.
+>
+> NOTICE TO USER: Carefully read the following legal agreement. BY DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy of data files and any associated documentation (the "Data Files") or software and any associated documentation (the "Software") to deal in the Data Files or Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, and/or sell copies of the Data Files or Software, and to permit persons to whom the Data Files or Software are furnished to do so, provided that either (a) this copyright and permission notice appear with all copies of the Data Files or Software, or (b) this copyright and permission notice appear in associated Documentation.
+>
+> THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF THIRD PARTY RIGHTS.
+>
+> IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES, OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA FILES OR SOFTWARE.
+>
+> Except as contained in this notice, the name of a copyright holder shall not be used in advertising or otherwise to promote the sale, use or other dealings in these Data Files or Software without prior written authorization of the copyright holder.
+
+## Hyphenation patterns
+
+The `layout/hyphen` package embeds the TeX hyphenation patterns of the hyph-utf8 project
+(https://github.com/hyphenation/tex-hyphen), 26 language files, each under its own permissive licence. The copyright
+holders and licence text of every file, verbatim from the file's own header, are in
+`layout/hyphen/data/NOTICES.txt`, which travels with the patterns.
 
 ## Substitute fonts (the `fonts` module)
 

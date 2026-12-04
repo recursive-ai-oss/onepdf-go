@@ -2,7 +2,7 @@ package textlayout
 
 import (
 	"math"
-	"sort"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -29,7 +29,7 @@ type visBlock struct {
 }
 
 func unionRect(a, b [4]float64) [4]float64 {
-	return [4]float64{math.Min(a[0], b[0]), math.Min(a[1], b[1]), math.Max(a[2], b[2]), math.Max(a[3], b[3])}
+	return [4]float64{min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])}
 }
 
 var emptyRect = [4]float64{math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)}
@@ -50,21 +50,31 @@ func countStrong(s string) (ltr, rtl int) {
 // gap to the previous glyph exceeds wordGap em (wordGapCJK beside ideographs,
 // kana and hangul, which are written without spaces).
 func (c *layoutClass) fragWords(f *frag, arabicSpaced bool) []visWord {
-	var words []visWord
+	if c.glArena == nil {
+		c.glArena = make([]int, 0, len(c.items))
+		c.wordArena = make([]visWord, 0, len(c.items)/4+16)
+	}
+	wordsFrom := len(c.wordArena)
 	cur := visWord{bounds: emptyRect}
+	// One builder holds the whole fragment's text: a word's text is a piece
+	// of it, and earlier pieces stay valid when the builder grows.
 	var sb strings.Builder
+	start := 0
+	glFrom := len(c.glArena) // the current word's glyphs are c.glArena[glFrom:]
 	var prev *item
 	flush := func() {
-		if len(cur.gl) == 0 {
+		if len(c.glArena) == glFrom {
 			cur = visWord{bounds: emptyRect}
-			sb.Reset()
+			start = sb.Len()
 			return
 		}
-		cur.text = sb.String()
+		cur.gl = c.glArena[glFrom:len(c.glArena):len(c.glArena)]
+		cur.text = sb.String()[start:]
 		cur.ltr, cur.rtl = countStrong(cur.text)
-		words = append(words, cur)
+		c.wordArena = append(c.wordArena, cur)
 		cur = visWord{bounds: emptyRect}
-		sb.Reset()
+		start = sb.Len()
+		glFrom = len(c.glArena)
 	}
 	for _, ix := range f.items {
 		it := &c.items[ix]
@@ -79,7 +89,7 @@ func (c *layoutClass) fragWords(f *frag, arabicSpaced bool) []visWord {
 			prev = nil
 			continue
 		}
-		if prev != nil && len(cur.gl) > 0 {
+		if prev != nil && len(c.glArena) > glFrom {
 			pg := &c.gs[prev.g]
 			gap := it.x0 - prev.x1
 			em := (prev.size + it.size) / 2
@@ -91,11 +101,11 @@ func (c *layoutClass) fragWords(f *frag, arabicSpaced bool) []visWord {
 				flush()
 			}
 		}
-		if len(cur.gl) == 0 {
+		if len(c.glArena) == glFrom {
 			cur.x0 = it.x0
 		}
-		cur.gl = append(cur.gl, it.g)
-		cur.bounds = unionRect(cur.bounds, g.Bounds())
+		c.glArena = append(c.glArena, it.g)
+		cur.bounds = unionRect(cur.bounds, it.bounds)
 		if !g.Invisible {
 			cur.visible = true
 		}
@@ -103,7 +113,8 @@ func (c *layoutClass) fragWords(f *frag, arabicSpaced bool) []visWord {
 		prev = it
 	}
 	flush()
-	return words
+	end := len(c.wordArena)
+	return c.wordArena[wordsFrom:end:end]
 }
 
 // bridgesWord reports whether a gap too wide for one word still does not end
@@ -178,29 +189,40 @@ func (c *layoutClass) lineArabicSpaced(f *frag) bool {
 
 // blockLines turns a block's fragments into visual lines.
 func (c *layoutClass) blockLines(b outBlock) visBlock {
-	byLine := map[int][]int{}
-	var lineIDs []int
-	for _, f := range b.frags {
-		l := c.frags[f].line
-		if _, ok := byLine[l]; !ok {
-			lineIDs = append(lineIDs, l)
+	// Fragments by line, and by position along it within a line; the order is
+	// total, so how the fragments came is of no matter.
+	fs := slices.Clone(b.frags)
+	slices.SortFunc(fs, func(i, j int) int {
+		fa, fb := &c.frags[i], &c.frags[j]
+		switch {
+		case fa.line < fb.line:
+			return -1
+		case fa.line > fb.line:
+			return 1
+		case fa.x0 < fb.x0:
+			return -1
+		case fa.x0 > fb.x0:
+			return 1
 		}
-		byLine[l] = append(byLine[l], f)
-	}
-	sort.Ints(lineIDs)
+		return i - j
+	})
 	vb := visBlock{table: b.table}
-	for _, l := range lineIDs {
-		fs := byLine[l]
-		sortFragsByX(c, fs)
+	for from := 0; from < len(fs); {
+		to := from + 1
+		for to < len(fs) && c.frags[fs[to]].line == c.frags[fs[from]].line {
+			to++
+		}
+		group := fs[from:to]
+		from = to
 		var vl visLine
 		spaced := false
-		for _, f := range fs {
+		for _, f := range group {
 			if c.lineArabicSpaced(&c.frags[f]) {
 				spaced = true
 				break
 			}
 		}
-		for i, f := range fs {
+		for i, f := range group {
 			ws := c.fragWords(&c.frags[f], spaced)
 			if len(ws) == 0 {
 				continue
@@ -208,7 +230,11 @@ func (c *layoutClass) blockLines(b outBlock) visBlock {
 			if i > 0 || len(vl.words) > 0 {
 				ws[0].newCell = true
 			}
-			vl.words = append(vl.words, ws...)
+			if len(vl.words) == 0 {
+				vl.words = ws // capacity is capped, so a later append copies
+			} else {
+				vl.words = append(vl.words, ws...)
+			}
 		}
 		if len(vl.words) == 0 {
 			continue
@@ -223,14 +249,4 @@ func (c *layoutClass) blockLines(b outBlock) visBlock {
 		vb.lines = append(vb.lines, vl)
 	}
 	return vb
-}
-
-func sortFragsByX(c *layoutClass, fs []int) {
-	sort.Slice(fs, func(i, j int) bool {
-		fa, fb := &c.frags[fs[i]], &c.frags[fs[j]]
-		if fa.x0 != fb.x0 {
-			return fa.x0 < fb.x0
-		}
-		return fs[i] < fs[j]
-	})
 }

@@ -57,6 +57,7 @@ type FontEmbedError struct {
 	Message string
 }
 
+// Error returns the reason the font program could not be embedded.
 func (e *FontEmbedError) Error() string {
 	s := "onepdf: font embedding refused (" + e.Reason.String() + ")"
 	if e.Message != "" {

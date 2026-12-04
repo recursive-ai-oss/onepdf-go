@@ -268,7 +268,7 @@ func (rd *svgRender) drawChunk(c *svgChunk, sts []svgStyle) {
 		rd.fail(fmt.Errorf("%w: text: %v", ErrSVG, err))
 		return
 	}
-	pl := sp.Layout(Inf)
+	pl := sp.Layout(inf)
 	if len(pl.Lines) == 0 {
 		return
 	}
@@ -362,10 +362,10 @@ func (rd *svgRender) picture(n *svgNode, st svgStyle) {
 	}
 	ax, ay := m.Apply(dx, dy)
 	bx, by := m.Apply(dx+dw, dy+dh)
-	dev := Rect{X: min(ax, bx), Y: min(ay, by), W: math.Abs(bx - ax), H: math.Abs(by - ay)}
+	dev := Frame{X: min(ax, bx), Y: min(ay, by), W: math.Abs(bx - ax), H: math.Abs(by - ay)}
 	cx, cy := m.Apply(x, y)
 	ex, ey := m.Apply(x+w, y+h)
-	clip := Rect{X: min(cx, ex), Y: min(cy, ey), W: math.Abs(ex - cx), H: math.Abs(ey - cy)}
+	clip := Frame{X: min(cx, ex), Y: min(cy, ey), W: math.Abs(ex - cx), H: math.Abs(ey - cy)}
 	rd.drawn++
 	rd.cv.Save()
 	rd.cv.ClipRect(clip)

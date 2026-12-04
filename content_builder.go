@@ -72,6 +72,9 @@ type ContentBuilder struct {
 	res builderResources
 
 	gsKeys map[string]string // graphics-state parameters seen, by key, to the resource name
+
+	fontSeen CreatedFont // the font SetFont looked up last, and its resource name
+	fontName string
 }
 
 // textState is the part of the graphics state the text methods track, so a

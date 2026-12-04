@@ -72,8 +72,13 @@ func (b *ContentBuilder) SetFont(f CreatedFont, size float64) {
 		b.fail(argErr("a font size must be positive"))
 		return
 	}
-	name := b.resource("Font", f.fontRef(), "")
-	b.w.name(name)
+	// A run of text nearly always sets the font it set last; the resource name is kept so
+	// that the lookup, which boxes the font's reference, is not repeated.
+	if b.fontSeen != f {
+		b.fontName = b.resource("Font", f.fontRef(), "")
+		b.fontSeen = f
+	}
+	b.w.name(b.fontName)
 	b.w.num(size)
 	b.w.op("Tf")
 	b.ts.font, b.ts.size = f, size

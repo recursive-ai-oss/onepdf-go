@@ -224,7 +224,7 @@ func (sp *Shaped) contentWidth(h, a, n int, hyph bool) float64 {
 // points: hhea (or the typographic values with USE_TYPO_METRICS) plus half
 // the line gap on each side.
 func faceBox(f *FontFace, size float64) (asc, desc float64) {
-	m := f.Font.Metrics()
+	m := f.metrics()
 	upem := float64(f.Font.UnitsPerEm())
 	a, d, g := float64(m.Ascender), float64(m.Descender), float64(m.LineGap)
 	if m.UseTypoMetrics {
@@ -454,6 +454,14 @@ func (pl *ParagraphLayout) Draw(c Canvas, x, y float64, first, count int) {
 
 var orderPool = sync.Pool{New: func() any { return new([]drawItem) }}
 
+// lineSlabs is the backing storage for the glyphs and clusters of one line's runs.
+type lineSlabs struct {
+	g []Glyph
+	c []Cluster
+}
+
+var slabPool = sync.Pool{New: func() any { return new(lineSlabs) }}
+
 type drawItem struct {
 	it    *item
 	hyph  bool
@@ -480,8 +488,19 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 	// One backing array per line serves every run's glyphs and clusters; a run
 	// is cut to its own length when it ends, so appending to one never reaches
 	// the next.
-	glyphSlab := make([]Glyph, nGlyphs+1)
-	clusterSlab := make([]Cluster, len(order)+1)
+	// The slabs are pooled: the canvas may keep nothing past the GlyphRun call, so a line's
+	// backing arrays are free again once the line is drawn. Stale contents are never read,
+	// because every run appends over the slab from its start.
+	slabs := slabPool.Get().(*lineSlabs)
+	defer slabPool.Put(slabs)
+	if cap(slabs.g) < nGlyphs+1 {
+		slabs.g = make([]Glyph, nGlyphs+1, nGlyphs+1+nGlyphs/4)
+	}
+	if cap(slabs.c) < len(order)+1 {
+		slabs.c = make([]Cluster, len(order)+1, len(order)+1+len(order)/4)
+	}
+	glyphSlab := slabs.g[:nGlyphs+1]
+	clusterSlab := slabs.c[:len(order)+1]
 	if l.Hyphen && n > 0 {
 		last := &sp.items[l.t-1]
 		hg := sp.hyphenFor(last.face, last.size)
@@ -675,7 +694,7 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 						Glyphs: []Glyph{{ID: uint16(id), X: pen}}}
 				}
 			}
-			obj.draw(c, Rect{X: pen, Y: top, W: obj.Width, H: obj.Height}, alt)
+			obj.draw(c, Frame{X: pen, Y: top, W: obj.Width, H: obj.Height}, alt)
 			pen += it.adv
 			if st.Link != nil {
 				lk := st.Link
@@ -753,7 +772,7 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 		}
 	}
 	for _, s := range decor {
-		m := s.it.face.Font.Metrics()
+		m := s.it.face.metrics()
 		k := s.it.size / float64(s.it.face.Font.UnitsPerEm())
 		by := baseY - s.it.raise
 		if s.st.Underline {
@@ -766,7 +785,7 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 			if m.UnderlinePosition == 0 {
 				pos = -0.1 * s.it.size
 			}
-			c.FillRect(Rect{X: s.x0, Y: by - pos, W: s.x1 - s.x0, H: th}, *s.st.Color)
+			c.FillRect(Frame{X: s.x0, Y: by - pos, W: s.x1 - s.x0, H: th}, *s.st.Color)
 		}
 		if s.st.Strike {
 			th := float64(m.StrikeoutSize) * k
@@ -778,17 +797,17 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 			if m.StrikeoutPosition == 0 {
 				pos = 0.3 * s.it.size
 			}
-			c.FillRect(Rect{X: s.x0, Y: by - pos, W: s.x1 - s.x0, H: th}, *s.st.Color)
+			c.FillRect(Frame{X: s.x0, Y: by - pos, W: s.x1 - s.x0, H: th}, *s.st.Color)
 		}
 	}
 	for _, s := range links {
 		lk := *s.linkKey
 		lk.Contents = strings.TrimSpace(s.text)
 		if s.own {
-			c.Link(Rect{X: s.x0, Y: s.oy, W: s.x1 - s.x0, H: s.oh}, lk)
+			c.Link(Frame{X: s.x0, Y: s.oy, W: s.x1 - s.x0, H: s.oh}, lk)
 			continue
 		}
-		c.Link(Rect{X: s.x0, Y: lineTop, W: s.x1 - s.x0, H: l.Height}, lk)
+		c.Link(Frame{X: s.x0, Y: lineTop, W: s.x1 - s.x0, H: l.Height}, lk)
 	}
 }
 

@@ -528,6 +528,9 @@ func (d *Document) FindNotdefText() ([]NotdefRun, error) {
 
 // FindNotdefTextContext is [Document.FindNotdefText] with cancellation, checked between pages.
 func (d *Document) FindNotdefTextContext(ctx context.Context) ([]NotdefRun, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	found, _, _, err := d.notdefScan(ctx)
 	runs := make([]NotdefRun, len(found))
 	for i, f := range found {
@@ -628,6 +631,9 @@ func (d *Document) RemoveNotdefText(opts ...NotdefOption) (*NotdefRemoval, error
 
 // RemoveNotdefTextContext is [Document.RemoveNotdefText] with cancellation.
 func (d *Document) RemoveNotdefTextContext(ctx context.Context, opts ...NotdefOption) (*NotdefRemoval, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var cfg notdefConfig
 	for _, o := range opts {
 		if o != nil {

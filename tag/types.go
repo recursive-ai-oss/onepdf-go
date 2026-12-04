@@ -50,11 +50,16 @@ const (
 	TOCI
 	// Annot is the role of an annotation that is neither a link nor a form widget.
 	Annot
+	// Aside, FENote and Title are PDF 2.0 structure types (ISO 32000-2 14.8.4.3); a PDF/UA-1 save
+	// refuses them.
+	Aside
+	FENote
+	Title
 )
 
 var roleNames = [...]string{"", "P", "H", "H1", "H2", "H3", "H4", "H5", "H6", "L", "LI", "Lbl", "LBody", "Table", "THead", "TBody", "TFoot",
 	"TR", "TH", "TD", "Caption", "Figure", "Formula", "Link", "Span", "Div", "Part", "Art", "Sect", "BlockQuote", "Quote", "Note",
-	"Reference", "Code", "Form", "TOC", "TOCI", "Annot"}
+	"Reference", "Code", "Form", "TOC", "TOCI", "Annot", "Aside", "FENote", "Title"}
 
 // String returns the PDF name of the role, or "Role(n)" for a value that is none.
 func (r Role) String() string {
@@ -178,6 +183,7 @@ type Error struct {
 	Message string
 }
 
+// Error returns the failure message.
 func (e *Error) Error() string {
 	s := "tag: tagging refused (" + e.Reason.String() + ")"
 	if e.Page >= 0 {

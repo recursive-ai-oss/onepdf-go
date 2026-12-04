@@ -87,10 +87,10 @@ func (g *Glyph) boxEm() (x0, x1, y0, y1 float64) {
 func (g *Glyph) Bounds() [4]float64 {
 	q := g.Quad()
 	return [4]float64{
-		math.Min(math.Min(q[0], q[2]), math.Min(q[4], q[6])),
-		math.Min(math.Min(q[1], q[3]), math.Min(q[5], q[7])),
-		math.Max(math.Max(q[0], q[2]), math.Max(q[4], q[6])),
-		math.Max(math.Max(q[1], q[3]), math.Max(q[5], q[7])),
+		min(min(q[0], q[2]), min(q[4], q[6])),
+		min(min(q[1], q[3]), min(q[5], q[7])),
+		max(max(q[0], q[2]), max(q[4], q[6])),
+		max(max(q[1], q[3]), max(q[5], q[7])),
 	}
 }
 
@@ -191,7 +191,7 @@ type Word struct {
 	Text    string
 	Bounds  [4]float64
 	Visible bool
-	// Glyphs are indices into [Page.Glyphs], in visual order.
+	// Glyphs are indices into [PageText.Glyphs], in visual order.
 	Glyphs []int
 }
 
@@ -209,6 +209,11 @@ type Input struct {
 	Width, Height float64
 	Glyphs        []Glyph
 	Tree          *TreeInfo
+	// Consume lets the analysis reuse Glyphs' storage and overwrite it. The
+	// caller must not use Glyphs afterwards.
+	Consume bool
+	// Scratch, when set, supplies the analysis' work arrays; see [Scratch].
+	Scratch *Scratch
 }
 
 // Page is the analysed page.

@@ -1,6 +1,9 @@
 package layout
 
-import "fmt"
+import (
+	"fmt"
+	"recursiveai.org/go/onepdf/tag"
+)
 
 // SVG places an [SVGImage] as a figure. Its natural size is the picture's
 // size in points scaled to DPI (96 when 0, so a CSS pixel is 0.75 pt); Width
@@ -96,7 +99,7 @@ func (s *SVG) Layout(ctx *Context, c Constraint) Result {
 		}
 	}
 	node.Paint = func(cv Canvas, d *DrawState, x, y float64) {
-		if err := img.draw(cv, Rect{X: x, Y: y, W: w, H: h}, par, ctx.Engine); err != nil {
+		if err := img.draw(cv, Frame{X: x, Y: y, W: w, H: h}, par, ctx.Engine); err != nil {
 			ctx.Note("SVG drawing stopped: %v", err)
 		}
 	}
@@ -117,7 +120,7 @@ func (s *SVG) Layout(ctx *Context, c Constraint) Result {
 		if alt == "" {
 			ctx.Note("SVG has no AltText (alternate text): give it one or mark it Decorative")
 		}
-		if tag := ctx.newTag("Figure"); tag != nil {
+		if tag := ctx.newTag(tag.Figure); tag != nil {
 			tag.Alt = alt
 			node.Tag = tag
 		}

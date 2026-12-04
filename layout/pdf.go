@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"sync"
 	"unicode/utf8"
 
 	"recursiveai.org/go/onepdf"
 	"recursiveai.org/go/onepdf/device"
+	"recursiveai.org/go/onepdf/tag"
 )
 
 // PDFOption configures [Document.WritePDF] and [NewPDFTarget].
@@ -67,9 +69,13 @@ func WithViewerPreferences(p onepdf.ViewerPreferences) PDFOption {
 }
 
 // WithSaveOptions writes the document through the core library's save, so
-// the options of [onepdf.Document.Save] apply to layout output: a PDF/UA
-// conformance save ([pdfua.WithPDFUA]), encryption, object streams, the
-// version. The pages are laid out into memory first, opened as an editable
+// the options of [onepdf.Document.Save] apply to layout output: a PDF/A
+// conformance save (pdfa.WithPDFA from package onepdf/pdfa), a PDF/UA one
+// (pdfua.WithPDFUA from onepdf/pdfua), encryption ([onepdf.WithEncryption]),
+// object streams and the version. A PDF/A or PDF/UA save needs the document to
+// conform: give it a title with [WithTitle] and a language with [WithLanguage],
+// alternate text for images, and embedded fonts (the layout fonts always are).
+// The pages are laid out into memory first, opened as an editable
 // [onepdf.Document] and saved with the options; the whole file is in memory
 // while that happens, where a plain [Document.WritePDF] streams. A save that
 // finds the document does not conform returns the core library's error and
@@ -80,12 +86,6 @@ func WithSaveOptions(o ...onepdf.SaveOption) PDFOption {
 		c.save = append(c.save, o...)
 	}
 }
-
-// WithTagging turns the structure tree on or off. It is on by default: the
-// output is a tagged PDF whose structure follows the element tree, and
-// everything the tree does not tag (backgrounds, borders, headers and footers)
-// is marked as an artifact. [Options.Untagged] turns it off too.
-func WithTagging(on bool) PDFOption { return func(c *pdfConfig) { c.tagged = on } }
 
 // WithWriterOptions passes options to the underlying [onepdf.DocumentWriter]:
 // the document ID, compression, the cross-reference format, viewer
@@ -128,6 +128,9 @@ func (d *Document) WritePDF(out io.Writer, opts ...PDFOption) ([]Diagnostic, err
 // pages and every few elements within one. It returns an error wrapping
 // ctx.Err() and what was already written to out is not a complete file.
 func (d *Document) WritePDFContext(ctx context.Context, out io.Writer, opts ...PDFOption) ([]Diagnostic, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	cfg := newPDFConfig(opts)
 	if cfg.saving {
 		doc, diags, err := d.PDFContext(ctx, opts...)
@@ -170,6 +173,9 @@ func (d *Document) RenderPDF(w *onepdf.DocumentWriter, opts ...PDFOption) ([]Dia
 
 // RenderPDFContext is [Document.RenderPDF] that stops when ctx is done.
 func (d *Document) RenderPDFContext(ctx context.Context, w *onepdf.DocumentWriter, opts ...PDFOption) ([]Diagnostic, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	cfg := newPDFConfig(opts)
 	if d.Options.Untagged {
 		cfg.tagged = false
@@ -360,15 +366,15 @@ func (c *formCanvas) GlyphRun(r *GlyphRun) {
 
 func (c *formCanvas) Save()    { c.b.Save() }
 func (c *formCanvas) Restore() { c.b.Restore() }
-func (c *formCanvas) Concat(m Matrix) {
-	flip := Matrix{1, 0, 0, -1, 0, c.h}
+func (c *formCanvas) Concat(m device.Matrix) {
+	flip := device.Matrix{A: 1, D: -1, F: c.h}
 	n := flip.Mul(m).Mul(flip)
-	c.b.Transform(device.Matrix{A: n.A, B: n.B, C: n.C, D: n.D, E: n.E, F: n.F})
+	c.b.Transform(n)
 }
 
 // Deferred implements [DeferredCanvas]: the box shows a form that is filled
 // by [PDFTarget.SetCounts], shared by every box with the same key.
-func (c *pdfCanvas) Deferred(key string, r Rect, paint func(cv Canvas, total int, sections []int)) {
+func (c *pdfCanvas) Deferred(key string, r Frame, paint func(cv Canvas, total int, sections []int)) {
 	df := c.t.forms[key]
 	if df == nil {
 		form, err := c.t.w.ReserveForm(onepdf.Rect{X1: r.W, Y1: r.H})
@@ -481,8 +487,8 @@ func (t *PDFTarget) image(src any) (*onepdf.CreatedImage, error) {
 
 // structNode returns the element of a tag, creating it under the element of
 // the enclosing tag on first use.
-func (t *PDFTarget) structNode(tag *Tag, parent *onepdf.StructNode) *onepdf.StructNode {
-	if n, ok := t.nodes[tag]; ok {
+func (t *PDFTarget) structNode(tg *Tag, parent *onepdf.StructNode) *onepdf.StructNode {
+	if n, ok := t.nodes[tg]; ok {
 		return n
 	}
 	if t.root == nil {
@@ -496,28 +502,28 @@ func (t *PDFTarget) structNode(tag *Tag, parent *onepdf.StructNode) *onepdf.Stru
 	if parent == nil {
 		parent = t.root
 	}
-	o := onepdf.StructureOptions{Alt: tag.Alt, Lang: tag.Lang}
+	o := onepdf.StructureOptions{Alt: tg.Alt, Lang: tg.Lang}
 	if o.Lang == t.cfg.language {
 		o.Lang = "" // inherited from the catalog
 	}
-	switch tag.Role {
-	case "TH":
-		o.Attributes = onepdf.TableHeaderAttributes(tag.Scope, tag.ColSpan, tag.RowSpan)
-	case "L":
-		if tag.ListNumbering != "" {
-			o.Attributes = onepdf.ListAttributes(tag.ListNumbering)
+	switch tg.Role {
+	case tag.TH:
+		o.Attributes = onepdf.TableHeaderAttributes(tg.Scope, tg.ColSpan, tg.RowSpan)
+	case tag.L:
+		if tg.ListNumbering != "" {
+			o.Attributes = onepdf.ListAttributes(tg.ListNumbering)
 		}
-	case "TD":
-		if tag.ColSpan > 1 || tag.RowSpan > 1 {
-			o.Attributes = onepdf.TableAttributes(tag.ColSpan, tag.RowSpan)
+	case tag.TD:
+		if tg.ColSpan > 1 || tg.RowSpan > 1 {
+			o.Attributes = onepdf.TableAttributes(tg.ColSpan, tg.RowSpan)
 		}
 	}
-	n, err := t.w.BeginStructureElementUnder(parent, tag.Role, o)
+	n, err := t.w.BeginStructureElementUnder(parent, tg.Role.String(), o)
 	if err != nil {
 		t.fail(err)
 		return nil
 	}
-	t.nodes[tag] = n
+	t.nodes[tg] = n
 	t.opened = append(t.opened, n)
 	return n
 }
@@ -614,6 +620,15 @@ func (c *pdfCanvas) GlyphRun(r *GlyphRun) {
 	showGlyphRun(c.p.ContentBuilder, c.h, r, f)
 }
 
+// showScratch holds the glyph and offset arrays a run is converted through; the writer
+// keeps neither, so one set serves every run.
+type showScratch struct {
+	gl  []onepdf.ShapedGlyph
+	u16 []int
+}
+
+var showPool = sync.Pool{New: func() any { return new(showScratch) }}
+
 // showGlyphRun shows a run of glyphs on a content builder whose page is h
 // points high (the engine's coordinates have y down).
 func showGlyphRun(p *onepdf.ContentBuilder, h float64, r *GlyphRun, f onepdf.CreatedFont) {
@@ -621,29 +636,52 @@ func showGlyphRun(p *onepdf.ContentBuilder, h float64, r *GlyphRun, f onepdf.Cre
 		standardRun(p, h, r, f)
 		return
 	}
-	// Cluster indexes are UTF-16 offsets into the text.
-	u16 := make([]int, len(r.Text)+1)
-	n := 0
-	for i, ch := range r.Text {
-		u16[i] = n
-		if ch >= 0x10000 {
-			n += 2
-		} else {
-			n++
-		}
-		for j := i + 1; j < len(r.Text) && !utf8.RuneStart(r.Text[j]); j++ {
-			u16[j] = n
+	sc := showPool.Get().(*showScratch)
+	defer showPool.Put(sc)
+	if cap(sc.gl) < len(r.Glyphs) {
+		sc.gl = make([]onepdf.ShapedGlyph, len(r.Glyphs), len(r.Glyphs)+len(r.Glyphs)/4)
+	}
+	gl := sc.gl[:len(r.Glyphs)]
+	for i, g := range r.Glyphs {
+		gl[i] = onepdf.ShapedGlyph{GID: int(g.ID)}
+	}
+	// Cluster indexes are UTF-16 offsets into the text. In ASCII text, the usual case, a
+	// byte offset is already one.
+	ascii := true
+	for i := 0; i < len(r.Text); i++ {
+		if r.Text[i] >= 0x80 {
+			ascii = false
+			break
 		}
 	}
-	u16[len(r.Text)] = n
-	gl := make([]onepdf.ShapedGlyph, len(r.Glyphs))
-	for i, g := range r.Glyphs {
-		gl[i].GID = int(g.ID)
+	var u16 []int
+	n := len(r.Text)
+	if !ascii {
+		if cap(sc.u16) < len(r.Text)+1 {
+			sc.u16 = make([]int, len(r.Text)+1, len(r.Text)+1+len(r.Text)/4)
+		}
+		u16 = sc.u16[:len(r.Text)+1]
+		n = 0
+		for i, ch := range r.Text {
+			u16[i] = n
+			if ch >= 0x10000 {
+				n += 2
+			} else {
+				n++
+			}
+			for j := i + 1; j < len(r.Text) && !utf8.RuneStart(r.Text[j]); j++ {
+				u16[j] = n
+			}
+		}
+		u16[len(r.Text)] = n
 	}
 	for _, cl := range r.Clusters {
 		start := 0
 		if cl.TextStart >= 0 && cl.TextStart <= len(r.Text) {
-			start = u16[cl.TextStart]
+			start = cl.TextStart
+			if !ascii {
+				start = u16[cl.TextStart]
+			}
 		}
 		if n > 0 && start >= n {
 			start = n - 1
@@ -672,14 +710,14 @@ func showGlyphRun(p *onepdf.ContentBuilder, h float64, r *GlyphRun, f onepdf.Cre
 
 func unit(v uint8) float64 { return float64(v) / 255 }
 
-func (c *pdfCanvas) rect(r Rect) {
+func (c *pdfCanvas) rect(r Frame) {
 	c.p.Rectangle(r.X, c.y(r.Y+r.H), r.W, r.H)
 }
 
 const kappa = 0.5522847498307936
 
 // roundedPath builds a rounded rectangle in PDF coordinates on the page.
-func (c *pdfCanvas) roundedPath(r Rect, rad float64) {
+func (c *pdfCanvas) roundedPath(r Frame, rad float64) {
 	rad = max(0, min(rad, min(r.W, r.H)/2))
 	if rad == 0 {
 		c.rect(r)
@@ -709,7 +747,7 @@ func (c *pdfCanvas) strokeColor(col Color) {
 }
 
 // FillRect implements [Canvas].
-func (c *pdfCanvas) FillRect(r Rect, col Color) {
+func (c *pdfCanvas) FillRect(r Frame, col Color) {
 	c.ensure()
 	c.fillColor(col)
 	c.rect(r)
@@ -717,7 +755,7 @@ func (c *pdfCanvas) FillRect(r Rect, col Color) {
 }
 
 // FillRoundedRect implements [Canvas].
-func (c *pdfCanvas) FillRoundedRect(r Rect, rad float64, col Color) {
+func (c *pdfCanvas) FillRoundedRect(r Frame, rad float64, col Color) {
 	c.ensure()
 	c.fillColor(col)
 	c.roundedPath(r, rad)
@@ -725,12 +763,12 @@ func (c *pdfCanvas) FillRoundedRect(r Rect, rad float64, col Color) {
 }
 
 // StrokeRoundedRect implements [Canvas].
-func (c *pdfCanvas) StrokeRoundedRect(r Rect, rad, width float64, col Color) {
+func (c *pdfCanvas) StrokeRoundedRect(r Frame, rad, width float64, col Color) {
 	c.ensure()
 	c.strokeColor(col)
 	c.p.SetLineWidth(width)
 	hw := float64(width / 2)
-	in := Rect{X: r.X + hw, Y: r.Y + hw, W: r.W - width, H: r.H - width}
+	in := Frame{X: r.X + hw, Y: r.Y + hw, W: r.W - width, H: r.H - width}
 	if in.W <= 0 || in.H <= 0 {
 		return
 	}
@@ -739,7 +777,7 @@ func (c *pdfCanvas) StrokeRoundedRect(r Rect, rad, width float64, col Color) {
 }
 
 // FillGradient implements [Canvas].
-func (c *pdfCanvas) FillGradient(r Rect, rad float64, g *Gradient) {
+func (c *pdfCanvas) FillGradient(r Frame, rad float64, g *Gradient) {
 	if err := g.Validate(); err != nil {
 		c.t.fail(err)
 		return
@@ -778,8 +816,8 @@ func (c *pdfCanvas) FillGradient(r Rect, rad float64, g *Gradient) {
 }
 
 // DrawPath implements [Canvas].
-func (c *pdfCanvas) DrawPath(p *Path, s *PathStyle) {
-	if p == nil || s == nil || len(p.Ops) == 0 || (s.Fill == nil && s.Stroke == nil) {
+func (c *pdfCanvas) DrawPath(p *device.Path, s *PathStyle) {
+	if p == nil || s == nil || len(p.Verbs) == 0 || (s.Fill == nil && s.Stroke == nil) {
 		return
 	}
 	c.ensure()
@@ -789,8 +827,8 @@ func (c *pdfCanvas) DrawPath(p *Path, s *PathStyle) {
 	if s.Stroke != nil {
 		c.strokeColor(*s.Stroke)
 		c.p.SetLineWidth(s.Width)
-		c.p.SetLineCap(onepdf.LineCap(s.Cap))
-		c.p.SetLineJoin(onepdf.LineJoin(s.Join))
+		c.p.SetLineCap(s.Cap)
+		c.p.SetLineJoin(s.Join)
 		if s.MiterLimit > 0 {
 			c.p.SetMiterLimit(s.MiterLimit)
 		}
@@ -813,28 +851,29 @@ func (c *pdfCanvas) DrawPath(p *Path, s *PathStyle) {
 	}
 }
 
-func (c *pdfCanvas) pathOps(p *Path) {
+func (c *pdfCanvas) pathOps(p *device.Path) {
 	pi := 0
-	for _, op := range p.Ops {
-		switch op {
-		case MoveTo:
-			c.p.MoveTo(p.Pts[pi].X, c.y(p.Pts[pi].Y))
-			pi++
-		case LineTo:
-			c.p.LineTo(p.Pts[pi].X, c.y(p.Pts[pi].Y))
-			pi++
-		case CubicTo:
-			c.p.CurveTo(p.Pts[pi].X, c.y(p.Pts[pi].Y), p.Pts[pi+1].X, c.y(p.Pts[pi+1].Y), p.Pts[pi+2].X, c.y(p.Pts[pi+2].Y))
-			pi += 3
-		case Close:
+	for _, v := range p.Verbs {
+		if pi+v.Points() > len(p.Points) {
+			return // a hand-built path with too few points
+		}
+		switch v {
+		case device.VerbMove:
+			c.p.MoveTo(p.Points[pi].X, c.y(p.Points[pi].Y))
+		case device.VerbLine:
+			c.p.LineTo(p.Points[pi].X, c.y(p.Points[pi].Y))
+		case device.VerbCubic:
+			c.p.CurveTo(p.Points[pi].X, c.y(p.Points[pi].Y), p.Points[pi+1].X, c.y(p.Points[pi+1].Y), p.Points[pi+2].X, c.y(p.Points[pi+2].Y))
+		case device.VerbClose:
 			c.p.ClosePath()
 		}
+		pi += v.Points()
 	}
 }
 
 // ClipPath implements [Canvas].
-func (c *pdfCanvas) ClipPath(p *Path, evenOdd bool) {
-	if p == nil || len(p.Ops) == 0 {
+func (c *pdfCanvas) ClipPath(p *device.Path, evenOdd bool) {
+	if p == nil || len(p.Verbs) == 0 {
 		return
 	}
 	c.closeContent()
@@ -866,7 +905,7 @@ func (c *pdfCanvas) Line(x0, y0, x1, y1, width float64, col Color, style LineSty
 }
 
 // Image implements [Canvas].
-func (c *pdfCanvas) Image(src any, r Rect) {
+func (c *pdfCanvas) Image(src any, r Frame) {
 	im, err := c.t.image(src)
 	if err != nil {
 		c.t.fail(err)
@@ -894,22 +933,22 @@ func (c *pdfCanvas) Restore() {
 
 // Concat implements [Canvas]. The matrix is in the engine's y-down page
 // coordinates; the content stream has y up, so it is conjugated with the flip.
-func (c *pdfCanvas) Concat(m Matrix) {
+func (c *pdfCanvas) Concat(m device.Matrix) {
 	c.closeContent()
-	flip := Matrix{1, 0, 0, -1, 0, c.h}
+	flip := device.Matrix{A: 1, D: -1, F: c.h}
 	n := flip.Mul(m).Mul(flip)
-	c.p.Transform(device.Matrix{A: n.A, B: n.B, C: n.C, D: n.D, E: n.E, F: n.F})
+	c.p.Transform(n)
 }
 
 // ClipRect implements [Canvas].
-func (c *pdfCanvas) ClipRect(r Rect) {
+func (c *pdfCanvas) ClipRect(r Frame) {
 	c.closeContent()
 	c.rect(r)
 	c.p.Clip(device.NonZero)
 }
 
 // ClipRoundedRect implements [Canvas].
-func (c *pdfCanvas) ClipRoundedRect(r Rect, rad float64) {
+func (c *pdfCanvas) ClipRoundedRect(r Frame, rad float64) {
 	c.closeContent()
 	c.roundedPath(r, rad)
 	c.p.Clip(device.NonZero)
@@ -975,11 +1014,11 @@ func (c *pdfCanvas) EndArtifact() {
 // Link implements [Canvas]. A tagged link gets a Link structure element with
 // an object reference to the annotation (ISO 32000-2 14.7.4.3), under the
 // element the link lies in.
-func (c *pdfCanvas) Link(r Rect, l Link) {
+func (c *pdfCanvas) Link(r Frame, l Link) {
 	area := onepdf.NewRect(r.X+c.ox, c.y(r.Y+r.H)+c.oy, r.X+r.W+c.ox, c.y(r.Y)+c.oy)
 	var elem *onepdf.StructNode
 	if c.t.tagged && len(c.art) == 0 {
-		if n := len(c.tags); n > 0 && c.tags[n-1].Role == "Link" && c.nodes[n-1] != nil {
+		if n := len(c.tags); n > 0 && c.tags[n-1].Role == tag.Link && c.nodes[n-1] != nil {
 			// A Linked element made this Link; the annotation joins it.
 			elem = c.nodes[n-1]
 		}
@@ -1086,7 +1125,7 @@ func (t *PDFTarget) printPage(p PageInfo, pr *Print) (sp *onepdf.StreamPage, ox,
 	box(pr.CropBox, sp.SetCropBox)
 	box(pr.ArtBox, sp.SetArtBox)
 	for _, bc := range []struct {
-		c   *BoxColor
+		c   *onepdf.BoxColor
 		box onepdf.PageBox
 	}{{pr.CropColor, onepdf.CropBox}, {pr.BleedColor, onepdf.BleedBox}, {pr.TrimColor, onepdf.TrimBox}, {pr.ArtColor, onepdf.ArtBox}} {
 		if bc.c == nil || err != nil {
@@ -1096,9 +1135,10 @@ func (t *PDFTarget) printPage(p PageInfo, pr *Print) (sp *onepdf.StreamPage, ox,
 		if w == 0 {
 			w = 1
 		}
-		c := onepdf.BoxColor{R: min(max(bc.c.R, 0), 1), G: min(max(bc.c.G, 0), 1), B: min(max(bc.c.B, 0), 1), LineWidth: w}
-		if len(bc.c.Dash) > 0 {
-			c.Style, c.Dash = onepdf.BoxDashed, bc.c.Dash
+		c := *bc.c
+		c.R, c.G, c.B, c.LineWidth = min(max(c.R, 0), 1), min(max(c.G, 0), 1), min(max(c.B, 0), 1), w
+		if len(c.Dash) > 0 {
+			c.Style = onepdf.BoxDashed
 		}
 		err = sp.SetBoxColor(bc.box, c)
 	}
@@ -1114,6 +1154,9 @@ func (d *Document) PDF(opts ...PDFOption) (*onepdf.Document, []Diagnostic, error
 
 // PDFContext is [Document.PDF] that stops when ctx is done.
 func (d *Document) PDFContext(ctx context.Context, opts ...PDFOption) (*onepdf.Document, []Diagnostic, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	cfg := newPDFConfig(opts)
 	var buf bytes.Buffer
 	w := onepdf.NewDocumentWriter(&buf, pdfWriterOptions(cfg)...)
@@ -1128,13 +1171,13 @@ func (d *Document) PDFContext(ctx context.Context, opts ...PDFOption) (*onepdf.D
 	return doc, diags, err
 }
 
-// AppendTo lays the document out and adds its pages to the end of an
+// AppendToDocument lays the document out and adds its pages to the end of an
 // existing editable document. The pages come in as an import does: fonts and
 // images are copied and the target's own viewer preferences and metadata
 // are left alone. The pages are not tagged: the target has no structure tree
 // of the document's to extend.
-func (d *Document) AppendTo(target *onepdf.Document, opts ...PDFOption) ([]Diagnostic, error) {
-	src, diags, err := d.PDF(append(opts[:len(opts):len(opts)], WithTagging(false))...)
+func (d *Document) AppendToDocument(target *onepdf.Document, opts ...PDFOption) ([]Diagnostic, error) {
+	src, diags, err := d.PDF(append(opts[:len(opts):len(opts)], untagged)...)
 	if err != nil {
 		return diags, err
 	}
@@ -1172,3 +1215,7 @@ func encodeURI(u string) string {
 	}
 	return string(b)
 }
+
+// untagged is the option AppendToDocument adds: pages imported into another
+// document carry no structure tree of their own.
+func untagged(c *pdfConfig) { c.tagged = false }

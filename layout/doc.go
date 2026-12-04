@@ -1,8 +1,22 @@
 // Package layout lays out documents: styled text shaped with onefont, boxes,
 // columns, rows, layers, lists and tables, split over pages with keep rules,
 // widow and orphan control, repeated headers and footers and page numbers.
-// It decides where everything goes and draws it onto a [Canvas]; wiring a
-// canvas to PDF output is the writer's job, not this package's.
+// It decides where everything goes and draws it onto a [Canvas]. [Document.WritePDF]
+// and [Document.PDF] are the short way to a PDF file; [Document.Render] and
+// [Document.RenderPDF] are the low layer, for a canvas or a writer of your own.
+//
+// # Writing a PDF
+//
+// WritePDF streams a tagged PDF to an io.Writer, one page at a time, and PDF
+// returns the same file as an editable [onepdf.Document] for what only the core
+// can do to a finished file: signing, page operations, a conformance save,
+// encryption. Both take [PDFOption] values; [WithSaveOptions] carries the save
+// options of the root package, so a PDF/A file is [WithSaveOptions] with the
+// option from package onepdf/pdfa (pdfa.WithPDFA), a PDF/UA file the one from
+// onepdf/pdfua (pdfua.WithPDFUA), and an encrypted file onepdf.WithEncryption.
+// Output is tagged by default; [Options].Untagged turns the structure tree off.
+//
+// The tag roles layout asks for are values of package onepdf/tag.
 //
 // # Elements
 //
@@ -23,9 +37,13 @@
 // [Heading]. [Tagged] and [Artifact] set the structure of their child.
 // [PageNumberText] shows the page number and the page counts.
 //
+// Custom elements are supported: any type with a Layout method can sit in the
+// tree, and [Element] documents the contract. The custom element example
+// shows one.
+//
 // A [Document] holds [Section]s, each with a page size, margins, header,
 // footer, first-page and even-page variants, background, foreground and
-// content. [Document.Start] lays pages out one at a time ([Run.Pages]), so a
+// content. [Document.Begin] lays pages out one at a time ([Run.Pages]), so a
 // caller can draw and drop each before the next is laid out;
 // [Document.Render] draws every page onto a [Target].
 //
@@ -63,9 +81,9 @@
 //   - Image draws a caller-supplied source; the engine never decodes.
 //   - Save, Restore, Concat, ClipRect, ClipRoundedRect and SetOpacity carry
 //     graphics state for rotate, scale, clipping and opacity.
-//   - BeginTag and EndTag bracket a structure element ([Tag] roles are the
-//     standard types: P, H1 to H6, Table, THead, TBody, TFoot, TR, TH, TD, L,
-//     LI, Lbl, LBody, Figure, Link, Div). Every call with the same *Tag is one
+//   - BeginTag and EndTag bracket a structure element ([Tag] roles are
+//     the standard types of package onepdf/tag: P, H1 to H6, Table, THead,
+//     TBody, TFoot, TR, TH, TD, L, LI, Lbl, LBody, Figure, Link, Div). Every call with the same *Tag is one
 //     element, including its pieces on later pages. BeginArtifact and
 //     EndArtifact bracket decoration and repeated page content, and no tag is
 //     opened inside an artifact.

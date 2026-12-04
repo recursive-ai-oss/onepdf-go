@@ -32,11 +32,20 @@ func (d *Document) fontCodesShown(ctx context.Context, fonts []*Dict) []map[uint
 		out[i] = map[uint32]bool{}
 		u.codes[i] = out[i]
 	}
+	// Runs show one font many times in a row: the wanted fonts a dictionary matches are looked up once.
+	var lastFd *Dict
+	var hits []int
 	hook := func(fd *Dict, code uint32, _ *device.GlyphRun) {
-		for i, w := range u.want {
-			if fontSameDict(fd, w) {
-				u.codes[i][code] = true
+		if fd != lastFd || lastFd == nil {
+			lastFd, hits = fd, hits[:0]
+			for i, w := range u.want {
+				if fontSameDict(fd, w) {
+					hits = append(hits, i)
+				}
 			}
+		}
+		for _, i := range hits {
+			u.codes[i][code] = true
 		}
 	}
 	opt := interpretOpt(func(c *interpConfig) { c.fontShown = hook })

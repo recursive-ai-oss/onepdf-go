@@ -57,6 +57,13 @@
 // one) carry detail for errors.As. Nothing in this package runs document code
 // or touches the network.
 //
+// # Contexts
+//
+// Every call that loops over pages, objects or streams has an XxxContext twin whose first parameter is a
+// context.Context; it stops with an error wrapping the context's error. A nil context is treated as
+// context.Background in every exported function and method of every package that takes one, so passing nil never
+// panics.
+//
 // # Concurrency
 //
 // Any number of goroutines may read one Document: Page, Pages, Object,

@@ -48,6 +48,9 @@ func AddPlaceholder(doc *onepdf.Document, w io.Writer, reserve int, opts ...Plac
 
 // AddPlaceholderContext is AddPlaceholder with cancellation.
 func AddPlaceholderContext(ctx context.Context, doc *onepdf.Document, w io.Writer, reserve int, opts ...PlaceholderOption) (*Placeholder, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if w == nil {
 		return nil, argument("nil writer")
 	}

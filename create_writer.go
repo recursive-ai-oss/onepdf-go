@@ -449,6 +449,9 @@ func (w *DocumentWriter) Finish() error { return w.FinishContext(context.Backgro
 // output is incomplete, later calls return ctx's error, and the caller should
 // discard what was written.
 func (w *DocumentWriter) FinishContext(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if w.done {
 		return builderErr("the writer has already finished")
 	}

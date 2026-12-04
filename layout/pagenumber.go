@@ -2,6 +2,8 @@ package layout
 
 import (
 	"fmt"
+	"recursiveai.org/go/onepdf/device"
+	"recursiveai.org/go/onepdf/tag"
 	"strconv"
 )
 
@@ -106,14 +108,14 @@ func (sp *Shaped) drawNumber(c Canvas, it *item, st *TextStyle, slot *PageNumber
 			d.note("PageNumber", "page number %q is wider than its room of %d digits and is condensed", s, slot.reserved())
 			k := room / w
 			c.Save()
-			c.Concat(Matrix{A: k, D: 1, E: bx * (1 - k)})
+			c.Concat(device.Matrix{A: k, D: 1, E: bx * (1 - k)})
 			c.GlyphRun(run)
 			c.Restore()
 			return
 		}
 		c.GlyphRun(run)
 	}
-	box := Rect{X: x, Y: y - it.raise - asc, W: room, H: asc + desc}
+	box := Frame{X: x, Y: y - it.raise - asc, W: room, H: asc + desc}
 	if slot.Kind.needsTotals() {
 		key := fmt.Sprintf("slot|%d|%g|%v|%g|%d|%d|%g", it.face.ID(), it.size, *st.Color, it.raise, slot.Kind, d.Page.Section, room)
 		d.draw(c, key, box, paint)
@@ -161,7 +163,7 @@ func (p *PageNumber) Layout(ctx *Context, c Constraint) Result {
 		ctx.Fail(err)
 		return Result{Status: NoFit}
 	}
-	h := sp.Layout(Inf).Height
+	h := sp.Layout(inf).Height
 	room := sp.MaxContent()
 	w := c.W
 	if !finite(w) {
@@ -174,7 +176,7 @@ func (p *PageNumber) Layout(ctx *Context, c Constraint) Result {
 		return Result{Status: NoFit}
 	}
 	node := &Node{W: w, H: h, Name: "PageNumber"}
-	if tag := ctx.newTag("P"); tag != nil && ctx.noPara == 0 {
+	if tag := ctx.newTag(tag.P); tag != nil && ctx.noPara == 0 {
 		node.Tag = tag
 	}
 	eng := ctx.Engine
@@ -187,7 +189,7 @@ func (p *PageNumber) Layout(ctx *Context, c Constraint) Result {
 		if err != nil {
 			return
 		}
-		l := sh.Layout(Inf)
+		l := sh.Layout(inf)
 		if len(l.Lines) == 0 {
 			return
 		}
@@ -215,7 +217,7 @@ func (p *PageNumber) Layout(ctx *Context, c Constraint) Result {
 			d.note(path, "page number %q is wider than its box of %d digits and is condensed", s, reserved)
 			k := room / tw
 			cv.Save()
-			cv.Concat(Matrix{A: k, D: 1, E: (x + bx) * (1 - k)})
+			cv.Concat(device.Matrix{A: k, D: 1, E: (x + bx) * (1 - k)})
 			l.Draw(cv, x+bx, y, 0, 1)
 			cv.Restore()
 			return
@@ -230,14 +232,14 @@ func (p *PageNumber) Layout(ctx *Context, c Constraint) Result {
 	node.Paint = paint
 	if p.Kind.needsTotals() {
 		key := fmt.Sprintf("pn|%p|%d|%g|%g", p, ctx.page.Section, w, h)
-		node.Paint = func(cv Canvas, d *DrawState, x, y float64) { d.draw(cv, key, Rect{X: x, Y: y, W: w, H: h}, paint) }
+		node.Paint = func(cv Canvas, d *DrawState, x, y float64) { d.draw(cv, key, Frame{X: x, Y: y, W: w, H: h}, paint) }
 	}
 	return Result{Status: Complete, W: w, H: h, Node: node}
 }
 
 // MinMax implements [MinMaxer].
 func (p *PageNumber) MinMax(ctx *Context) (float64, float64) {
-	r := ctx.Layout("PageNumber", -1, p, Constraint{W: Inf, H: Inf})
+	r := ctx.Layout("PageNumber", -1, p, Constraint{W: inf, H: inf})
 	return r.W, r.W
 }
 

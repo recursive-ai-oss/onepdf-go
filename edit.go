@@ -444,6 +444,7 @@ func (s *Stream) SetData(data []byte, compress bool) error {
 		return err
 	}
 	stored := append([]byte(nil), data...)
+	plain := stored
 	if compress {
 		stored = deflate.Zlib(stored)
 		if err := s.dict.Set("Filter", Name("FlateDecode")); err != nil {
@@ -451,6 +452,13 @@ func (s *Stream) SetData(data []byte, compress bool) error {
 		}
 	}
 	s.setStored(stored)
+	if compress {
+		if s.doc == nil {
+			s.plain = plain // kept until a document adopts the stream
+		} else {
+			s.primeDecoded(plain)
+		}
+	}
 	return nil
 }
 
@@ -464,7 +472,23 @@ func (s *Stream) SetStoredBytes(data []byte) error {
 	return nil
 }
 
+// primeDecoded records that the stream's stored bytes decode to plain, which the caller owns no more, so the
+// first read of a stream just written need not inflate what was just deflated. The size limit a decode would
+// check still applies.
+func (s *Stream) primeDecoded(plain []byte) {
+	if s.doc == nil || len(plain) == 0 || !s.doc.cache.fits(int64(len(plain))) {
+		return
+	}
+	if lim := bound(s.doc.limits.MaxDecodedStream); lim > 0 && int64(len(plain)) > lim {
+		return
+	}
+	if st, ok := s.decodeStamp(); ok {
+		s.doc.cache.putDecoded(s, st, plain, int64(len(plain))+64)
+	}
+}
+
 func (s *Stream) setStored(b []byte) {
+	s.plain = nil
 	if b == nil {
 		b = []byte{}
 	}
@@ -615,6 +639,10 @@ func (d *Document) editStore(num int, v Object) error {
 		d.editBindStream(x, num)
 		x.ref.Generation = gen
 		x.dict.ref = x.ref
+		if x.plain != nil {
+			x.primeDecoded(x.plain)
+			x.plain = nil
+		}
 	}
 	d.mu.Lock()
 	d.ed.pinned[num] = v

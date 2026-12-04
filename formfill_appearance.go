@@ -218,6 +218,9 @@ func (f *AcroForm) GenerateMissingAppearances() (int, error) {
 // GenerateMissingAppearancesContext is GenerateMissingAppearances that stops
 // with ctx.Err() when ctx is done, between widgets, returning how many it had stored.
 func (f *AcroForm) GenerateMissingAppearancesContext(ctx context.Context) (int, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := f.formfillEditable(); err != nil {
 		return 0, err
 	}

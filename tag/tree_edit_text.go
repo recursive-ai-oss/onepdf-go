@@ -24,6 +24,9 @@ func (e *Elem) Text() string {
 // ctx's error with the text read so far. Reading the text of a page is the
 // costly step; each page is read once per call.
 func (e *Elem) TextContext(ctx context.Context) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	t := e.tree()
 	if t == nil {
 		return "", nil

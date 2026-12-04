@@ -14,27 +14,36 @@ import (
 // starts with a lower-case letter is joined to it without the hyphen. With
 // ExcludeHeadersAndFooters flagged blocks are left out.
 func ReadingText(blocks []Block, o *Options) string {
+	return ReadingTextOf(len(blocks),
+		func(b int) Role { return blocks[b].Role },
+		func(b int) int { return len(blocks[b].Lines) },
+		func(b, l int) string { return blocks[b].Lines[l].Text() }, o)
+}
+
+// ReadingTextOf is [ReadingText] over blocks the caller holds in another form:
+// n blocks, each with a role, a line count and the text of each line.
+func ReadingTextOf(n int, role func(b int) Role, lines func(b int) int, line func(b, l int) string, o *Options) string {
 	var sb strings.Builder
 	first := true
-	for bi := range blocks {
-		b := &blocks[bi]
-		if o.ExcludeHeadersAndFooters && b.Role != Body {
+	for bi := 0; bi < n; bi++ {
+		if o.ExcludeHeadersAndFooters && role(bi) != Body {
 			continue
 		}
 		if !first {
 			sb.WriteString("\n\n")
 		}
 		first = false
-		for li := range b.Lines {
-			t := b.Lines[li].Text()
-			if o.JoinHyphenatedWords && li+1 < len(b.Lines) {
-				if cut, ok := hyphenCut(t, b.Lines[li+1].Text()); ok {
+		nl := lines(bi)
+		for li := 0; li < nl; li++ {
+			t := line(bi, li)
+			if o.JoinHyphenatedWords && li+1 < nl {
+				if cut, ok := hyphenCut(t, line(bi, li+1)); ok {
 					sb.WriteString(t[:cut])
 					continue
 				}
 			}
 			sb.WriteString(t)
-			if li+1 < len(b.Lines) {
+			if li+1 < nl {
 				sb.WriteByte('\n')
 			}
 		}
@@ -103,7 +112,7 @@ func contentText(gs []Glyph, o *Options) string {
 			along := float64(ex*pux) + float64(ey*puy)
 			across := float64(ex*puy) - float64(ey*pux)
 			_ = pend
-			em := math.Max(size, prev.Size())
+			em := max(size, prev.Size())
 			switch {
 			case !sameDir || abs(across) > 0.5*em || along < -3*em:
 				trim()
@@ -142,16 +151,13 @@ func endAlong(g *Glyph) float64 {
 // layoutText is the monospace spatial form: lines formed over the whole page
 // by baseline, words on a grid whose cell is half the median glyph size, a
 // gap between baselines over 1.6 line pitches adding up to three blank lines.
-func layoutText(gs []Glyph, o *Options) string {
+func layoutText(gs []Glyph, o *Options, sc *Scratch) string {
 	if len(gs) == 0 {
 		return ""
 	}
 	cls := classify(gs)
 	stacked := make([]bool, len(gs))
-	var byClass [4][]int
-	for i, k := range cls {
-		byClass[k] = append(byClass[k], i)
-	}
+	byClass := splitByClass(cls)
 	order := []int{0, 1, 2, 3}
 	sort.SliceStable(order, func(a, b int) bool { return len(byClass[order[a]]) > len(byClass[order[b]]) })
 	var parts []string
@@ -160,8 +166,8 @@ func layoutText(gs []Glyph, o *Options) string {
 		if len(ix) == 0 {
 			continue
 		}
-		c := &layoutClass{gs: gs, stacked: stacked}
-		c.frame = classFrame(gs, ix, k)
+		c := &layoutClass{gs: gs, stacked: stacked, sc: sc}
+		c.frame = classFrame(gs, ix, k, sc)
 		c.buildItems(ix, stacked)
 		c.buildLines()
 		if s := c.gridText(o); s != "" {
@@ -277,53 +283,89 @@ func normaliseKey(s string) string {
 	return sb.String()
 }
 
-func blockKey(b *Block) string {
-	var parts []string
-	for i := range b.Lines {
-		parts = append(parts, b.Lines[i].Text())
-	}
-	return normaliseKey(strings.Join(parts, " "))
-}
-
 // FlagHeadersAndFooters marks a block as header (or footer) when it lies
 // entirely in the top (bottom) 12% of its page and the same text (digits
 // replaced by #, lower-cased, white space collapsed) appears in that band on
 // at least half of the pages and at least two. Flagged blocks keep their place
 // in the reading order.
 func FlagHeadersAndFooters(pages []*Page) {
+	fp := make([]FlagPage, len(pages))
+	for i, p := range pages {
+		p := p
+		fp[i] = FlagPage{
+			Height: p.Height, N: len(p.Blocks),
+			Bounds: func(b int) [4]float64 { return p.Blocks[b].Bounds },
+			Text: func(b int) string {
+				bl := &p.Blocks[b]
+				parts := make([]string, len(bl.Lines))
+				for i := range bl.Lines {
+					parts[i] = bl.Lines[i].Text()
+				}
+				return strings.Join(parts, " ")
+			},
+			Set: func(b int, r Role) { p.Blocks[b].Role = r },
+		}
+	}
+	FlagPages(fp)
+}
+
+// FlagPage describes the blocks of one page to [FlagPages]: how many there
+// are, the bounds of block b, its lines' text joined by a space, and a way to
+// set its role.
+type FlagPage struct {
+	Height float64
+	N      int
+	Bounds func(b int) [4]float64
+	Text   func(b int) string
+	Set    func(b int, r Role)
+}
+
+// FlagPages is [FlagHeadersAndFooters] over blocks the caller holds in another
+// form. Only blocks in the top or bottom band are read for their text.
+func FlagPages(pages []FlagPage) {
 	n := len(pages)
 	if n < 2 {
 		return
 	}
 	headers := map[string]int{}
 	footers := map[string]int{}
-	band := func(p *Page, b *Block) Role {
+	band := func(p *FlagPage, bb [4]float64) Role {
 		if p.Height <= 0 {
 			return Body
 		}
-		if b.Bounds[1] >= p.Height*(1-bandShare) {
+		if bb[1] >= p.Height*(1-bandShare) {
 			return Header
 		}
-		if b.Bounds[3] <= p.Height*bandShare {
+		if bb[3] <= p.Height*bandShare {
 			return Footer
 		}
 		return Body
 	}
-	for _, p := range pages {
-		seenH, seenF := map[string]bool{}, map[string]bool{}
-		for i := range p.Blocks {
-			b := &p.Blocks[i]
-			k := blockKey(b)
+	for pi := range pages {
+		p := &pages[pi]
+		var seenH, seenF map[string]bool
+		for i := 0; i < p.N; i++ {
+			r := band(p, p.Bounds(i))
+			if r == Body {
+				continue
+			}
+			k := normaliseKey(p.Text(i))
 			if k == "" {
 				continue
 			}
-			switch band(p, b) {
+			switch r {
 			case Header:
+				if seenH == nil {
+					seenH = map[string]bool{}
+				}
 				if !seenH[k] {
 					seenH[k] = true
 					headers[k]++
 				}
 			case Footer:
+				if seenF == nil {
+					seenF = map[string]bool{}
+				}
 				if !seenF[k] {
 					seenF[k] = true
 					footers[k]++
@@ -332,18 +374,17 @@ func FlagHeadersAndFooters(pages []*Page) {
 		}
 	}
 	ok := func(c int) bool { return c >= 2 && 2*c >= n }
-	for _, p := range pages {
-		for i := range p.Blocks {
-			b := &p.Blocks[i]
-			k := blockKey(b)
-			switch band(p, b) {
+	for pi := range pages {
+		p := &pages[pi]
+		for i := 0; i < p.N; i++ {
+			switch band(p, p.Bounds(i)) {
 			case Header:
-				if ok(headers[k]) {
-					b.Role = Header
+				if ok(headers[normaliseKey(p.Text(i))]) {
+					p.Set(i, Header)
 				}
 			case Footer:
-				if ok(footers[k]) {
-					b.Role = Footer
+				if ok(footers[normaliseKey(p.Text(i))]) {
+					p.Set(i, Footer)
 				}
 			}
 		}

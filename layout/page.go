@@ -130,9 +130,9 @@ type Run struct {
 	secTot []int
 }
 
-// Start prepares a layout run. Nothing is laid out until Pages is ranged
+// Begin prepares a layout run. Nothing is laid out until Pages is ranged
 // over. The font registry must not change while the run is in use.
-func (d *Document) Start() *Run {
+func (d *Document) Begin() *Run {
 	eng := NewEngine(d.Fonts)
 	eng.Defaults = d.DefaultStyle
 	if eng.Defaults.Palette == nil && d.Options.ColorPalette != PaletteDefault {
@@ -255,7 +255,7 @@ func (r *Run) pages() iter.Seq2[*Page, error] {
 				}
 				place := func(name string, e Element, y0 float64, kind ArtifactKind) (float64, bool) {
 					ctx.noContents++
-					r := ctx.Layout(name, -1, e, Constraint{W: cw, H: Inf})
+					r := ctx.Layout(name, -1, e, Constraint{W: cw, H: inf})
 					ctx.noContents--
 					if ctx.Err() != nil {
 						return 0, false
@@ -431,7 +431,10 @@ func (d *Document) Render(t Target) ([]Diagnostic, error) {
 // and every few elements within a page, returning an error that wraps
 // ctx.Err(). Nothing is drawn for the page being laid out.
 func (d *Document) RenderContext(ctx context.Context, t Target) ([]Diagnostic, error) {
-	run := d.Start()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	run := d.Begin()
 	run.ctx.done = ctx
 	var pending []*Page
 	dt, deferred := t.(DeferredTarget)
@@ -624,7 +627,7 @@ func (p *PageNumberText) Layout(ctx *Context, c Constraint) Result {
 
 // MinMax implements [MinMaxer].
 func (p *PageNumberText) MinMax(ctx *Context) (float64, float64) {
-	r := ctx.Layout("PageNumberText", -1, p, Constraint{W: Inf, H: Inf})
+	r := ctx.Layout("PageNumberText", -1, p, Constraint{W: inf, H: inf})
 	return r.W, r.W
 }
 

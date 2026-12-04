@@ -3,6 +3,7 @@ package layout
 import (
 	"fmt"
 	"math"
+	"recursiveai.org/go/onepdf/tag"
 )
 
 // MaxTableCells bounds the grid of one table (rows times columns).
@@ -364,12 +365,13 @@ func (t *Table) build(ctx *Context) (*tableState, error) {
 		g.insT, g.insB = pad.Top+top, pad.Bottom+bot
 		g.insS, g.insE = ps+ss, pe+se
 		// Tags.
-		role := "TD"
+		role := tag.TD
 		if g.sec == 0 || g.cell.Header {
-			role = "TH"
+			role = tag.TH
 		}
+		header := role == tag.TH
 		if tag := ctx.newTag(role); tag != nil {
-			if role == "TH" {
+			if header {
 				tag.Scope = "Column"
 				if g.sec != 0 {
 					tag.Scope = "Row"
@@ -385,9 +387,9 @@ func (t *Table) build(ctx *Context) (*tableState, error) {
 		}
 	}
 	for _, gr := range st.rows {
-		gr.tr = ctx.newTag("TR")
+		gr.tr = ctx.newTag(tag.TR)
 	}
-	st.tTable, st.tHead, st.tBody, st.tFoot = ctx.newTag("Table"), ctx.newTag("THead"), ctx.newTag("TBody"), ctx.newTag("TFoot")
+	st.tTable, st.tHead, st.tBody, st.tFoot = ctx.newTag(tag.Table), ctx.newTag(tag.THead), ctx.newTag(tag.TBody), ctx.newTag(tag.TFoot)
 	return st, nil
 }
 
@@ -400,7 +402,7 @@ func (st *tableState) cellSpanW(g *gcell) float64 {
 	return w
 }
 
-// measure computes column widths for a table width W (Inf for natural).
+// measure computes column widths for a table width W (+Inf for natural).
 func (st *tableState) measure(ctx *Context, W float64) {
 	t := st.t
 	nc := st.ncols
@@ -630,7 +632,7 @@ func (t *Table) MinMax(ctx *Context) (float64, float64) {
 		ctx.Fail(err)
 		return 0, 0
 	}
-	st.measure(ctx, Inf)
+	st.measure(ctx, inf)
 	if ctx.Err() != nil {
 		return 0, 0
 	}
@@ -707,7 +709,7 @@ func (st *tableState) layoutRows(ctx *Context, r0, r1 int, H float64, conts []El
 			cr := cellRes{g: g}
 			if content != nil {
 				w := st.cellSpanW(g) - g.insS - g.insE
-				h := Inf
+				h := inf
 				if finite(H) {
 					h = H - g.insT
 					if h < 0 {
@@ -822,13 +824,13 @@ func tablePiece(ctx *Context, c Constraint, st *tableState, next int, rowCont []
 			var hdr, ftr []rowBox
 			var hh, fh float64
 			if st.nh > 0 {
-				hdr, _, _, _ = st.layoutRows(ctx, 0, st.nh-1, Inf, nil, false)
+				hdr, _, _, _ = st.layoutRows(ctx, 0, st.nh-1, inf, nil, false)
 				for _, b := range hdr {
 					hh += b.h
 				}
 			}
 			if st.nf > 0 {
-				ftr, _, _, _ = st.layoutRows(ctx, st.nh+st.nb, st.nh+st.nb+st.nf-1, Inf, nil, false)
+				ftr, _, _, _ = st.layoutRows(ctx, st.nh+st.nb, st.nh+st.nb+st.nf-1, inf, nil, false)
 				for _, b := range ftr {
 					fh += b.h
 				}
@@ -886,7 +888,7 @@ func tablePiece(ctx *Context, c Constraint, st *tableState, next int, rowCont []
 			conts = rowCont
 		}
 		atTop := c.AtTop && !placedBody
-		boxes, _, _, _ := st.layoutRows(ctx, g0, g1, Inf, conts, atTop)
+		boxes, _, _, _ := st.layoutRows(ctx, g0, g1, inf, conts, atTop)
 		if ctx.Err() != nil {
 			return Result{Status: NoFit}
 		}
@@ -1032,10 +1034,10 @@ func (st *tableState) paint(cv Canvas, x, y0 float64, rows []int, ry, rh []float
 	for i, r := range rows {
 		gr := st.rows[r]
 		if gr.bg != nil {
-			cv.FillRect(Rect{X: x, Y: y0 + ry[i], W: st.tableW, H: rh[i]}, *gr.bg)
+			cv.FillRect(Frame{X: x, Y: y0 + ry[i], W: st.tableW, H: rh[i]}, *gr.bg)
 		}
 		if gr.bgGrad != nil {
-			cv.FillGradient(Rect{X: x, Y: y0 + ry[i], W: st.tableW, H: rh[i]}, 0, gr.bgGrad)
+			cv.FillGradient(Frame{X: x, Y: y0 + ry[i], W: st.tableW, H: rh[i]}, 0, gr.bgGrad)
 		}
 	}
 	for i, r := range rows {
@@ -1051,7 +1053,7 @@ func (st *tableState) paint(cv Canvas, x, y0 float64, rows []int, ry, rh []float
 			for k := i; k < len(rows) && rows[k] < g.row+g.rs; k++ {
 				h += rh[k]
 			}
-			cr := Rect{X: x + x0, Y: y0 + ry[i], W: st.cellSpanW(g), H: h}
+			cr := Frame{X: x + x0, Y: y0 + ry[i], W: st.cellSpanW(g), H: h}
 			if g.cell.Background != nil {
 				cv.FillRect(cr, *g.cell.Background)
 			}

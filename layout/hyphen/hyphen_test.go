@@ -185,8 +185,14 @@ func FuzzHyphen(f *testing.F) {
 		if len(bytesPts) != len(b) {
 			t.Fatalf("byte offsets %v for %v", bytesPts, b)
 		}
+		// Each byte of invalid UTF-8 counts as one letter (as range decodes it), so its offset is a break boundary
+		// even though it is not a RuneStart.
+		bounds := map[int]bool{}
+		for off := range word {
+			bounds[off] = true
+		}
 		for _, o := range bytesPts {
-			if o <= 0 || o >= len(word) || !utf8.RuneStart(word[o]) {
+			if o <= 0 || o >= len(word) || !bounds[o] {
 				t.Fatalf("bad byte offset %d in %q", o, word)
 			}
 		}

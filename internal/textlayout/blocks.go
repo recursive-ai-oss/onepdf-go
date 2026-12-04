@@ -67,11 +67,18 @@ func (c *layoutClass) cutAxis(r []int, minGap float64, key func(f *frag) (float6
 }
 
 func (c *layoutClass) lineCount(r []int) int {
-	seen := map[int]struct{}{}
-	for _, f := range r {
-		seen[c.frags[f].line] = struct{}{}
+	if c.lineMark == nil {
+		c.lineMark = make([]int32, len(c.lines))
 	}
-	return len(seen)
+	c.lineGen++
+	n := 0
+	for _, f := range r {
+		if l := c.frags[f].line; c.lineMark[l] != c.lineGen {
+			c.lineMark[l] = c.lineGen
+			n++
+		}
+	}
+	return n
 }
 
 // rtlDominates reports whether more right-to-left than left-to-right letters

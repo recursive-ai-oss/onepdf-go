@@ -79,6 +79,10 @@ type layoutClass struct {
 
 	sc *Scratch
 
+	// lineMark stamps the lines a region touches with lineGen, to count them.
+	lineMark []int32
+	lineGen  int32
+
 	// The last coverage sweep, see sweepCoverage.
 	sweepFor  *int
 	sweepLen  int
@@ -134,6 +138,23 @@ func hasRune(s string, set ...rune) bool {
 		}
 	}
 	return false
+}
+
+// splitByClass lists the glyph indices of each direction class.
+func splitByClass(cls []int8) (by [4][]int) {
+	var n [4]int
+	for _, k := range cls {
+		n[k]++
+	}
+	for k := range by {
+		if n[k] > 0 {
+			by[k] = make([]int, 0, n[k])
+		}
+	}
+	for i, k := range cls {
+		by[k] = append(by[k], i)
+	}
+	return by
 }
 
 // classify assigns each glyph a reading direction class (0 right, 1 up, 2
@@ -333,29 +354,34 @@ func (c *layoutClass) buildLines() {
 		}
 		return a - b
 	})
+	// Clusters are runs of the sorted order, so each is a slice of it, and
+	// sorting a cluster by x sorts that part of the order in place.
+	type span struct{ lo, hi int }
+	var spans []span
 	var cl []cluster
 	var sum, sizeSum float64
 	var cnt int
-	for _, ix := range order {
+	for pos, ix := range order {
 		it := &c.items[ix]
 		if len(cl) > 0 {
-			cur := &cl[len(cl)-1]
 			mean := sum / float64(cnt)
 			sz := sizeSum / float64(cnt)
 			if abs(it.base-mean) <= lineBaselineTol*math.Min(it.size, sz) {
-				cur.items = append(cur.items, ix)
+				spans[len(spans)-1].hi = pos + 1
 				sum += it.base
 				sizeSum += it.size
 				cnt++
 				continue
 			}
 		}
-		cl = append(cl, cluster{items: []int{ix}})
+		spans = append(spans, span{pos, pos + 1})
+		cl = append(cl, cluster{})
 		sum, sizeSum, cnt = it.base, it.size, 1
-		// Remember the aggregates once the cluster is closed (below).
 	}
 	// Aggregates per cluster.
 	for i := range cl {
+		sp := spans[i]
+		cl[i].items = order[sp.lo:sp.hi:sp.hi]
 		var s, z float64
 		for _, ix := range cl[i].items {
 			s += c.items[ix].base
@@ -402,22 +428,18 @@ func (c *layoutClass) buildLines() {
 			}
 		}
 	}
-	groups := map[int][]int{}
-	var reps []int
-	for i := range cl {
-		r := find(i)
-		if _, ok := groups[r]; !ok {
-			reps = append(reps, r)
+	// Only neighbouring clusters merge and the earlier one represents the
+	// group, so a group is a run of clusters, and its items a run of the order.
+	for first := 0; first < len(cl); {
+		last := first
+		for last+1 < len(cl) && find(last+1) == first {
+			last++
 		}
-		groups[r] = append(groups[r], i)
-	}
-	sort.Ints(reps)
-	for _, r := range reps {
-		var its []int
-		for _, ci := range groups[r] {
-			its = append(its, cl[ci].items...)
+		its := order[spans[first].lo:spans[last].hi:spans[last].hi]
+		if last > first {
+			c.sortByX(its)
 		}
-		c.sortByX(its)
+		first = last + 1
 		ln := lineT{items: its}
 		// Baseline: the larger glyphs decide.
 		maxSize := 0.0

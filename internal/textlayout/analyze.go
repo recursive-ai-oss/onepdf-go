@@ -161,10 +161,7 @@ func layoutGlyphs(gs []Glyph, idx []int, pageRTL bool, o *Options, sc *Scratch) 
 			stacked[i] = true
 		}
 	}
-	var byClass [4][]int
-	for i, k := range cls {
-		byClass[k] = append(byClass[k], i)
-	}
+	byClass := splitByClass(cls)
 	order := []int{0, 1, 2, 3}
 	sort.SliceStable(order, func(a, b int) bool { return len(byClass[order[a]]) > len(byClass[order[b]]) })
 	var vbs []visBlock

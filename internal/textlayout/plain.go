@@ -157,10 +157,7 @@ func layoutText(gs []Glyph, o *Options, sc *Scratch) string {
 	}
 	cls := classify(gs)
 	stacked := make([]bool, len(gs))
-	var byClass [4][]int
-	for i, k := range cls {
-		byClass[k] = append(byClass[k], i)
-	}
+	byClass := splitByClass(cls)
 	order := []int{0, 1, 2, 3}
 	sort.SliceStable(order, func(a, b int) bool { return len(byClass[order[a]]) > len(byClass[order[b]]) })
 	var parts []string

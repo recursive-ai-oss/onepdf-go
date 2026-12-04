@@ -18,6 +18,9 @@ type embeddedFont struct {
 	mu    sync.Mutex
 	emb   *FontEmbedder
 	dirty bool
+	codes []byte // two-byte code of every glyph, built on first use
+	// advances caches each glyph's /W advance in thousandths, -1 until asked.
+	advances []int32
 }
 
 func newEmbeddedFont(owner any, file *FontFile, opts []EmbedOption) (*embeddedFont, error) {
@@ -160,7 +163,15 @@ func (f *embeddedFont) encodeGlyph(gid int, text string) ([]byte, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	mapped := f.use(gid, text)
-	return []byte{byte(gid >> 8), byte(gid)}, mapped, nil
+	if f.codes == nil {
+		// Every glyph's two-byte code in one table, so showing glyphs allocates nothing.
+		n := f.file.GlyphCount()
+		f.codes = make([]byte, 2*n)
+		for g := 0; g < n; g++ {
+			f.codes[2*g], f.codes[2*g+1] = byte(g>>8), byte(g)
+		}
+	}
+	return f.codes[2*gid : 2*gid+2 : 2*gid+2], mapped, nil
 }
 
 // isSpace is false: word spacing applies to a single-byte code 32 only (ISO

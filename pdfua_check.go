@@ -12,12 +12,12 @@ const (
 	uaMaxPerKind  = 20
 )
 
-// uaChecker holds one run of CheckPDFUA.
+// uaChecker holds one run of the PDF/UA check.
 type uaChecker struct {
 	d    *Document
-	part PDFUAPart
+	part uaPart
 	ctx  context.Context
-	out  []UAViolation
+	out  []uaViolation
 	err  error
 
 	kinds map[string]int
@@ -37,13 +37,13 @@ type uaChecker struct {
 	hasNewPerms bool
 }
 
-func newUAChecker(d *Document, part PDFUAPart, ctx context.Context) *uaChecker {
+func newUAChecker(d *Document, part uaPart, ctx context.Context) *uaChecker {
 	return &uaChecker{d: d, part: part, ctx: ctx, kinds: map[string]int{}}
 }
 
 // cl picks the clause of the part being checked.
 func (c *uaChecker) cl(p1, p2 string) string {
-	if c.part == PDFUA2 {
+	if c.part == uaPart2 {
 		return p2
 	}
 	return p1
@@ -60,7 +60,7 @@ func (c *uaChecker) add(checkpoint, clause, msg string, obj, page int) {
 	if obj <= 0 {
 		obj = -1
 	}
-	c.out = append(c.out, UAViolation{Part: int(c.part), Checkpoint: checkpoint, Clause: clause, Message: msg, Object: obj, Page: page})
+	c.out = append(c.out, uaViolation{Part: int(c.part), Checkpoint: checkpoint, Clause: clause, Message: msg, Object: obj, Page: page})
 }
 
 // addAt records a finding about an element.
@@ -88,7 +88,7 @@ func (c *uaChecker) run() {
 	c.checkSecurity()
 	c.checkStructure()
 	c.checkPages()
-	if c.part == PDFUA2 {
+	if c.part == uaPart2 {
 		c.checkPart2(cat)
 	}
 }
@@ -147,7 +147,7 @@ func (c *uaChecker) readTree() {
 // checkDocument covers the catalog, the metadata and the viewer preferences.
 func (c *uaChecker) checkDocument(cat *Dict) {
 	d := c.d
-	p2 := c.part == PDFUA2
+	p2 := c.part == uaPart2
 	// ISO 14289-1 7.1 and ISO 14289-2 6.2: /MarkInfo << /Marked true >>, /Suspects not true.
 	mi := cat.Dict("MarkInfo")
 	if !mi.BoolOr("Marked", false) {
@@ -235,7 +235,7 @@ func (c *uaChecker) checkOptionalContent(cat *Dict) {
 		if s, _ := textOf(cfg.Get("Name")); strings.TrimSpace(s) == "" {
 			c.add("20", clause, "the optional content configuration "+label+" has no /Name", cfg.Ref().Number, -1)
 		}
-		if c.part == PDFUA1 && cfg.Has("AS") {
+		if c.part == uaPart1 && cfg.Has("AS") {
 			c.add("20", clause, "the optional content configuration "+label+" has an /AS entry", cfg.Ref().Number, -1)
 		}
 	}
@@ -252,7 +252,7 @@ func (c *uaChecker) checkOptionalContent(cat *Dict) {
 // accessibility-extraction permission (ISO 14289-1 7.16). PDF 2.0 deprecates the permission, so part 2
 // does not ask for it.
 func (c *uaChecker) checkSecurity() {
-	if c.part == PDFUA2 {
+	if c.part == uaPart2 {
 		return
 	}
 	if c.hasNewPerms {

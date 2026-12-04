@@ -44,10 +44,12 @@ type saveConfig struct {
 	id          []byte
 	encAction   encAction
 	encSettings encryptSettings
-	// ua is set by WithPDFUA; capVersion lowers the header of a conformance save (ISO 14289-1 6.1).
+	// ua is set by pdfua.WithPDFUA; capVersion lowers the header of a conformance save (ISO 14289-1 6.1).
 	ua         *uaConfig
+	uaErr      func([]uaViolation) error // builds the error of a refused PDF/UA save
 	capVersion string
-	pdfa       *pdfaConfig // set by WithPDFA; combines with ua in one conformance save
+	pdfa       *pdfaConfig // set by pdfa.WithPDFA; combines with ua in one conformance save
+	pdfaErr    func([]pdfaViolation) error
 }
 
 // WithXRefFormat sets the cross-reference format. The default is XRefAuto.
@@ -133,6 +135,29 @@ func (o *saveOut) Write(p []byte) (int, error) {
 	n, err := o.w.Write(p)
 	o.n += int64(n)
 	o.h.Write(p[:n])
+	if err != nil {
+		o.err = err
+	}
+	return n, err
+}
+
+// copySource writes the document's original bytes through, in memory when the source is a slice and
+// in chunks otherwise. They are not hashed: an incremental save derives the identifier from the update
+// alone, so hashing the file being extended was wasted work (a SHA-256 over every byte of it).
+func (o *saveOut) copySource(d *Document) (int64, error) {
+	if o.err != nil {
+		return 0, o.err
+	}
+	if m, ok := d.src.(*memSource); ok {
+		n, err := o.w.Write(m.data)
+		o.n += int64(n)
+		if err != nil {
+			o.err = err
+		}
+		return int64(n), err
+	}
+	n, err := io.Copy(o.w, d.Source())
+	o.n += n
 	if err != nil {
 		o.err = err
 	}

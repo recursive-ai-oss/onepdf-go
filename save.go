@@ -142,6 +142,29 @@ func (o *saveOut) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// copySource writes the document's original bytes through, in memory when the source is a slice and
+// in chunks otherwise. They are not hashed: an incremental save derives the identifier from the update
+// alone, so hashing the file being extended was wasted work (a SHA-256 over every byte of it).
+func (o *saveOut) copySource(d *Document) (int64, error) {
+	if o.err != nil {
+		return 0, o.err
+	}
+	if m, ok := d.src.(*memSource); ok {
+		n, err := o.w.Write(m.data)
+		o.n += int64(n)
+		if err != nil {
+			o.err = err
+		}
+		return int64(n), err
+	}
+	n, err := io.Copy(o.w, d.Source())
+	o.n += n
+	if err != nil {
+		o.err = err
+	}
+	return n, err
+}
+
 func (o *saveOut) finish() error {
 	if o.err != nil {
 		return o.err

@@ -17,7 +17,7 @@ func touchModel(d *Document) {
 	d.Scripts()
 	d.OptionalContentGroups()
 	d.ViewerPreferences()
-	d.Structure()
+	d.structure()
 	for range d.Attachments() {
 	}
 	if f := d.Form(); f != nil {

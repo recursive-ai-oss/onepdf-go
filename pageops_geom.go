@@ -143,7 +143,12 @@ func (p *Page) SetRotate(degrees int) error {
 	if !ok {
 		return argErr("rotation %d is not a multiple of 90", degrees)
 	}
-	if err := p.dict.Set("Rotate", Int(deg)); err != nil {
+	d := p.doc
+	// /Rotate plays no part in deciding what is a page, so the flattened tree stays as it is and only
+	// this page's cached values are refreshed. Rebuilding the tree after every page of a loop that
+	// rotates them all made that loop quadratic.
+	err := d.pageopsHold(func() error { return p.dict.Set("Rotate", Int(deg)) })
+	if err != nil {
 		return err
 	}
 	p.pageopsRefresh()
@@ -156,11 +161,13 @@ func (p *Page) ClearRotate() error {
 	if err := p.pageopsEditable(); err != nil {
 		return err
 	}
-	if pageopsAncestorHas(p.dict, "Rotate") {
-		if err := p.dict.Set("Rotate", Int(0)); err != nil {
-			return err
+	err := p.doc.pageopsHold(func() error {
+		if pageopsAncestorHas(p.dict, "Rotate") {
+			return p.dict.Set("Rotate", Int(0))
 		}
-	} else if err := p.dict.Delete("Rotate"); err != nil {
+		return p.dict.Delete("Rotate")
+	})
+	if err != nil {
 		return err
 	}
 	p.pageopsRefresh()

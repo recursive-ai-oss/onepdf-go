@@ -7,7 +7,9 @@
 package deflate
 
 import (
+	"encoding/binary"
 	"hash/adler32"
+	"math/bits"
 	"sort"
 	"sync"
 )
@@ -175,6 +177,23 @@ func hash3(b []byte) uint32 {
 	return ((uint32(b[0])<<16 | uint32(b[1])<<8 | uint32(b[2])) * 0x9E3779B1) >> (32 - hashBits)
 }
 
+// matchLen is how many bytes from src[c:] and src[i:] agree, up to limit; it
+// compares eight bytes at a time.
+func matchLen(src []byte, c, i, limit int) int {
+	l := 0
+	for l+8 <= limit {
+		x := binary.LittleEndian.Uint64(src[c+l:]) ^ binary.LittleEndian.Uint64(src[i+l:])
+		if x != 0 {
+			return l + bits.TrailingZeros64(x)>>3
+		}
+		l += 8
+	}
+	for l < limit && src[c+l] == src[i+l] {
+		l++
+	}
+	return l
+}
+
 func (e *encoder) run() {
 	src := e.src
 	n := len(src)
@@ -216,10 +235,7 @@ func (e *encoder) run() {
 				break
 			}
 			if src[c+best] == src[i+best] {
-				l := 0
-				for l < limit && src[c+l] == src[i+l] {
-					l++
-				}
+				l := matchLen(src, c, i, limit)
 				if l > best {
 					best, dist = l, d
 					if l >= goodEnough || l == limit {

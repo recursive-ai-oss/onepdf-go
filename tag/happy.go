@@ -1,9 +1,12 @@
-package onepdf
+package tag
 
 import (
 	"context"
-	"recursiveai.org/go/onepdf/internal/pagetext"
 	"unicode"
+
+	"recursiveai.org/go/onepdf"
+	"recursiveai.org/go/onepdf/device"
+	"recursiveai.org/go/onepdf/text"
 )
 
 // The happy path: the caller names what each block is, and the structure is built the
@@ -65,19 +68,19 @@ func BlockFigure(alt string) BlockRole { return BlockRole{kind: blockFigure, alt
 // BlockArtifact is decoration. It is also what the zero BlockRole means.
 func BlockArtifact() BlockRole { return BlockRole{} }
 
-// TagBlockInfo is a block as the role function sees it.
-type TagBlockInfo struct {
+// BlockInfo is a block as the role function sees it.
+type BlockInfo struct {
 	// Page is the extraction of the block's page, PageIndex its index.
-	Page       *pageTextData
+	Page       *text.PageText
 	PageIndex  int
 	BlockIndex int
 	// Block is the block itself.
-	Block *textBlock
+	Block *text.Block
 }
 
 type tagFigure struct {
 	page int
-	rect Rect
+	rect device.Rect
 	alt  string
 }
 
@@ -90,15 +93,15 @@ type tagCfg struct {
 	keepHF          bool
 	headerRows      int
 	headerCols      int
-	rowScope        TagScope
-	colScope        TagScope
+	rowScope        Scope
+	colScope        Scope
 	figures         []tagFigure
 	isLabel         func(string) bool
-	customize       func(*TagElement, *TagBlockInfo)
+	customize       func(*Element, *BlockInfo)
 }
 
-// TagOption changes what Tag and PlanTags build.
-type TagOption interface {
+// Option changes what Tag and PlanTags build.
+type Option interface {
 	applyTag(*tagCfg)
 }
 
@@ -106,70 +109,70 @@ type tagOpt func(*tagCfg)
 
 func (f tagOpt) applyTag(c *tagCfg) { f(c) }
 
-// WithTagTitle sets the document title written to the information dictionary.
-func WithTagTitle(s string) TagOption { return tagOpt(func(c *tagCfg) { c.title = s }) }
+// WithTitle sets the document title written to the information dictionary.
+func WithTitle(s string) Option { return tagOpt(func(c *tagCfg) { c.title = s }) }
 
-// WithTagLanguage sets the document language written to the catalog.
-func WithTagLanguage(s string) TagOption { return tagOpt(func(c *tagCfg) { c.language = s }) }
+// WithLanguage sets the document language written to the catalog.
+func WithLanguage(s string) Option { return tagOpt(func(c *tagCfg) { c.language = s }) }
 
-// WithTagSplitListBlocks sets whether a block of several list items is cut into items at
+// WithSplitListBlocks sets whether a block of several list items is cut into items at
 // each line that starts with a label word (default true). Off, a block is one item.
-func WithTagSplitListBlocks(on bool) TagOption { return tagOpt(func(c *tagCfg) { c.splitBlocks = on }) }
+func WithSplitListBlocks(on bool) Option { return tagOpt(func(c *tagCfg) { c.splitBlocks = on }) }
 
-// WithTagSplitListLabels sets whether the first word of a list item becomes its Lbl when
+// WithSplitListLabels sets whether the first word of a list item becomes its Lbl when
 // it is a label (default true). Off, the label stays in the LBody.
-func WithTagSplitListLabels(on bool) TagOption { return tagOpt(func(c *tagCfg) { c.splitLabels = on }) }
+func WithSplitListLabels(on bool) Option { return tagOpt(func(c *tagCfg) { c.splitLabels = on }) }
 
-// WithTagLinks sets whether link annotations get Link elements (default true).
-func WithTagLinks(on bool) TagOption { return tagOpt(func(c *tagCfg) { c.links = on }) }
+// WithLinks sets whether link annotations get Link elements (default true).
+func WithLinks(on bool) Option { return tagOpt(func(c *tagCfg) { c.links = on }) }
 
-// WithTagAnnotations sets whether annotations other than links and widgets get Annot
+// WithAnnotations sets whether annotations other than links and widgets get Annot
 // elements (default true).
-func WithTagAnnotations(on bool) TagOption { return tagOpt(func(c *tagCfg) { c.annots = on }) }
+func WithAnnotations(on bool) Option { return tagOpt(func(c *tagCfg) { c.annots = on }) }
 
-// WithTagKeepHeadersAndFooters keeps running headers and footers as content, asking the
+// WithKeepHeadersAndFooters keeps running headers and footers as content, asking the
 // role function about them (default false: they become pagination artifacts).
-func WithTagKeepHeadersAndFooters() TagOption {
+func WithKeepHeadersAndFooters() Option {
 	return tagOpt(func(c *tagCfg) { c.keepHF = true })
 }
 
-// WithTagTableHeaderRows sets how many leading rows of a table are header cells (default 1).
-func WithTagTableHeaderRows(n int) TagOption { return tagOpt(func(c *tagCfg) { c.headerRows = n }) }
+// WithTableHeaderRows sets how many leading rows of a table are header cells (default 1).
+func WithTableHeaderRows(n int) Option { return tagOpt(func(c *tagCfg) { c.headerRows = n }) }
 
-// WithTagTableHeaderColumns sets how many leading cells of every row are header cells (default 0).
-func WithTagTableHeaderColumns(n int) TagOption { return tagOpt(func(c *tagCfg) { c.headerCols = n }) }
+// WithTableHeaderColumns sets how many leading cells of every row are header cells (default 0).
+func WithTableHeaderColumns(n int) Option { return tagOpt(func(c *tagCfg) { c.headerCols = n }) }
 
-// WithTagHeaderRowScope sets the scope of header row cells (default TagScopeColumn).
-func WithTagHeaderRowScope(s TagScope) TagOption { return tagOpt(func(c *tagCfg) { c.rowScope = s }) }
+// WithHeaderRowScope sets the scope of header row cells (default ScopeColumn).
+func WithHeaderRowScope(s Scope) Option { return tagOpt(func(c *tagCfg) { c.rowScope = s }) }
 
-// WithTagHeaderColumnScope sets the scope of header column cells (default TagScopeRow).
-func WithTagHeaderColumnScope(s TagScope) TagOption {
+// WithHeaderColumnScope sets the scope of header column cells (default ScopeRow).
+func WithHeaderColumnScope(s Scope) Option {
 	return tagOpt(func(c *tagCfg) { c.colScope = s })
 }
 
-// WithTagFigure adds a Figure of the images and paths inside area on the page, with the
+// WithFigure adds a Figure of the images and paths inside area on the page, with the
 // alternate text, placed before the first block of its page that lies lower.
-func WithTagFigure(page int, area Rect, alt string) TagOption {
+func WithFigure(page int, area device.Rect, alt string) Option {
 	return tagOpt(func(c *tagCfg) { c.figures = append(c.figures, tagFigure{page, area, alt}) })
 }
 
-// WithTagListLabel replaces the test for a list label word (default: a bullet, a number
+// WithListLabel replaces the test for a list label word (default: a bullet, a number
 // such as "1." or "(2)", a letter such as "a)", a Roman numeral such as "iv.").
-func WithTagListLabel(f func(word string) bool) TagOption {
+func WithListLabel(f func(word string) bool) Option {
 	return tagOpt(func(c *tagCfg) { c.isLabel = f })
 }
 
-// WithTagCustomize sets a function called for every element the happy path creates
+// WithCustomize sets a function called for every element the happy path creates
 // (including L, LI, Lbl, LBody, TR, TH, TD and Link), with the block it came from and
 // before the element gets children. Use it to set Alt, Lang, ActualText, Scope, RowSpan
 // or ColSpan. The block is nil for an Annot element; elements made for figures do not
 // go through it.
-func WithTagCustomize(f func(e *TagElement, b *TagBlockInfo)) TagOption {
+func WithCustomize(f func(e *Element, b *BlockInfo)) Option {
 	return tagOpt(func(c *tagCfg) { c.customize = f })
 }
 
-func newTagCfg(opts []TagOption) *tagCfg {
-	c := &tagCfg{splitBlocks: true, splitLabels: true, links: true, annots: true, headerRows: 1, rowScope: TagScopeColumn, colScope: TagScopeRow}
+func newTagCfg(opts []Option) *tagCfg {
+	c := &tagCfg{splitBlocks: true, splitLabels: true, links: true, annots: true, headerRows: 1, rowScope: ScopeColumn, colScope: ScopeRow}
 	for _, o := range opts {
 		if o != nil {
 			o.applyTag(c)
@@ -237,19 +240,19 @@ func tagLabelRoman(b []rune) bool {
 	return lower || upper
 }
 
-// Tag plans and applies tagging for the extraction pages: PlanTags followed by ApplyTags.
+// Tag plans and applies tagging for the extraction pages: PlanBlocks followed by Apply.
 // The result's Warnings begin with the plan's.
-func (d *Document) Tag(pages []*pageTextData, role func(TagBlockInfo) BlockRole, opts ...TagOption) (*TagResult, error) {
-	return d.TagContext(context.Background(), pages, role, opts...)
+func Tag(doc *onepdf.Document, pages []*text.PageText, role func(BlockInfo) BlockRole, opts ...Option) (*Result, error) {
+	return TagContext(context.Background(), doc, pages, role, opts...)
 }
 
 // TagContext is Tag with cancellation.
-func (d *Document) TagContext(ctx context.Context, pages []*pageTextData, role func(TagBlockInfo) BlockRole, opts ...TagOption) (*TagResult, error) {
-	plan, err := d.PlanTagsContext(ctx, pages, role, opts...)
+func TagContext(ctx context.Context, doc *onepdf.Document, pages []*text.PageText, role func(BlockInfo) BlockRole, opts ...Option) (*Result, error) {
+	plan, err := PlanBlocksContext(ctx, doc, pages, role, opts...)
 	if err != nil {
 		return nil, err
 	}
-	return d.ApplyTagsContext(ctx, plan)
+	return ApplyContext(ctx, doc, plan)
 }
 
 // tagLinkSpan is the words of one line a link covers.
@@ -258,7 +261,7 @@ type tagLinkSpan struct {
 }
 
 type tagLink struct {
-	annot *Annotation
+	annot *onepdf.Annotation
 	block int
 	spans []tagLinkSpan
 	made  bool
@@ -266,12 +269,12 @@ type tagLink struct {
 
 // tagPager is the state of the happy path while it walks the pages.
 type tagPager struct {
-	d       *Document
-	plan    *TagPlan
+	d       *onepdf.Document
+	plan    *Plan
 	cfg     *tagCfg
-	role    func(TagBlockInfo) BlockRole
-	curList *TagElement
-	table   *TagElement
+	role    func(BlockInfo) BlockRole
+	curList *Element
+	table   *Element
 	rows    int // rows the current table has
 	links   map[int][]*tagLink
 }
@@ -280,20 +283,20 @@ type tagPager struct {
 // the document. It asks the function about every block that is not a running header or
 // footer (unless they are kept), in page order. Add to the plan or change it with the
 // plan API before applying it. The pages must come from d with their glyphs kept.
-func (d *Document) PlanTags(pages []*pageTextData, role func(TagBlockInfo) BlockRole, opts ...TagOption) (*TagPlan, error) {
-	return d.PlanTagsContext(context.Background(), pages, role, opts...)
+func PlanBlocks(doc *onepdf.Document, pages []*text.PageText, role func(BlockInfo) BlockRole, opts ...Option) (*Plan, error) {
+	return PlanBlocksContext(context.Background(), doc, pages, role, opts...)
 }
 
 // PlanTagsContext is PlanTags that stops when ctx is done, between pages, and
 // returns ctx's error and no plan.
-func (d *Document) PlanTagsContext(ctx context.Context, pages []*pageTextData, role func(TagBlockInfo) BlockRole, opts ...TagOption) (*TagPlan, error) {
+func PlanBlocksContext(ctx context.Context, doc *onepdf.Document, pages []*text.PageText, role func(BlockInfo) BlockRole, opts ...Option) (*Plan, error) {
 	cfg := newTagCfg(opts)
 	if role == nil {
 		return nil, argErr("a role function is required")
 	}
-	plan := d.NewTagPlan()
+	plan := NewPlan(doc)
 	plan.Title, plan.Language = cfg.title, cfg.language
-	pg := &tagPager{d: d, plan: plan, cfg: cfg, role: role, links: map[int][]*tagLink{}}
+	pg := &tagPager{d: doc, plan: plan, cfg: cfg, role: role, links: map[int][]*tagLink{}}
 	for _, pt := range pages {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -305,14 +308,14 @@ func (d *Document) PlanTagsContext(ctx context.Context, pages []*pageTextData, r
 	return plan, nil
 }
 
-func (pg *tagPager) hook(e *TagElement, b *TagBlockInfo) {
+func (pg *tagPager) custom(e *Element, b *BlockInfo) {
 	if pg.cfg.customize != nil {
 		pg.cfg.customize(e, b)
 	}
 }
 
-func (pg *tagPager) add(parent *TagElement, role TagRole, b *TagBlockInfo, content ...TagContent) (*TagElement, error) {
-	var e *TagElement
+func (pg *tagPager) add(parent *Element, role Role, b *BlockInfo, content ...Content) (*Element, error) {
+	var e *Element
 	var err error
 	if parent == nil {
 		e, err = pg.plan.Add(role, content...)
@@ -322,11 +325,11 @@ func (pg *tagPager) add(parent *TagElement, role TagRole, b *TagBlockInfo, conte
 	if err != nil {
 		return nil, err
 	}
-	pg.hook(e, b)
+	pg.custom(e, b)
 	return e, nil
 }
 
-func (pg *tagPager) page(pt *pageTextData) error {
+func (pg *tagPager) page(pt *text.PageText) error {
 	if pt == nil {
 		return argErr("a nil page text")
 	}
@@ -337,7 +340,7 @@ func (pg *tagPager) page(pt *pageTextData) error {
 		}
 	}
 	emitFig := func(f tagFigure) error {
-		e, err := pg.plan.Add(TagFigure, TagGraphics(pt.Index, f.rect))
+		e, err := pg.plan.Add(Figure, Graphics(pt.Index, f.rect))
 		if err != nil {
 			return err
 		}
@@ -355,13 +358,13 @@ func (pg *tagPager) page(pt *pageTextData) error {
 			}
 			figs = figs[1:]
 		}
-		tb := &TagBlockInfo{Page: pt, PageIndex: pt.Index, BlockIndex: bi, Block: blk}
-		if !pg.cfg.keepHF && (blk.Role == pagetext.Header || blk.Role == pagetext.Footer) {
-			kind := TagArtifactHeader
-			if blk.Role == pagetext.Footer {
-				kind = TagArtifactFooter
+		tb := &BlockInfo{Page: pt, PageIndex: pt.Index, BlockIndex: bi, Block: blk}
+		if !pg.cfg.keepHF && (blk.Role == text.Header || blk.Role == text.Footer) {
+			kind := ArtifactHeader
+			if blk.Role == text.Footer {
+				kind = ArtifactFooter
 			}
-			if err := pg.plan.Artifact(TagBlock(pt, bi), kind); err != nil {
+			if err := pg.plan.Artifact(Block(pt, bi), kind); err != nil {
 				return err
 			}
 			pg.noteLinksOver(pt, bi, "a running header or footer")

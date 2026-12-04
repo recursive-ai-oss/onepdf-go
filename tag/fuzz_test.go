@@ -1,10 +1,11 @@
-package onepdf_test
+package tag_test
 
 import (
 	"bytes"
 	"testing"
 
 	"recursiveai.org/go/onepdf"
+	"recursiveai.org/go/onepdf/tag"
 	"recursiveai.org/go/onepdf/text"
 )
 
@@ -18,7 +19,7 @@ func FuzzTag(f *testing.F) {
 		if len(content) > 4096 {
 			return
 		}
-		data := drawingPDF(content, "/Resources <</Font <</F1 5 0 R>>>>", tagFont)
+		data := pdfWith(content, "/Resources <</Font <</F1 5 0 R>>>>", tagFont)
 		var outs [2][]byte
 		for i := range outs {
 			doc, err := onepdf.OpenBytes(data, onepdf.WithEditing())
@@ -29,18 +30,18 @@ func FuzzTag(f *testing.F) {
 			if err != nil {
 				return
 			}
-			role := func(b onepdf.TagBlockInfo) onepdf.BlockRole {
+			role := func(b tag.BlockInfo) tag.BlockRole {
 				switch (int(sel) + b.BlockIndex) % 4 {
 				case 0:
-					return onepdf.BlockHeading(1 + int(sel)%6)
+					return tag.BlockHeading(1 + int(sel)%6)
 				case 1:
-					return onepdf.BlockListItem()
+					return tag.BlockListItem()
 				case 2:
-					return onepdf.BlockArtifact()
+					return tag.BlockArtifact()
 				}
-				return onepdf.BlockParagraph()
+				return tag.BlockParagraph()
 			}
-			if _, err := doc.Tag(pages, role); err != nil {
+			if _, err := tag.Tag(doc, pages, role); err != nil {
 				return
 			}
 			var out bytes.Buffer

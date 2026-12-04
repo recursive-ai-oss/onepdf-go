@@ -459,13 +459,44 @@ func strokeBounds(p *device.Path, st *device.State) device.Rect {
 func textBounds(run *device.GlyphRun, st *device.State) device.Rect {
 	out := device.EmptyRect
 	fallback := device.Rect{X0: -1, Y0: -1, X1: 2, Y1: 2}
-	for i := range run.Glyphs {
-		m := run.GlyphMatrix(i, st.CTM)
-		box := fallback
-		if o := run.Glyphs[i].Outline; o != nil && !o.Empty() {
-			box = o.Bounds()
+	if len(run.Glyphs) > 0 {
+		// Every glyph of a run shares the matrix's linear part; only the
+		// translation differs. Compute the shared part once and the two
+		// translation terms per glyph, in the order [device.GlyphRun.GlyphMatrix]
+		// uses, so the boxes are bit for bit the same.
+		m0 := run.GlyphMatrix(0, st.CTM)
+		r, c := run.Matrix, st.CTM
+		// The fallback box is the same for glyphs without an outline, so its
+		// corners, less the translation, are too.
+		var fx, fy [4]float64
+		for k, p := range [4][2]float64{{fallback.X0, fallback.Y0}, {fallback.X1, fallback.Y0}, {fallback.X1, fallback.Y1}, {fallback.X0, fallback.Y1}} {
+			fx[k] = float64(m0.A*p[0]) + float64(m0.C*p[1])
+			fy[k] = float64(m0.B*p[0]) + float64(m0.D*p[1])
 		}
-		out = out.Union(box.Transform(m))
+		for i := range run.Glyphs {
+			g := &run.Glyphs[i]
+			f0 := g.Y + run.Rise
+			e1 := float64(g.X*r.A) + float64(f0*r.C) + r.E
+			f1 := float64(g.X*r.B) + float64(f0*r.D) + r.F
+			m := m0
+			m.E = float64(e1*c.A) + float64(f1*c.C) + c.E
+			m.F = float64(e1*c.B) + float64(f1*c.D) + c.F
+			var box device.Rect
+			if o := g.Outline; o != nil && !o.Empty() {
+				box = o.Bounds().Transform(m)
+			} else {
+				box = device.Rect{
+					X0: math.Min(math.Min(fx[0]+m.E, fx[1]+m.E), math.Min(fx[2]+m.E, fx[3]+m.E)),
+					Y0: math.Min(math.Min(fy[0]+m.F, fy[1]+m.F), math.Min(fy[2]+m.F, fy[3]+m.F)),
+					X1: math.Max(math.Max(fx[0]+m.E, fx[1]+m.E), math.Max(fx[2]+m.E, fx[3]+m.E)),
+					Y1: math.Max(math.Max(fy[0]+m.F, fy[1]+m.F), math.Max(fy[2]+m.F, fy[3]+m.F)),
+				}
+				if !box.IsFinite() {
+					box = device.InfiniteRect
+				}
+			}
+			out = out.Union(box)
+		}
 	}
 	if out.Empty() {
 		return device.InfiniteRect

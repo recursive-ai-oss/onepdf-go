@@ -86,7 +86,7 @@ func TestExportedEnumsHaveString(t *testing.T) {
 func TestContextTwins(t *testing.T) {
 	want := []string{
 		"Document.Save", "Document.SaveIncremental", "Document.SaveFile", "Document.Flatten", "Document.ImportPages",
-		"Document.Redact", "Document.ApplyRedactAnnotations", "Document.Tag", "Document.ApplyTags", "Document.PlanTags",
+		"Document.Tag", "Document.ApplyTags", "Document.PlanTags",
 		"Document.RemoveTags", "Document.CheckPDFA", "Document.PreparePDFA", "Document.CheckPDFUA", "Document.PreparePDFUA",
 		"Document.ConvertToPDFA", "Document.ConvertToPDFAFile", "Document.EmbedSubstituteFonts",
 		"Document.MatchEmbeddedFontWidths", "Document.FindNotdefText", "Document.RemoveNotdefText",

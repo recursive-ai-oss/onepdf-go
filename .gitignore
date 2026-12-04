@@ -13,9 +13,11 @@
 !/device/
 !/layout/
 !/go.sum
+!/redact/
 !/sign/
 !/text/
 !/tools/
 !/THIRD-PARTY-NOTICES.md
 !/.github/
 !/fonts/
+!/bench/

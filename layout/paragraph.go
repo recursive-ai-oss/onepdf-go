@@ -205,6 +205,7 @@ type Shaped struct {
 	glyphs   []glyphRec
 	opps     []opp
 	hls      []hardLine
+	endBuf   [1]int
 	hlBuf    [1]hardLine // the usual single hard line, with no allocation of its own
 	cum      []float64   // prefix advance sums, one per item boundary of a hard line (indexed i - hardline offset)
 	trim     []int32     // for each item boundary, the index after dropping trailing hanging items
@@ -296,6 +297,16 @@ func normalise(spans []Span) (text []byte, ends []int, shy []int) {
 	return text, ends, shy
 }
 
+// isPlainText reports whether normalise would return s unchanged: printable ASCII only, no tab or line end.
+func isPlainText(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c < 0x20 || c >= 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
 // isPlainASCII reports whether s holds only printable ASCII and tab: no
 // character that can be right-to-left or direct the bidirectional algorithm.
 func isPlainASCII(s string) bool {
@@ -359,11 +370,24 @@ func (e *Engine) Shape(p *Paragraph) (*Shaped, error) {
 			}
 		}
 	}
-	textB, ends, shy := normalise(p.Spans)
-	if utf8.RuneCount(textB) > MaxParagraphChars {
-		return nil, fmt.Errorf("%w: paragraph of more than %d characters", ErrLimit, MaxParagraphChars)
+	sp := &Shaped{p: p, align: p.Align, dir: p.Direction, indent: p.FirstLineIndent, jls: p.JustifyWithLetterSpacing}
+	var shy []int
+	if len(p.Spans) == 1 && p.Spans[0].Inline == nil && isPlainText(p.Spans[0].Text) {
+		// The usual cell or label: nothing for normalise to change, so the text is used as it is.
+		sp.text = p.Spans[0].Text
+		sp.endBuf[0] = len(sp.text)
+		sp.spanEnds = sp.endBuf[:1]
+		if len(sp.text) > MaxParagraphChars {
+			return nil, fmt.Errorf("%w: paragraph of more than %d characters", ErrLimit, MaxParagraphChars)
+		}
+	} else {
+		var textB []byte
+		textB, sp.spanEnds, shy = normalise(p.Spans)
+		if utf8.RuneCount(textB) > MaxParagraphChars {
+			return nil, fmt.Errorf("%w: paragraph of more than %d characters", ErrLimit, MaxParagraphChars)
+		}
+		sp.text = string(textB)
 	}
-	sp := &Shaped{p: p, text: string(textB), spanEnds: ends, align: p.Align, dir: p.Direction, indent: p.FirstLineIndent, jls: p.JustifyWithLetterSpacing}
 	sp.Notes = notes
 	base := e.Defaults.merge(&p.Style)
 	// Items are words, spaces and the like: about one in four characters is a good first guess.

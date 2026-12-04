@@ -106,6 +106,10 @@ type gridRow struct {
 
 type tableState struct {
 	t      *Table
+	gSlab  []gcell
+	pSlab  []*gcell
+	cSlab  []cellNode
+	nSlab  []*Node
 	w      float64 // width the state was built for
 	ncols  int
 	widths []float64
@@ -258,8 +262,15 @@ func (t *Table) build(ctx *Context) (*tableState, error) {
 				}
 			}
 			rs = min(rs, secEnd(r)-r)
-			g := &gcell{cell: cell, row: r, col: col, cs: cs, rs: rs, sec: gr.sec}
+			if len(st.gSlab) == cap(st.gSlab) {
+				st.gSlab = make([]gcell, 0, 256)
+			}
+			st.gSlab = append(st.gSlab, gcell{cell: cell, row: r, col: col, cs: cs, rs: rs, sec: gr.sec})
+			g := &st.gSlab[len(st.gSlab)-1]
 			st.cells = append(st.cells, g)
+			if gr.cells == nil {
+				gr.cells = st.ptrs(&st.pSlab, len(row.Cells))
+			}
 			gr.cells = append(gr.cells, g)
 			idx := int32(len(st.cells))
 			for dr := 0; dr < rs; dr++ {
@@ -682,6 +693,32 @@ type cellRes struct {
 	need float64
 }
 
+// ptrs hands out an empty slice with room for n pointers from a slab, so a row's cells cost one allocation per many rows.
+func (st *tableState) ptrs(slab *[]*gcell, n int) []*gcell {
+	if n > 64 {
+		return make([]*gcell, 0, n)
+	}
+	if cap(*slab)-len(*slab) < n {
+		*slab = make([]*gcell, 0, 1024)
+	}
+	l := len(*slab)
+	*slab = (*slab)[:l+n]
+	return (*slab)[l : l : l+n]
+}
+
+// nodePtrs is ptrs for child lists.
+func (st *tableState) nodePtrs(n int) []*Node {
+	if n > 64 {
+		return make([]*Node, 0, n)
+	}
+	if cap(st.nSlab)-len(st.nSlab) < n {
+		st.nSlab = make([]*Node, 0, 1024)
+	}
+	l := len(st.nSlab)
+	st.nSlab = st.nSlab[:l+n]
+	return st.nSlab[l : l : l+n]
+}
+
 // cellNode is a cell's node with room for its one child, so that both are one allocation.
 type cellNode struct {
 	Node
@@ -694,7 +731,11 @@ type cellNode struct {
 func (st *tableState) layoutRows(ctx *Context, r0, r1 int, H float64, conts []Element, atTop bool) (boxes []rowBox, partial bool, nextConts []Element, anyFit bool) {
 	n := r1 - r0 + 1
 	heights := make([]float64, n)
-	var res []cellRes
+	nres := 0
+	for r := r0; r <= r1; r++ {
+		nres += len(st.rows[r].cells)
+	}
+	res := make([]cellRes, 0, nres)
 	anyFit = false
 	noFit := false
 	for r := r0; r <= r1; r++ {
@@ -771,7 +812,8 @@ func (st *tableState) layoutRows(ctx *Context, r0, r1 int, H float64, conts []El
 	boxes = make([]rowBox, n)
 	for i := range boxes {
 		gr := st.rows[r0+i]
-		boxes[i] = rowBox{row: r0 + i, h: heights[i], node: &Node{H: heights[i], W: st.tableW, Tag: gr.tr, Name: "Row"}}
+		boxes[i] = rowBox{row: r0 + i, h: heights[i], node: ctx.allocNode(Node{H: heights[i], W: st.tableW, Tag: gr.tr, Name: "Row"})}
+		boxes[i].node.Children = st.nodePtrs(len(gr.cells))
 	}
 	if partial {
 		nextConts = make([]Element, len(st.rows[r0].cells))
@@ -807,7 +849,11 @@ func (st *tableState) layoutRows(ctx *Context, r0, r1 int, H float64, conts []El
 		if st.rtl {
 			start = g.insE
 		}
-		cc := &cellNode{}
+		if len(st.cSlab) == cap(st.cSlab) {
+			st.cSlab = make([]cellNode, 0, 64)
+		}
+		st.cSlab = append(st.cSlab, cellNode{})
+		cc := &st.cSlab[len(st.cSlab)-1]
 		cc.kid[0] = cr.r.Node
 		cc.Node = Node{X: x0 + start, Y: dy, W: cr.r.W, H: cr.r.H, Tag: g.tag, Children: cc.kid[:], Name: "Cell"}
 		cn := &cc.Node

@@ -44,6 +44,8 @@ type ParagraphLayout struct {
 	// Width is the box width the lines were broken for and Height the sum of
 	// the line heights.
 	Width, Height float64
+
+	lineBuf [1]Line // the usual one-line paragraph, with no allocation of its own
 }
 
 // Text returns the text of line i (without hanging spaces).
@@ -99,6 +101,7 @@ func (sp *Shaped) Layout(width float64) *ParagraphLayout {
 // line.
 func (sp *Shaped) layoutFrom(width float64, from int) *ParagraphLayout {
 	pl := &ParagraphLayout{sp: sp, Width: width}
+	pl.Lines = pl.lineBuf[:0]
 	h0 := 0
 	for h0 < len(sp.hls) && sp.hls[h0].end < from {
 		h0++

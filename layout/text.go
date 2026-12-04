@@ -157,7 +157,7 @@ func textPiece(ctx *Context, c Constraint, t *TextBlock, sp *Shaped, pl *Paragra
 	if k < n {
 		first, rest = pl.Split(k)
 	}
-	node := &Node{W: w, H: first.Height, Name: "Text", Tag: ctx.paraTag(t)}
+	node := ctx.allocNode(Node{W: w, H: first.Height, Name: "Text", Tag: ctx.paraTag(t)})
 	node.Text = first.words()
 	if sp.totals {
 		ctx.totals = true

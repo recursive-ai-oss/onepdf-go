@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"recursiveai.org/go/onepdf/internal/fontdata"
+	"recursiveai.org/go/onepdf/internal/pdfstr"
 )
 
 // asciiLower folds ASCII upper case; PDF font names are compared this way,
@@ -25,17 +26,7 @@ func asciiLower(s string) string {
 
 // stripSubsetTag removes the six capital letters and plus sign that mark a
 // font subset (ISO 32000-2 9.6.4).
-func stripSubsetTag(name string) string {
-	if len(name) > 7 && name[6] == '+' {
-		for i := 0; i < 6; i++ {
-			if name[i] < 'A' || name[i] > 'Z' {
-				return name
-			}
-		}
-		return name[7:]
-	}
-	return name
-}
+func stripSubsetTag(name string) string { return pdfstr.StripSubsetTag(name) }
 
 // standard14Name maps a BaseFont to one of the 14 standard faces, accepting
 // the usual aliases (Arial, Times New Roman, Courier New and their style

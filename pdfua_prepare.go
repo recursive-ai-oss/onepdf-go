@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// uaPrepare makes the repairs PreparePDFUA lists.
+// uaPrepare makes the repairs the PDF/UA preparation makes.
 func (d *Document) uaPrepare(ctx context.Context, o uaConfig) error {
 	// The repairs edit element dictionaries directly, so a structure tree read before is out of date.
 	defer d.structInvalidate()
@@ -15,7 +15,7 @@ func (d *Document) uaPrepare(ctx context.Context, o uaConfig) error {
 	if cat == nil {
 		return nil
 	}
-	p2 := o.Part == PDFUA2
+	p2 := o.Part == uaPart2
 	c := newUAChecker(d, o.Part, ctx)
 	c.tree = d.Structure()
 	c.readTree()
@@ -185,7 +185,7 @@ func (c *uaChecker) prepareOptionalContent(cat *Dict) error {
 				return err
 			}
 		}
-		if c.part == PDFUA1 && cfg.Has("AS") {
+		if c.part == uaPart1 && cfg.Has("AS") {
 			return cfg.Delete("AS")
 		}
 		return nil
@@ -239,7 +239,7 @@ func (c *uaChecker) preparePages() error {
 		}
 		if any {
 			tabs, _ := p.dict.Name("Tabs")
-			ok := tabs == "S" || (c.part == PDFUA2 && (tabs == "A" || tabs == "W"))
+			ok := tabs == "S" || (c.part == uaPart2 && (tabs == "A" || tabs == "W"))
 			if !ok {
 				if err := p.dict.Set("Tabs", Name("S")); err != nil {
 					return err
@@ -253,7 +253,7 @@ func (c *uaChecker) preparePages() error {
 // prepareTables gives a /Scope to header cells of a table that is in breach, where the row makes the answer
 // plain: a row made only of TH cells heads columns, and the first cell of a row that also has TD cells heads its row.
 func (c *uaChecker) prepareTables() error {
-	if c.part == PDFUA2 || c.tree == nil {
+	if c.part == uaPart2 || c.tree == nil {
 		return nil
 	}
 	for _, e := range c.nodes {

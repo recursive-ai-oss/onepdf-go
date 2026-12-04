@@ -13,6 +13,7 @@ import (
 	"recursiveai.org/go/onepdf"
 	"recursiveai.org/go/onepdf/bench/internal/gen"
 	"recursiveai.org/go/onepdf/device"
+	"recursiveai.org/go/onepdf/text"
 )
 
 // ---- open + page count ----
@@ -167,7 +168,7 @@ func onepdfText(data []byte, parallel int) (string, int, error) {
 	if err != nil {
 		return "", 0, err
 	}
-	pages, err := d.Text(onepdf.WithTextParallelism(parallel))
+	pages, err := text.Extract(d, text.WithParallelism(parallel))
 	if err != nil {
 		return "", 0, err
 	}
@@ -266,7 +267,7 @@ func onepdfWords(data []byte) (words int, err error) {
 	if err != nil {
 		return 0, err
 	}
-	pages, err := d.Text(onepdf.WithTextParallelism(1))
+	pages, err := text.Extract(d, text.WithParallelism(1))
 	if err != nil {
 		return 0, err
 	}

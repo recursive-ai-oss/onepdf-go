@@ -13,7 +13,11 @@
 !/device/
 !/layout/
 !/go.sum
+!/redact/
 !/sign/
+!/text/
+!/pdfa/
+!/pdfua/
 !/tools/
 !/THIRD-PARTY-NOTICES.md
 !/.github/

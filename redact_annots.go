@@ -2,6 +2,7 @@ package onepdf
 
 import (
 	"context"
+	"recursiveai.org/go/onepdf/internal/hook"
 
 	"recursiveai.org/go/onepdf/device"
 )
@@ -175,7 +176,7 @@ func (d *Document) redactPlanAP(p *Page, a *Dict, rect Rect, areas *redAreaSet, 
 	var out []redAnnotAP
 	for _, c := range cands {
 		if _, err := c.s.Decode(); err != nil {
-			return nil, &RedactError{Page: p.index, Reason: RedactAppearanceUnreadable, Message: "an annotation appearance could not be decoded"}
+			return nil, &hook.RedactError{Page: p.index, Reason: hook.RedactAppearanceUnreadable, Message: "an annotation appearance could not be decoded"}
 		}
 		u, err := d.redactPlanForm(c.s, rect, areas, cfg)
 		if err != nil {
@@ -226,13 +227,13 @@ func (d *Document) redactPlanForm(app *Stream, rect Rect, areas *redAreaSet, cfg
 		if why == "" {
 			why = "an annotation appearance could not be read completely"
 		}
-		return nil, &RedactError{Page: -1, Reason: RedactAppearanceUnreadable, Message: why}
+		return nil, &hook.RedactError{Page: -1, Reason: hook.RedactAppearanceUnreadable, Message: why}
 	}
 	return ro.root, nil
 }
 
 // redactApplyAnnots changes the annotations of one page as planned.
-func (d *Document) redactApplyAnnots(pl *redPagePlan, cfg *redCfg, res *RedactResult, ap *redApplier) error {
+func (d *Document) redactApplyAnnots(pl *redPagePlan, cfg *redCfg, res *hook.RedactResult, ap *redApplier) error {
 	a := &pl.annots
 	for _, x := range a.aps {
 		ref, err := ap.formCopy(x.unit, NewDict())
@@ -342,7 +343,7 @@ func (d *Document) redactRemoveFields(widgets []*Dict) {
 
 // redactStructure drops the text that stands in for removed content from the structure elements
 // that point at it (ISO 32000-2 14.7.2).
-func (d *Document) redactStructure(plans []*redPagePlan, res *RedactResult) {
+func (d *Document) redactStructure(plans []*redPagePlan, res *hook.RedactResult) {
 	removed := map[*Dict]map[int]bool{}
 	for _, pl := range plans {
 		if len(pl.mcids) > 0 {

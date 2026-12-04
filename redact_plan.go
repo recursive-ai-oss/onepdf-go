@@ -3,6 +3,7 @@ package onepdf
 import (
 	"bytes"
 	"math"
+	"recursiveai.org/go/onepdf/internal/hook"
 	"strconv"
 
 	"recursiveai.org/go/onepdf/device"
@@ -19,7 +20,7 @@ type redCfg struct {
 	clipOut        bool
 	fullyContained bool
 	keepAnnots     bool
-	overlay        *RedactOverlay
+	overlay        *hook.RedactOverlay
 	terms          []string
 	embedded       bool
 	javascript     bool

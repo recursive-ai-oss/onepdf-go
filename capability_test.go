@@ -6,8 +6,6 @@ import (
 	"errors"
 	"os"
 	"testing"
-
-	"recursiveai.org/go/onepdf/internal/textlayout"
 )
 
 // annotPDF has a page with a text field, a square, a link and a stream with an external file.
@@ -122,14 +120,6 @@ func TestLimitErrorNamesTheObject(t *testing.T) {
 	}
 }
 
-func TestPageTextDiagnosticsAreTyped(t *testing.T) {
-	pt := newPageText(&textlayout.Page{Diagnostics: []string{"the tree covers too little"}}, textConfig{}, false)
-	if len(pt.Diagnostics) != 1 || pt.Diagnostics[0].Message != "the tree covers too little" ||
-		pt.Diagnostics[0].Severity != DiagInfo || pt.Diagnostics[0].Object != -1 || pt.Diagnostics[0].Offset != -1 {
-		t.Errorf("%+v", pt.Diagnostics)
-	}
-}
-
 func TestStreamPageBoxColorKeepsDashAndStyle(t *testing.T) {
 	var out bytes.Buffer
 	w := NewDocumentWriter(&out)
@@ -226,9 +216,9 @@ func TestContextTwinsStopWhenDone(t *testing.T) {
 	_, err = d.ArtifactUntaggedGraphicsContext(ctx)
 	is("ArtifactUntaggedGraphicsContext", err)
 
-	var pages []*PageText
+	var pages []*pageTextData
 	for p := range d.Pages() {
-		pt, err := p.Text()
+		pt, err := rootText(p)
 		if err != nil {
 			t.Fatal(err)
 		}

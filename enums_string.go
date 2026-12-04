@@ -26,22 +26,6 @@ var imageColorNames = []string{"Gray", "RGB", "CMYK"}
 // String returns "Gray", "RGB" or "CMYK".
 func (c ImageColor) String() string { return enumName(imageColorNames, int(c), "ImageColor") }
 
-// String returns "2" or "3", the part's number.
-func (p PDFAPart) String() string {
-	if p == PDFAPart2 || p == PDFAPart3 {
-		return strconv.Itoa(int(p))
-	}
-	return "PDFAPart(" + strconv.Itoa(int(p)) + ")"
-}
-
-// String returns "1" or "2", the part's number.
-func (p PDFUAPart) String() string {
-	if p == PDFUA1 || p == PDFUA2 {
-		return strconv.Itoa(int(p))
-	}
-	return "PDFUAPart(" + strconv.Itoa(int(p)) + ")"
-}
-
 var structRemovalNames = []string{"Unwrap", "ToArtifacts"}
 
 // String returns "Unwrap" or "ToArtifacts".
@@ -138,16 +122,6 @@ var structChildKindNames = []string{"Element", "Content", "Object"}
 func (k StructChildKind) String() string {
 	return enumName(structChildKindNames, int(k), "StructChildKind")
 }
-
-var textModeNames = []string{"ReadingOrder", "ContentOrder", "Layout"}
-
-// String returns the mode's name.
-func (m TextMode) String() string { return enumName(textModeNames, int(m), "TextMode") }
-
-var textRoleNames = []string{"Body", "Header", "Footer"}
-
-// String returns "Body", "Header" or "Footer".
-func (r TextRole) String() string { return enumName(textRoleNames, int(r), "TextRole") }
 
 var appearanceKindNames = []string{"Normal", "Rollover", "Down"}
 

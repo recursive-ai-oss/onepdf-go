@@ -177,6 +177,9 @@ func orderLineLTR(vl *visLine) Line {
 		line.Words = append(line.Words, Word{Text: w.text, Bounds: w.bounds, Visible: w.visible, Glyphs: w.gl})
 		line.Bounds = unionRect(line.Bounds, w.bounds)
 	}
+	if len(line.Words) == 0 {
+		line.Words = nil
+	}
 	return line
 }
 

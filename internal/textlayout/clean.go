@@ -267,10 +267,16 @@ func duplicatePossible(gs []Glyph, sc *Scratch) bool {
 // (fake bold, drop shadows). Neighbours are found by x and at most 32 are
 // compared, so the cost is bounded. It compacts gs in place.
 func collapseDuplicates(gs []Glyph, sc *Scratch) []Glyph {
-	n := len(gs)
-	if n < 2 || !duplicatePossible(gs, sc) {
+	if len(gs) < 2 || !duplicatePossible(gs, sc) {
 		return gs
 	}
+	return collapseDuplicatesExact(gs, sc)
+}
+
+// collapseDuplicatesExact is collapseDuplicates without the quick test for a
+// page that has no duplicates.
+func collapseDuplicatesExact(gs []Glyph, sc *Scratch) []Glyph {
+	n := len(gs)
 	ents := grow(&sc.dup, n)
 	tmp := grow(&sc.dupTmp, n)
 	for i := range gs {

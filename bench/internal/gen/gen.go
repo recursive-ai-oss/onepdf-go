@@ -12,6 +12,8 @@ import (
 // Builder collects indirect objects and writes a classic cross-reference file.
 type Builder struct {
 	objs [][]byte
+	// Info, when non-zero, is the object number written as the trailer's /Info.
+	Info int
 }
 
 // Reserve allocates an object number to fill in later with Set.
@@ -60,7 +62,11 @@ func (b *Builder) Bytes(root int) []byte {
 	for _, o := range offs {
 		fmt.Fprintf(&out, "%010d 00000 n \n", o)
 	}
-	fmt.Fprintf(&out, "trailer\n<</Size %d/Root %d 0 R>>\nstartxref\n%d\n%%%%EOF\n", len(b.objs)+1, root, xref)
+	info := ""
+	if b.Info != 0 {
+		info = fmt.Sprintf("/Info %d 0 R", b.Info)
+	}
+	fmt.Fprintf(&out, "trailer\n<</Size %d/Root %d 0 R%s>>\nstartxref\n%d\n%%%%EOF\n", len(b.objs)+1, root, info, xref)
 	return out.Bytes()
 }
 
@@ -104,8 +110,21 @@ func pageLines(r *rng, page, lines, perLine int) ([]string, []string) {
 	return out, words
 }
 
+// Metadata strings that TextDocMeta writes, in the Info dictionary and the XMP packet.
+const (
+	MetaTitle  = "Benchmark Report 2026"
+	MetaAuthor = "Ada Lovelace"
+)
+
 // TextDoc is a born-digital document: Helvetica text in lines of ten words.
-func TextDoc(pages, lines int, seed uint32) Text {
+func TextDoc(pages, lines int, seed uint32) Text { return textDoc(pages, lines, seed, false) }
+
+// TextDocMeta is TextDoc with an Info dictionary (Title, Author, Subject,
+// Keywords, Creator, Producer, dates) and an XMP packet that repeats the title
+// and the author.
+func TextDocMeta(pages, lines int, seed uint32) Text { return textDoc(pages, lines, seed, true) }
+
+func textDoc(pages, lines int, seed uint32, meta bool) Text {
 	r := rng(seed)
 	var b Builder
 	cat, tree := b.Reserve(), b.Reserve()
@@ -126,7 +145,14 @@ func TextDoc(pages, lines int, seed uint32) Text {
 		t.Words = append(t.Words, ws)
 	}
 	b.Set(tree, fmt.Sprintf("<</Type/Pages/Kids[%s]/Count %d>>", strings.Join(kids, " "), pages))
-	b.Set(cat, fmt.Sprintf("<</Type/Catalog/Pages %d 0 R>>", tree))
+	catExtra := ""
+	if meta {
+		b.Info = b.Add("<</Title(" + MetaTitle + ")/Author(" + MetaAuthor + ")/Subject(Generated workload)/Keywords(bench, text, metadata)/Creator(onepdf bench generator)/Producer(onepdf bench)/CreationDate(D:20260101120000Z)/ModDate(D:20260102120000Z)>>")
+		xmp := `<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:pdf="http://ns.adobe.com/pdf/1.3/" xmlns:xmp="http://ns.adobe.com/xap/1.0/"><dc:title><rdf:Alt><rdf:li xml:lang="x-default">` + MetaTitle + `</rdf:li></rdf:Alt></dc:title><dc:creator><rdf:Seq><rdf:li>` + MetaAuthor + `</rdf:li></rdf:Seq></dc:creator><pdf:Producer>onepdf bench</pdf:Producer><xmp:CreatorTool>onepdf bench generator</xmp:CreatorTool><xmp:CreateDate>2026-01-01T12:00:00Z</xmp:CreateDate></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>`
+		m := b.Stream("/Type/Metadata/Subtype/XML", []byte(xmp))
+		catExtra = fmt.Sprintf("/Metadata %d 0 R", m)
+	}
+	b.Set(cat, fmt.Sprintf("<</Type/Catalog/Pages %d 0 R%s>>", tree, catExtra))
 	t.PDF = b.Bytes(cat)
 	return t
 }

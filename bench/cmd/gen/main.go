@@ -45,6 +45,7 @@ func main() {
 	text300 := compress(gen.TextDoc(300, 40, 4).PDF)
 	write("text300.pdf", text300)
 	write("aes256.pdf", encrypt(text300))
+	write("metadata.pdf", gen.TextDocMeta(300, 40, 4).PDF)
 	signed, cert := signed(text300)
 	write("signed.pdf", signed)
 	write("signer.der", cert)

@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"recursiveai.org/go/onepdf/device"
+	"recursiveai.org/go/onepdf/internal/pagetext"
 )
 
 // endStream turns the operators recorded for a finished stream into a rewritten stream.
@@ -151,14 +152,14 @@ func (d *Document) tagPlanPage(ctx context.Context, p *Page, claims *tagPageClai
 			return nil, fail(TagContentUnreadable, "the page content could not be decoded")
 		}
 	}
-	td := newTextDevice()
+	td := pagetext.NewDevice()
 	switch lim := d.limits.MaxGlyphs; {
 	case lim < 0:
-		td.maxGlyphs = 0
+		td.MaxGlyphs = 0
 	case lim > 0:
-		td.maxGlyphs = lim
+		td.MaxGlyphs = lim
 	}
-	ro := &tagObserver{textDevice: td, claims: claims}
+	ro := &tagObserver{Device: td, claims: claims}
 	icfg := newInterpConfig([]InterpretOption{WithBox(device.CropBox), WithRotation(true), WithUserUnit(false), WithScale(1),
 		WithAnnotations(AnnotationsNone), WithGlyphOutlines(false)})
 	in := newInterp(d, ctx, ro, icfg)
@@ -189,7 +190,7 @@ func (d *Document) tagPlanPage(ctx context.Context, p *Page, claims *tagPageClai
 	if ro.root == nil {
 		return nil, fail(TagContentUnreadable, "the page content could not be read")
 	}
-	if claims.slotsN >= 0 && td.slot != claims.slotsN {
+	if claims.slotsN >= 0 && td.Slot != claims.slotsN {
 		return nil, fail(TagContentChanged, "the page shows a different number of glyphs than the extraction saw")
 	}
 	return ro.root, nil

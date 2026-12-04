@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"recursiveai.org/go/onepdf"
+	"recursiveai.org/go/onepdf/text"
 )
 
 // Tag gives every text block of an untagged file a role and writes the structure tree
@@ -15,7 +16,7 @@ func ExampleDocument_Tag() {
 		fmt.Println(err)
 		return
 	}
-	pages, err := doc.Text(onepdf.WithRetainGlyphs(true))
+	pages, err := text.Extract(doc, text.WithRetainGlyphs(true))
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -45,7 +46,7 @@ func ExampleDocument_Tag() {
 // a table cell, the graphics inside a rectangle or an annotation.
 func ExampleTagPlan() {
 	doc, _ := onepdf.OpenBytes(tagSample(), onepdf.WithEditing())
-	pages, _ := doc.Text(onepdf.WithRetainGlyphs(true))
+	pages, _ := text.Extract(doc, text.WithRetainGlyphs(true))
 	plan := doc.NewTagPlan()
 	plan.Title = "Sample"
 	list, err := plan.Add(onepdf.TagL)
@@ -72,7 +73,7 @@ func ExampleTagPlan() {
 // catalog entries. A dry run only counts.
 func ExampleDocument_RemoveTags() {
 	doc, _ := onepdf.OpenBytes(tagSample(), onepdf.WithEditing())
-	pages, _ := doc.Text(onepdf.WithRetainGlyphs(true))
+	pages, _ := text.Extract(doc, text.WithRetainGlyphs(true))
 	_, _ = doc.Tag(pages, func(onepdf.TagBlockInfo) onepdf.BlockRole { return onepdf.BlockParagraph() })
 	res, err := doc.RemoveTags()
 	if err != nil {
@@ -89,7 +90,7 @@ func ExampleDocument_RemoveTags() {
 // The structure tree is typed and editable: types, Alt text, spans and removal.
 func ExampleStructElem_SetAlt() {
 	doc, _ := onepdf.OpenBytes(tagSample(), onepdf.WithEditing())
-	pages, _ := doc.Text(onepdf.WithRetainGlyphs(true))
+	pages, _ := text.Extract(doc, text.WithRetainGlyphs(true))
 	_, _ = doc.Tag(pages, func(onepdf.TagBlockInfo) onepdf.BlockRole { return onepdf.BlockParagraph() })
 	for e := range doc.Structure().Elements() {
 		if e.StandardType == "P" {

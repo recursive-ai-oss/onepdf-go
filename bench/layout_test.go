@@ -26,6 +26,7 @@ import (
 	"recursiveai.org/go/onepdf"
 	"recursiveai.org/go/onepdf/device"
 	"recursiveai.org/go/onepdf/layout"
+	onetext "recursiveai.org/go/onepdf/text"
 )
 
 // A block is one piece of a layout workload. Every engine builds the same
@@ -452,7 +453,7 @@ func checkLayoutOutput(out []byte, d layoutDoc, refPages int) (int, error) {
 	if err != nil {
 		return n, err
 	}
-	pt, err := pg.Text()
+	pt, err := onetext.Page(pg)
 	if err != nil {
 		return n, err
 	}

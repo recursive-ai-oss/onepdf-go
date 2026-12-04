@@ -146,7 +146,7 @@ func (cv *converter) dropUndrawable() error {
 	}
 	if n > 0 {
 		cv.dropFields(gone, goneD)
-		cv.change(ChangeAnnotationsRemoved, n, "annotations with no usable appearance were removed")
+		cv.change(changeAnnotationsRemoved, n, "annotations with no usable appearance were removed")
 	}
 	return nil
 }
@@ -171,7 +171,7 @@ func (cv *converter) embeddedFiles(o pdfaConfig, specs []*Dict) (int, error) {
 		if cat.Has("AF") {
 			cat.Delete("AF")
 		}
-		cv.change(ChangeEmbeddedFilesRemoved, n, "embedded files were removed (PDF/A-2 allows none)")
+		cv.change(changeEmbeddedFilesRemoved, n, "embedded files were removed (PDF/A-2 allows none)")
 		return n, nil
 	}
 	// Part 3: every embedded file gets its association, names, MIME type and date, and is listed in /AF.
@@ -252,11 +252,11 @@ func (cv *converter) embeddedFiles(o pdfaConfig, specs []*Dict) (int, error) {
 			done++
 		}
 	}
-	cv.change(ChangeEmbeddedFilesCompleted, done, "embedded files were completed with their association, names, MIME type and date")
+	cv.change(changeEmbeddedFilesCompleted, done, "embedded files were completed with their association, names, MIME type and date")
 	return done, nil
 }
 
-// syntax makes the repairs that apply with or without WithConvertRemoveForbidden: optional content (6.9).
+// syntax makes the repairs that apply with or without pdfa.WithRemoveForbidden: optional content (6.9).
 func (cv *converter) syntax() error {
 	cat := cv.d.Catalog()
 	oc := cat.Dict("OCProperties")
@@ -327,7 +327,7 @@ func (cv *converter) syntax() error {
 			n++
 		}
 	}
-	cv.change(ChangeForbiddenEntriesRemoved, n, "optional content configurations were completed")
+	cv.change(changeForbiddenEntriesRemoved, n, "optional content configurations were completed")
 	return nil
 }
 

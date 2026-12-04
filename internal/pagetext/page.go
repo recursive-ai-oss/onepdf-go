@@ -1,46 +1,47 @@
-package onepdf
+package pagetext
 
 import (
 	"iter"
+	"strconv"
 
 	"recursiveai.org/go/onepdf/device"
 	"recursiveai.org/go/onepdf/internal/textlayout"
 )
 
-// TextMode selects one of the plain-text forms of a page.
-type TextMode int
+// Mode selects one of the plain-text forms of a page.
+type Mode int
 
 // The plain-text forms.
 const (
-	// TextReadingOrder is the default: blocks in reading order, separated by
+	// ReadingOrder is the default: blocks in reading order, separated by
 	// a blank line, lines by a line feed and table cells by a tab.
-	TextReadingOrder TextMode = iota
-	// TextContentOrder is the text in the order the producer drew it.
-	TextContentOrder
-	// TextLayout is a monospace spatial form like `pdftotext -layout`: words
+	ReadingOrder Mode = iota
+	// ContentOrder is the text in the order the producer drew it.
+	ContentOrder
+	// Layout is a monospace spatial form like `pdftotext -layout`: words
 	// sit on a grid whose cell is half the median glyph size.
-	TextLayout
+	Layout
 )
 
-// TextRole says what a [TextBlock] is on its page.
-type TextRole int
+// Role says what a [Block] is on its page.
+type Role int
 
 // Block roles. Only whole-document extraction (or [FlagHeadersAndFooters])
 // flags headers and footers, because it takes the same text on several pages.
 const (
-	TextBody TextRole = iota
-	TextHeader
-	TextFooter
+	Body Role = iota
+	Header
+	Footer
 )
 
-// TextGlyph is one shown character with its geometry.
+// Glyph is one shown character with its geometry.
 //
 // Matrix maps the glyph's em space (one unit is the font size, y up) to upright
 // page space: points, origin at the bottom left of the page as a viewer shows
 // it, with the page's /Rotate and box applied. The glyph box runs from 0 to
 // Advance along x and from Descent to Ascent along y; a vertical glyph's box
 // hangs from its origin, one em wide and Advance tall.
-type TextGlyph struct {
+type Glyph struct {
 	// Text is the Unicode text after ligature decomposition, compatibility
 	// folding and /ActualText substitution. It may be empty: the glyphs of an
 	// /ActualText span after the first keep their geometry and lose their text.
@@ -80,31 +81,31 @@ type TextGlyph struct {
 }
 
 // Size is the em size in points.
-func (g TextGlyph) Size() float64 { return g.toLayout().Size() }
+func (g Glyph) Size() float64 { return g.toLayout().Size() }
 
 // Origin is the glyph origin in page space.
-func (g TextGlyph) Origin() (x, y float64) { return g.Matrix.E, g.Matrix.F }
+func (g Glyph) Origin() (x, y float64) { return g.Matrix.E, g.Matrix.F }
 
 // Quad returns the glyph box corners in page space: bottom left, bottom right,
 // top right, top left of the glyph's own frame.
-func (g TextGlyph) Quad() [4]device.Point {
+func (g Glyph) Quad() [4]device.Point {
 	q := g.toLayout().Quad()
 	return [4]device.Point{{X: q[0], Y: q[1]}, {X: q[2], Y: q[3]}, {X: q[4], Y: q[5]}, {X: q[6], Y: q[7]}}
 }
 
 // Bounds is the axis-aligned box around the glyph in page space.
-func (g TextGlyph) Bounds() device.Rect {
+func (g Glyph) Bounds() device.Rect {
 	b := g.toLayout().Bounds()
 	return device.Rect{X0: b[0], Y0: b[1], X1: b[2], Y1: b[3]}
 }
 
 // WithText returns a copy of g with other text and the same geometry.
-func (g TextGlyph) WithText(text string) TextGlyph {
+func (g Glyph) WithText(text string) Glyph {
 	g.Text = text
 	return g
 }
 
-func (g TextGlyph) toLayout() *textlayout.Glyph {
+func (g Glyph) toLayout() *textlayout.Glyph {
 	return &textlayout.Glyph{
 		Text: g.Text,
 		M:    [6]float64{g.Matrix.A, g.Matrix.B, g.Matrix.C, g.Matrix.D, g.Matrix.E, g.Matrix.F},
@@ -116,12 +117,12 @@ func (g TextGlyph) toLayout() *textlayout.Glyph {
 	}
 }
 
-func textGlyphFrom(g *textlayout.Glyph) TextGlyph {
+func glyphFrom(g *textlayout.Glyph) Glyph {
 	asc, desc := g.Ascent, g.Descent
 	if asc == 0 && desc == 0 {
 		asc, desc = textlayout.DefaultAscent, textlayout.DefaultDescent
 	}
-	return TextGlyph{
+	return Glyph{
 		Text: g.Text, Font: g.Font, FontID: g.FontID,
 		Matrix:  device.Matrix{A: g.M[0], B: g.M[1], C: g.M[2], D: g.M[3], E: g.M[4], F: g.M[5]},
 		Advance: g.Advance, Ascent: asc, Descent: desc,
@@ -130,20 +131,20 @@ func textGlyphFrom(g *textlayout.Glyph) TextGlyph {
 	}
 }
 
-// TextWord is a run of glyphs set without a space.
-type TextWord struct {
+// Word is a run of glyphs set without a space.
+type Word struct {
 	// Text is in logical order.
 	Text   string
 	Bounds device.Rect
 	// Visible is false when every glyph of the word is invisible.
 	Visible bool
-	// Glyphs are indices into [PageText.Glyphs], in visual order along the
+	// Glyphs are indices into [Page.Glyphs], in visual order along the
 	// reading direction.
 	Glyphs []int
 }
 
-// TextLine is one line of a block; in a table block it is a row.
-type TextLine struct {
+// Line is one line of a block; in a table block it is a row.
+type Line struct {
 	// RTL is the base direction used to put the line in logical order.
 	RTL bool
 	// Vertical is true for vertical writing.
@@ -153,47 +154,47 @@ type TextLine struct {
 	// a wide gap) starts; the first is 0.
 	CellStarts []int
 	// Words are in logical order: right to left on the page for right-to-left text.
-	Words []TextWord
+	Words []Word
 	text  string
 }
 
 // Text joins the words with a space and the cells with a tab.
-func (l TextLine) Text() string { return l.text }
+func (l Line) Text() string { return l.text }
 
-// TextBlock is a run of lines that belong together: a paragraph, a column, a
+// Block is a run of lines that belong together: a paragraph, a column, a
 // heading, a table.
-type TextBlock struct {
-	Role TextRole
+type Block struct {
+	Role Role
 	// Table is true for a grid of short cells whose lines are rows.
 	Table  bool
 	Bounds device.Rect
-	Lines  []TextLine
+	Lines  []Line
 }
 
 func textRectFrom(b [4]float64) device.Rect {
 	return device.Rect{X0: b[0], Y0: b[1], X1: b[2], Y1: b[3]}
 }
 
-func blockFrom(b *textlayout.Block) TextBlock {
-	out := TextBlock{Role: TextRole(b.Role), Table: b.Table, Bounds: textRectFrom(b.Bounds)}
-	out.Lines = make([]TextLine, len(b.Lines))
+func blockFrom(b *textlayout.Block) Block {
+	out := Block{Role: Role(b.Role), Table: b.Table, Bounds: textRectFrom(b.Bounds)}
+	out.Lines = make([]Line, len(b.Lines))
 	for i := range b.Lines {
 		l := &b.Lines[i]
-		tl := TextLine{RTL: l.RTL, Vertical: l.Vertical, Bounds: textRectFrom(l.Bounds), CellStarts: l.Cells, text: l.Text()}
-		tl.Words = make([]TextWord, len(l.Words))
+		tl := Line{RTL: l.RTL, Vertical: l.Vertical, Bounds: textRectFrom(l.Bounds), CellStarts: l.Cells, text: l.Text()}
+		tl.Words = make([]Word, len(l.Words))
 		for j := range l.Words {
 			w := &l.Words[j]
-			tl.Words[j] = TextWord{Text: w.Text, Bounds: textRectFrom(w.Bounds), Visible: w.Visible, Glyphs: w.Glyphs}
+			tl.Words[j] = Word{Text: w.Text, Bounds: textRectFrom(w.Bounds), Visible: w.Visible, Glyphs: w.Glyphs}
 		}
 		out.Lines[i] = tl
 	}
 	return out
 }
 
-// PageText is the text of one page: glyphs, words, lines and blocks in reading
-// order, and the plain text in each [TextMode]. A PageText is immutable except
+// Page is the text of one page: glyphs, words, lines and blocks in reading
+// order, and the plain text in each [Mode]. A Page is immutable except
 // for the roles [FlagHeadersAndFooters] sets, and is safe for concurrent reads.
-type PageText struct {
+type Page[D any] struct {
 	// Index is the zero-based page index; Width and Height are the page size
 	// in points as a viewer shows it.
 	Index         int
@@ -204,30 +205,30 @@ type PageText struct {
 	// Diagnostics are notes about this page, for example a structure tree
 	// that covered too little of it. Each is a DiagInfo with Object and
 	// Offset -1: the note is about the page, not one object.
-	Diagnostics []Diagnostic
+	Diagnostics []D
 	// Blocks are in reading order.
-	Blocks []TextBlock
+	Blocks []Block
 
-	glyphs   []TextGlyph
+	glyphs   []Glyph
 	retained bool
 	opts     textlayout.Options
 	content  string
 	layout   string
-	reread   func() ([]TextGlyph, error)
-	doc      *Document // the document the page came from; nil for AnalyzeGlyphs
-	slots    int       // glyph slots the page showed (see TextGlyph.SourceIndex)
+	reread   func() ([]Glyph, error)
+	owner    any // the document the page came from; nil for Analyze
+	slots    int // glyph slots the page showed (see Glyph.SourceIndex)
 }
 
 // Glyphs returns the glyphs that took part in extraction: clipped and
 // off-page glyphs and duplicates are gone unless the options kept them. It is
 // nil when the extraction did not keep glyphs (whole-document extraction
-// drops them by default to bound memory); [PageText.ReadGlyphs] reads them
+// drops them by default to bound memory); [Page.ReadGlyphs] reads them
 // on request.
-func (p *PageText) Glyphs() []TextGlyph { return p.glyphs }
+func (p *Page[D]) Glyphs() []Glyph { return p.glyphs }
 
 // ReadGlyphs returns the page's glyphs, re-reading the page when they were
 // not kept.
-func (p *PageText) ReadGlyphs() ([]TextGlyph, error) {
+func (p *Page[D]) ReadGlyphs() ([]Glyph, error) {
 	if p.retained || p.reread == nil {
 		return p.glyphs, nil
 	}
@@ -236,20 +237,20 @@ func (p *PageText) ReadGlyphs() ([]TextGlyph, error) {
 
 // Text returns the plain text in the mode the page was extracted with
 // ([WithTextMode]); reading order by default.
-func (p *PageText) Text() string { return p.TextIn(TextMode(p.opts.Mode)) }
+func (p *Page[D]) Text() string { return p.TextIn(Mode(p.opts.Mode)) }
 
 // TextIn returns the plain text in the given mode.
-func (p *PageText) TextIn(m TextMode) string {
+func (p *Page[D]) TextIn(m Mode) string {
 	switch m {
-	case TextContentOrder:
+	case ContentOrder:
 		return p.content
-	case TextLayout:
+	case Layout:
 		return p.layout
 	}
 	return p.readingText()
 }
 
-func (p *PageText) readingText() string {
+func (p *Page[D]) readingText() string {
 	// Rebuild the internal blocks' view the plain text needs.
 	bs := make([]textlayout.Block, len(p.Blocks))
 	for i := range p.Blocks {
@@ -269,8 +270,8 @@ func (p *PageText) readingText() string {
 }
 
 // Words yields every word of the page in reading order.
-func (p *PageText) Words() iter.Seq[TextWord] {
-	return func(yield func(TextWord) bool) {
+func (p *Page[D]) Words() iter.Seq[Word] {
+	return func(yield func(Word) bool) {
 		for bi := range p.Blocks {
 			for li := range p.Blocks[bi].Lines {
 				for _, w := range p.Blocks[bi].Lines[li].Words {
@@ -287,9 +288,9 @@ func (p *PageText) Words() iter.Seq[TextWord] {
 // were extracted one by one: a block that lies entirely in the top (bottom)
 // 12% of its page and whose text (digits replaced, lower-cased, white space
 // collapsed) appears in that band on at least half of the pages, and at least
-// two, gets the role [TextHeader] ([TextFooter]). It keeps its place in the
+// two, gets the role [Header] ([Footer]). It keeps its place in the
 // reading order. Whole-document extraction does this itself.
-func FlagHeadersAndFooters(pages []*PageText) {
+func FlagHeadersAndFooters[D any](pages []*Page[D]) {
 	lp := make([]*textlayout.Page, len(pages))
 	for i, p := range pages {
 		lp[i] = &textlayout.Page{Height: p.Height, Blocks: toLayoutBlocks(p.Blocks)}
@@ -297,12 +298,12 @@ func FlagHeadersAndFooters(pages []*PageText) {
 	textlayout.FlagHeadersAndFooters(lp)
 	for i, p := range pages {
 		for j := range p.Blocks {
-			p.Blocks[j].Role = TextRole(lp[i].Blocks[j].Role)
+			p.Blocks[j].Role = Role(lp[i].Blocks[j].Role)
 		}
 	}
 }
 
-func toLayoutBlocks(bs []TextBlock) []textlayout.Block {
+func toLayoutBlocks(bs []Block) []textlayout.Block {
 	out := make([]textlayout.Block, len(bs))
 	for i := range bs {
 		b := &bs[i]
@@ -320,47 +321,57 @@ func toLayoutBlocks(bs []TextBlock) []textlayout.Block {
 	return out
 }
 
-// GlyphPage is a page of glyphs supplied by the caller, for [AnalyzeGlyphs].
+// GlyphPage is a page of glyphs supplied by the caller, for [Analyze].
 // Glyphs are in content order in upright page space.
 type GlyphPage struct {
 	Index         int
 	Width, Height float64
-	Glyphs        []TextGlyph
+	Glyphs        []Glyph
 }
 
-// AnalyzeGlyphs runs the layout analysis on glyphs the caller supplies: the
-// same cleaning, words, lines, blocks and reading order as extraction from a
-// page, without a document. The page's glyphs are kept in the result.
-func AnalyzeGlyphs(page GlyphPage, opts ...TextOption) *PageText {
-	cfg := newTextConfig(opts)
-	return analyzeGlyphPage(page, cfg, nil)
+// Config holds the extraction settings the public options write.
+type Config struct {
+	Opts        textlayout.Options
+	Parallelism int
+	Retain      *bool
 }
 
-func analyzeGlyphPage(page GlyphPage, cfg textConfig, tree *textlayout.TreeInfo) *PageText {
+// NewConfig returns the defaults.
+func NewConfig() Config { return Config{Opts: textlayout.DefaultOptions()} }
+
+// Analyze runs the layout analysis on glyphs the caller supplies: the same
+// cleaning, words, lines, blocks and reading order as extraction from a page,
+// without a document. The page's glyphs are kept in the result. note turns a
+// page note into the caller's diagnostic type.
+func Analyze[D any](page GlyphPage, cfg Config, note func(string) D) *Page[D] {
+	return analyzeGlyphPage(page, cfg, nil, note)
+}
+
+func analyzeGlyphPage[D any](page GlyphPage, cfg Config, tree *textlayout.TreeInfo, note func(string) D) *Page[D] {
 	in := textlayout.Input{Index: page.Index, Width: page.Width, Height: page.Height, Tree: tree}
 	in.Glyphs = make([]textlayout.Glyph, len(page.Glyphs))
 	for i := range page.Glyphs {
 		in.Glyphs[i] = *page.Glyphs[i].toLayout()
 	}
-	return newPageText(textlayout.Analyze(in, cfg.opts), cfg, true)
+	return newPage(textlayout.Analyze(in, cfg.Opts), cfg, true, note)
 }
 
-func newPageText(r *textlayout.Page, cfg textConfig, keep bool) *PageText {
-	p := &PageText{
+func newPage[D any](r *textlayout.Page, cfg Config, keep bool, note func(string) D) *Page[D] {
+	p := &Page[D]{
 		Index: r.Index, Width: r.Width, Height: r.Height, UsedStructureTree: r.UsedTree,
-		opts: cfg.opts, content: r.Content, layout: r.Layout, retained: keep,
+		opts: cfg.Opts, content: r.Content, layout: r.Layout, retained: keep,
 	}
 	for _, m := range r.Diagnostics {
-		p.Diagnostics = append(p.Diagnostics, Diagnostic{Severity: DiagInfo, Object: -1, Offset: -1, Message: m})
+		p.Diagnostics = append(p.Diagnostics, note(m))
 	}
-	p.Blocks = make([]TextBlock, len(r.Blocks))
+	p.Blocks = make([]Block, len(r.Blocks))
 	for i := range r.Blocks {
 		p.Blocks[i] = blockFrom(&r.Blocks[i])
 	}
 	if keep {
-		p.glyphs = make([]TextGlyph, len(r.Glyphs))
+		p.glyphs = make([]Glyph, len(r.Glyphs))
 		for i := range r.Glyphs {
-			p.glyphs[i] = textGlyphFrom(&r.Glyphs[i])
+			p.glyphs[i] = glyphFrom(&r.Glyphs[i])
 		}
 	} else {
 		// Word glyph indices point into the glyphs, which are not kept.
@@ -374,4 +385,21 @@ func newPageText(r *textlayout.Page, cfg textConfig, keep bool) *PageText {
 		}
 	}
 	return p
+}
+
+var modeNames = []string{"ReadingOrder", "ContentOrder", "Layout"}
+
+// String returns the mode's name.
+func (m Mode) String() string { return enumName(modeNames, int(m), "Mode") }
+
+var roleNames = []string{"Body", "Header", "Footer"}
+
+// String returns "Body", "Header" or "Footer".
+func (r Role) String() string { return enumName(roleNames, int(r), "Role") }
+
+func enumName(names []string, v int, typ string) string {
+	if v >= 0 && v < len(names) {
+		return names[v]
+	}
+	return typ + "(" + strconv.Itoa(v) + ")"
 }

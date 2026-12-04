@@ -1,4 +1,4 @@
-package onepdf
+package text
 
 import (
 	"bytes"
@@ -13,20 +13,20 @@ import (
 // Identification of the extraction JSON form: a language-neutral rendering of
 // a page's glyphs, words, lines and blocks, shared by every OnePDF library.
 const (
-	TextJSONFormat  = "onepdf.extraction"
-	TextJSONVersion = 1
+	JSONFormat  = "onepdf.extraction"
+	JSONVersion = 1
 )
 
-// TextJSONOption configures [WriteTextJSON] and [TextJSON].
-type TextJSONOption interface {
-	applyTextJSON(*textJSONConfig)
+// JSONOption configures [WriteJSON] and [JSON].
+type JSONOption interface {
+	applyJSON(*jsonConfig)
 }
 
-type textJSONOpt func(*textJSONConfig)
+type jsonOpt func(*jsonConfig)
 
-func (f textJSONOpt) applyTextJSON(c *textJSONConfig) { f(c) }
+func (f jsonOpt) applyJSON(c *jsonConfig) { f(c) }
 
-type textJSONConfig struct {
+type jsonConfig struct {
 	glyphs bool
 	indent bool
 }
@@ -34,23 +34,23 @@ type textJSONConfig struct {
 // WithJSONGlyphs sets whether the page's "glyphs" array is written. Default
 // true. Without glyphs, each word's glyph indices still refer to the glyph
 // list the page had.
-func WithJSONGlyphs(on bool) TextJSONOption {
-	return textJSONOpt(func(c *textJSONConfig) { c.glyphs = on })
+func WithJSONGlyphs(on bool) JSONOption {
+	return jsonOpt(func(c *jsonConfig) { c.glyphs = on })
 }
 
 // WithJSONIndent writes the JSON indented by two spaces. Default false.
-func WithJSONIndent() TextJSONOption {
-	return textJSONOpt(func(c *textJSONConfig) { c.indent = true })
+func WithJSONIndent() JSONOption {
+	return jsonOpt(func(c *jsonConfig) { c.indent = true })
 }
 
-// TextJSON returns the extraction JSON of pages (see [WriteTextJSON]).
-func TextJSON(pages []*PageText, opts ...TextJSONOption) []byte {
-	cfg := textJSONConfig{glyphs: true}
+// JSON returns the extraction JSON of pages (see [WriteJSON]).
+func JSON(pages []*PageText, opts ...JSONOption) []byte {
+	cfg := jsonConfig{glyphs: true}
 	for _, o := range opts {
-		o.applyTextJSON(&cfg)
+		o.applyJSON(&cfg)
 	}
 	b := jsonBuilder{}
-	b.str(`{"format":"` + TextJSONFormat + `","version":` + strconv.Itoa(TextJSONVersion) + `,"pageCount":` + strconv.Itoa(len(pages)) + `,"pages":[`)
+	b.str(`{"format":"` + JSONFormat + `","version":` + strconv.Itoa(JSONVersion) + `,"pageCount":` + strconv.Itoa(len(pages)) + `,"pages":[`)
 	for i, p := range pages {
 		if i > 0 {
 			b.str(",")
@@ -68,15 +68,15 @@ func TextJSON(pages []*PageText, opts ...TextJSONOption) []byte {
 	return out.Bytes()
 }
 
-// WriteTextJSON writes the extraction JSON of pages to w: UTF-8 without a
+// WriteJSON writes the extraction JSON of pages to w: UTF-8 without a
 // byte-order mark, numbers rounded to three decimals (ties to even) and
 // written without exponent or trailing zeros, members in the documented
 // order. All coordinates are in upright page space: points, origin at the
 // bottom left, y up, with the page's rotation and box applied; a box is
 // [left, bottom, right, top]. Glyphs are included unless [WithJSONGlyphs]
 // says otherwise.
-func WriteTextJSON(w io.Writer, pages []*PageText, opts ...TextJSONOption) error {
-	_, err := w.Write(TextJSON(pages, opts...))
+func WriteJSON(w io.Writer, pages []*PageText, opts ...JSONOption) error {
+	_, err := w.Write(JSON(pages, opts...))
 	return err
 }
 
@@ -184,7 +184,7 @@ func (b *jsonBuilder) page(p *PageText, glyphs bool) {
 		b.quote(d.Message)
 	}
 	b.str(`],"text":`)
-	b.quote(p.readingTextAll())
+	b.quote(p.TextIn(ReadingOrder))
 	b.str(`,"blocks":[`)
 	for i := range p.Blocks {
 		if i > 0 {
@@ -195,11 +195,11 @@ func (b *jsonBuilder) page(p *PageText, glyphs bool) {
 	b.str("]")
 	if glyphs {
 		b.str(`,"glyphs":[`)
-		for i := range p.glyphs {
+		for i := range p.Glyphs() {
 			if i > 0 {
 				b.str(",")
 			}
-			b.glyph(&p.glyphs[i])
+			b.glyph(&p.Glyphs()[i])
 		}
 		b.str("]")
 	}
@@ -208,7 +208,7 @@ func (b *jsonBuilder) page(p *PageText, glyphs bool) {
 
 var roleNames = [...]string{"body", "header", "footer"}
 
-func (b *jsonBuilder) block(bl *TextBlock) {
+func (b *jsonBuilder) block(bl *Block) {
 	role := "body"
 	if int(bl.Role) < len(roleNames) {
 		role = roleNames[bl.Role]
@@ -239,7 +239,7 @@ func (b *jsonBuilder) block(bl *TextBlock) {
 			b.str(strconv.Itoa(c))
 		}
 		b.str(`],"text":`)
-		b.quote(l.text)
+		b.quote(l.Text())
 		b.str(`,"words":[`)
 		for k := range l.Words {
 			if k > 0 {
@@ -268,7 +268,7 @@ func (b *jsonBuilder) block(bl *TextBlock) {
 
 func rectArr(r device.Rect) [4]float64 { return [4]float64{r.X0, r.Y0, r.X1, r.Y1} }
 
-func (b *jsonBuilder) glyph(g *TextGlyph) {
+func (b *jsonBuilder) glyph(g *Glyph) {
 	b.str(`{"text":`)
 	b.quote(g.Text)
 	b.str(`,"font":`)
@@ -304,7 +304,3 @@ func (b *jsonBuilder) glyph(g *TextGlyph) {
 	b.boolean(!g.Invisible)
 	b.str(`,"mcid":` + strconv.Itoa(g.MCID) + `}`)
 }
-
-// readingTextAll is the page's reading-order text, which the JSON always
-// carries whatever mode the page was extracted with.
-func (p *PageText) readingTextAll() string { return p.TextIn(TextReadingOrder) }

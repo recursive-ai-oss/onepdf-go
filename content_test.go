@@ -2,7 +2,6 @@ package onepdf
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"hash/crc32"
 	"image"
@@ -285,7 +284,6 @@ func TestStdFontMetrics(t *testing.T) {
 }
 
 func TestTextWrapAndBox(t *testing.T) {
-	wireTextInterpreter(t)
 	d := newCreateDoc(t, 1)
 	f, _ := d.AddStandardFont(FontCourier)
 	pc, _ := d.BeginContent(0, PlaceOver)
@@ -310,7 +308,7 @@ func TestTextWrapAndBox(t *testing.T) {
 	if err := pc.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	pt, err := mustPage(t, d, 0).Text()
+	pt, err := rootText(mustPage(t, d, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -531,7 +529,6 @@ func TestRawImageSizes(t *testing.T) {
 // ---- the streaming writer ------------------------------------------------------------------------------
 
 func TestWriterRoundTrip(t *testing.T) {
-	wireTextInterpreter(t)
 	var buf bytes.Buffer
 	w := NewDocumentWriter(&buf, WithDocumentID(bytes.Repeat([]byte{7}, 16)), WithWriterLanguage("en-US"))
 	f, err := w.AddStandardFont(FontHelvetica)
@@ -578,7 +575,7 @@ func TestWriterRoundTrip(t *testing.T) {
 	if len(out) != 1 || out[0].Title != "One" || len(out[0].Children) != 1 {
 		t.Fatalf("outline: %+v", out)
 	}
-	if tx, _ := mustPage(t, d, 69).Text(); !strings.Contains(tx.Text(), "page text") {
+	if tx, _ := rootText(mustPage(t, d, 69)); !strings.Contains(tx.Text(), "page text") {
 		t.Fatalf("text %q", tx.Text())
 	}
 	// The same calls give the same bytes.
@@ -733,13 +730,6 @@ var (
 )
 
 func crc32IEEE(b []byte) uint32 { return crc32.ChecksumIEEE(b) }
-
-// wireTextInterpreter lets Page.Text drive the page interpreter, as the text extraction entry point does.
-func wireTextInterpreter(t testing.TB) {
-	old := textRunPage
-	t.Cleanup(func() { textRunPage = old })
-	textRunPage = func(ctx context.Context, p *Page, dev device.Device) error { return p.InterpretContext(ctx, dev) }
-}
 
 func TestSaveRunsCreationFinishers(t *testing.T) {
 	d := newCreateDoc(t, 1)

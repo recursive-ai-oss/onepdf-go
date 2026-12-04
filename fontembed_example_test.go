@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"recursiveai.org/go/onepdf"
+	"recursiveai.org/go/onepdf/text"
 )
 
 func exampleFont(name string) *onepdf.FontFile {
@@ -70,8 +71,8 @@ func ExampleDocument_AddFont() {
 	doc.Save(&out) // the font is cut down to A, B, C and .notdef here
 	back, _ := onepdf.OpenBytes(out.Bytes())
 	page, _ := back.Page(0)
-	text, _ := page.Text()
-	fmt.Println(text.Text())
+	pt, _ := text.Page(page)
+	fmt.Println(pt.Text())
 	// Output:
 	// ABC
 }

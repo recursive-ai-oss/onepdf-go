@@ -25,7 +25,7 @@ func pdfaPage(catalog, page string, content string, objs ...string) []byte {
 	return b.bytes()
 }
 
-func pdfaClauses(vs []PDFAViolation) map[string]bool {
+func pdfaClauses(vs []pdfaViolation) map[string]bool {
 	m := map[string]bool{}
 	for _, v := range vs {
 		m[v.Clause] = true
@@ -44,19 +44,19 @@ func openEditing(t *testing.T, data []byte) *Document {
 
 func TestPDFASavePassesItsOwnCheck(t *testing.T) {
 	d := openEditing(t, minimalPDF())
-	if got := pdfaClauses(d.CheckPDFA()); !got["6.2.3"] && !got["6.6.2.1"] {
+	if got := pdfaClauses(d.checkPDFA()); !got["6.2.3"] && !got["6.6.2.1"] {
 		t.Fatalf("an unprepared file should fail the check, got %v", got)
 	}
 	id := WithDocumentID(bytes.Repeat([]byte{7}, 16))
 	var a, b bytes.Buffer
-	if err := d.Save(&a, WithPDFA(), id); err != nil {
+	if err := d.Save(&a, withPDFATest(), id); err != nil {
 		t.Fatal(err)
 	}
 	back, err := OpenBytes(a.Bytes())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if vs := back.CheckPDFA(); len(vs) != 0 {
+	if vs := back.checkPDFA(); len(vs) != 0 {
 		t.Fatalf("saved file fails the check: %v", vs)
 	}
 	if x := back.XMP(); x == nil || x.PDFAPart != 2 || x.PDFAConformance != "B" {
@@ -67,7 +67,7 @@ func TestPDFASavePassesItsOwnCheck(t *testing.T) {
 	}
 	// The same input and identifier give the same bytes.
 	d2 := openEditing(t, minimalPDF())
-	if err := d2.Save(&b, WithPDFA(), id); err != nil {
+	if err := d2.Save(&b, withPDFATest(), id); err != nil {
 		t.Fatal(err)
 	}
 	if sha256.Sum256(a.Bytes()) != sha256.Sum256(b.Bytes()) {
@@ -81,10 +81,10 @@ func TestPDFARefusesWithoutWriting(t *testing.T) {
 	d := openEditing(t, pdfaPage("", "/Resources<</ColorSpace<</CS0 5 0 R>>>>", "/CS0 cs 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 sc 0 0 10 10 re f",
 		"[/DeviceN ["+names+"] /DeviceGray 6 0 R]", "<</FunctionType 2/Domain [0 1]/N 1>>"))
 	var out bytes.Buffer
-	err := d.Save(&out, WithPDFA())
-	var pe *PDFAError
-	if !errors.As(err, &pe) || !errors.Is(err, ErrPDFA) {
-		t.Fatalf("want *PDFAError, got %v", err)
+	err := d.Save(&out, withPDFATest())
+	var pe *pdfaTestError
+	if !errors.As(err, &pe) || !errors.Is(err, errPDFATest) {
+		t.Fatalf("want *pdfaTestError, got %v", err)
 	}
 	if out.Len() != 0 {
 		t.Fatalf("a refused save wrote %d bytes", out.Len())
@@ -106,12 +106,12 @@ func TestPDFANameThatIsNotUTF8(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := pdfaClauses(d.CheckPDFA()); !got["6.1.8"] {
+	if got := pdfaClauses(d.checkPDFA()); !got["6.1.8"] {
 		t.Fatalf("6.1.8 missing from %v", got)
 	}
 	ok, _ := OpenBytes(pdfaPage("", "/Resources<</Font<</F1 5 0 R>>>>", "BT ET",
 		"<</Type /Font/Subtype /Type1/BaseFont /Kit#C3#A9Text>>"))
-	if got := pdfaClauses(ok.CheckPDFA()); got["6.1.8"] {
+	if got := pdfaClauses(ok.checkPDFA()); got["6.1.8"] {
 		t.Fatalf("a valid UTF-8 name was reported")
 	}
 }
@@ -144,7 +144,7 @@ func TestPDFAXMPProperties(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := false
-		for _, v := range d.CheckPDFA() {
+		for _, v := range d.checkPDFA() {
 			if v.Clause == "6.6.2.3.1" {
 				got = true
 			}
@@ -176,7 +176,7 @@ func TestPDFAEmbeddedFileMustBeAssociated(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, v := range d.CheckPDFA(WithPDFAPart(PDFAPart3)) {
+		for _, v := range d.checkPDFA(testPDFAPart(pdfaPart3)) {
 			if v.Clause == "6.8" && strings.Contains(v.Message, "/AF") {
 				return true
 			}
@@ -195,49 +195,49 @@ func TestPDFAConversionGivesUpWhenCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	var out bytes.Buffer
-	if _, err := ConvertPDFAContext(ctx, &out, minimalPDF()); !errors.Is(err, context.Canceled) {
+	if _, err := testConvert(ctx, &out, minimalPDF(), nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("convert: %v", err)
 	}
 	if out.Len() != 0 {
 		t.Fatal("a cancelled conversion wrote output")
 	}
 	d := openEditing(t, minimalPDF())
-	if _, err := d.CheckPDFAContext(ctx); !errors.Is(err, context.Canceled) {
+	if _, err := d.checkPDFAContext(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("check: %v", err)
 	}
-	if _, err := d.PreparePDFAContext(ctx); !errors.Is(err, context.Canceled) {
+	if _, err := d.preparePDFAContext(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("prepare: %v", err)
 	}
-	if _, err := ConvertPDFAReaderContext(ctx, &out, bytes.NewReader(minimalPDF()), int64(len(minimalPDF()))); !errors.Is(err, context.Canceled) {
+	if _, err := testConvert(ctx, &out, minimalPDF(), nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("reader: %v", err)
 	}
 }
 
 func TestPDFAConversionOfAPlainFile(t *testing.T) {
 	var out bytes.Buffer
-	res, err := ConvertPDFA(&out, minimalPDF(), WithConvertDocumentID(bytes.Repeat([]byte{1}, 16)))
+	res, err := testConvert(context.Background(), &out, minimalPDF(), bytes.Repeat([]byte{1}, 16))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if res.Profile != "PDF/A-2b" {
 		t.Fatalf("profile %q", res.Profile)
 	}
-	kinds := map[PDFAChangeKind]bool{}
+	kinds := map[pdfaChangeKind]bool{}
 	for _, c := range res.Changes {
 		kinds[c.Kind] = true
 	}
-	if !kinds[ChangeOutputIntentAdded] || !kinds[ChangeMetadataWritten] {
+	if !kinds[changeOutputIntentAdded] || !kinds[changeMetadataWritten] {
 		t.Fatalf("changes %v", res.Changes)
 	}
 	back, err := OpenBytes(out.Bytes())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if vs := back.CheckPDFA(); len(vs) != 0 {
+	if vs := back.checkPDFA(); len(vs) != 0 {
 		t.Fatalf("converted file fails the check: %v", vs)
 	}
 	var again bytes.Buffer
-	if _, err := ConvertPDFA(&again, minimalPDF(), WithConvertDocumentID(bytes.Repeat([]byte{1}, 16))); err != nil || !bytes.Equal(out.Bytes(), again.Bytes()) {
+	if _, err := testConvert(context.Background(), &again, minimalPDF(), bytes.Repeat([]byte{1}, 16)); err != nil || !bytes.Equal(out.Bytes(), again.Bytes()) {
 		t.Fatalf("conversion is not repeatable (%v)", err)
 	}
 }
@@ -245,8 +245,8 @@ func TestPDFAConversionOfAPlainFile(t *testing.T) {
 func TestPDFAAndPDFUAShareOnePacket(t *testing.T) {
 	d := openEditing(t, minimalPDF())
 	var out bytes.Buffer
-	err := d.Save(&out, WithPDFA(), WithPDFUA(WithPDFUAPart(PDFUA2)))
-	var pe *PDFAError
+	err := d.Save(&out, withPDFATest(), withPDFUATest(testUAPart(uaPart2)))
+	var pe *pdfaTestError
 	if !errors.As(err, &pe) {
 		t.Fatalf("PDF/A with PDF/UA-2 should be refused as PDF/A, got %v", err)
 	}
@@ -322,13 +322,13 @@ func BenchmarkConvertPDFA(b *testing.B) {
 	}
 	src := pdfaPage("", "", content.String())
 	var warm bytes.Buffer
-	if _, err := ConvertPDFA(&warm, src); err != nil {
+	if _, err := testConvert(context.Background(), &warm, src, nil); err != nil {
 		b.Fatal(err)
 	}
 	b.ReportAllocs()
 	for b.Loop() {
 		var out bytes.Buffer
-		if _, err := ConvertPDFA(&out, src); err != nil {
+		if _, err := testConvert(context.Background(), &out, src, nil); err != nil {
 			b.Fatal(err)
 		}
 	}

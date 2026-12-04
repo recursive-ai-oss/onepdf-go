@@ -198,9 +198,9 @@ Every layout row is ahead of the fastest competitor with tagging on. The table i
 onepdf takes 0.59 of fpdf's time on the report and 0.62 on the table. Tagging writes the structure tree, marked-content sequences
 and a parent tree, which is where the difference between the two onepdf columns goes.
 
-**Method.** AMD Ryzen 9 7950X3D (16 cores, 32 threads), Linux, Go 1.26.8, .NET 10, an otherwise idle machine (load average
-each group started at a load average below 2.0), `GOMAXPROCS=8`, `-benchtime=1s -count=6`, reporting medians. The C# library runs on the same
-files with 8 processors. The inputs are generated from fixed seeds; the harness, the competitors' versions and how to rerun it
+**Method.** AMD Ryzen 9 7950X3D (16 cores, 32 threads), Linux, Go 1.26.8, .NET 10, an otherwise idle machine (each
+group started at a load average below 2.0), `GOMAXPROCS=8`, `-benchtime=1s -count=6`, reporting medians. The C# library runs on
+the same files with 8 processors. The inputs are generated from fixed seeds; the harness, the competitors' versions and how to rerun it
 are in [`bench/README.md`](bench/README.md).
 
 Licensed under MIT OR Apache-2.0, (c) Recursive AI, LLC.

@@ -21,6 +21,29 @@ func contentNumber(dst []byte, v float64) []byte {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return append(dst, '0')
 	}
+	if av := math.Abs(v); av < 1e5 {
+		// Fast path: scale to ten-thousandths and round. The product is within 1e-7 of
+		// the exact value here, so unless the scaled value sits within 1e-6 of a tie
+		// the rounding is the one strconv would make.
+		x := float64(v * 1e4)
+		r := math.Round(x)
+		if d := math.Abs(x - r); d < 0.499999 {
+			n := int64(r)
+			if n < 0 {
+				dst = append(dst, '-')
+				n = -n
+			}
+			ip, fp := n/10000, n%10000
+			dst = strconv.AppendInt(dst, ip, 10)
+			if fp != 0 {
+				dst = append(dst, '.', byte('0'+fp/1000), byte('0'+fp/100%10), byte('0'+fp/10%10), byte('0'+fp%10))
+				for dst[len(dst)-1] == '0' {
+					dst = dst[:len(dst)-1]
+				}
+			}
+			return dst
+		}
+	}
 	start := len(dst)
 	dst = strconv.AppendFloat(dst, v, 'f', 4, 64)
 	// Trim "0.0000" and "1.2500" to "0" and "1.25"; "-0" becomes "0".

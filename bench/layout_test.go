@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/go-pdf/fpdf"
 	"github.com/johnfercher/maroto/v2"
@@ -175,19 +176,26 @@ func (c *opCanvas) GlyphRun(r *layout.GlyphRun) {
 		gl[i] = onepdf.ShapedGlyph{GID: int(g.ID), DX: float64(g.X-pen) * 1000 / r.Size, DY: float64(-g.Y) * 1000 / r.Size, Advance: g.Advance * 1000 / r.Size}
 		pen = g.X + g.Advance
 	}
-	for _, cl := range r.Clusters {
-		u := 0
-		for _, ch := range r.Text[:cl.TextStart] {
-			u++
-			if ch >= 0x10000 {
-				u++ // a surrogate pair
-			}
+	// UTF-16 offset of every byte of the run's text, built once.
+	u16 := make([]int, len(r.Text)+1)
+	n := 0
+	for i, ch := range r.Text {
+		u16[i] = n
+		n++
+		if ch >= 0x10000 {
+			n++ // a surrogate pair
 		}
-		for i := cl.GlyphStart; i < cl.GlyphEnd && i < len(gl); i++ {
-			gl[i].Cluster = u
+		for j := i + 1; j < len(r.Text) && !utf8.RuneStart(r.Text[j]); j++ {
+			u16[j] = n
 		}
 	}
-	pg.DrawGlyphRun(r.Glyphs[0].X, pg.Height()-r.Y, gl, r.Text)
+	u16[len(r.Text)] = n
+	for _, cl := range r.Clusters {
+		for i := cl.GlyphStart; i < cl.GlyphEnd && i < len(gl); i++ {
+			gl[i].Cluster = u16[cl.TextStart]
+		}
+	}
+	pg.ShowGlyphRun(r.Glyphs[0].X, pg.Height()-r.Y, gl, r.Text)
 }
 
 func (c *opCanvas) FillRect(r layout.Rect, col layout.Color) {

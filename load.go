@@ -75,9 +75,10 @@ func (d *Document) loadObject(num, rev, depth int) (Object, error) {
 func (d *Document) loadEntry(num int, e xrefEntry, key objKey, rev, depth int, fl *flight) (obj Object, err error) {
 	if fl != nil {
 		defer func() {
+			// A fault while reading is reported as damage in this object, so that it reaches the
+			// caller as an error and not as a panic, and the waiting loads get the same answer.
 			if r := recover(); r != nil {
-				d.cache.end(key, fl, nil, formatErr(num, -1, "internal error while reading object %d: %v", num, r))
-				panic(r)
+				obj, err = nil, formatErr(num, -1, "internal error while reading object %d: %v", num, r)
 			}
 			d.cache.end(key, fl, obj, err)
 		}()

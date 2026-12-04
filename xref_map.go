@@ -48,6 +48,10 @@ func newXrefRecs(recs []xrefRec) *xrefMap {
 }
 
 func (m *xrefMap) get(num int) (xrefEntry, bool) {
+	// A document that has no table yet (the repair scan's copy, or one made empty) has no entries.
+	if m == nil {
+		return xrefEntry{}, false
+	}
 	if uint(num) < uint(len(m.dense)) {
 		e := m.dense[num]
 		return e, e.b != xrefAbsent

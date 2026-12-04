@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -324,4 +325,31 @@ func FuzzOpenRepair(f *testing.F) {
 			}
 		}
 	})
+}
+
+// A damaged file whose objects name their type through a reference: the repair scan reads
+// objects with no table, so resolving that reference must find nothing, not fail. The
+// file is a reduced fuzz finding.
+func TestRepairScanReferenceInType(t *testing.T) {
+	data, err := os.ReadFile("testdata/repair/type-through-reference.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := OpenBytes(data)
+	if err != nil {
+		if !errors.Is(err, ErrFormat) {
+			t.Fatalf("error %v does not match ErrFormat", err)
+		}
+		return
+	}
+	defer doc.Close()
+	doc.PageCount()
+}
+
+// A nil table has no entries, whichever document it belongs to.
+func TestXrefMapNil(t *testing.T) {
+	var m *xrefMap
+	if _, ok := m.get(1); ok {
+		t.Fatal("entry in a nil table")
+	}
 }

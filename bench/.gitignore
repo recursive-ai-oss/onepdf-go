@@ -1,0 +1,5 @@
+inputs/
+results/
+reference/bin/
+reference/obj/
+.cache/

@@ -131,12 +131,7 @@ func (cv *converter) colour(o pdfaConfig) error {
 }
 
 func (cv *converter) profileRef(profile []byte, n int) (Ref, error) {
-	ps := NewStream(NewDict(), nil)
-	ps.dict.set("N", Int(n))
-	if err := ps.SetData(profile, true); err != nil {
-		return Ref{}, err
-	}
-	return cv.d.AddObject(ps)
+	return cv.d.AddObject(iccProfileStream(profile, n))
 }
 
 // metadata copies what only the old XMP packet said into the Info dictionary, then writes a new packet from

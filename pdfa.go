@@ -104,6 +104,12 @@ func withPDFAConfig(o pdfaConfig, mk func([]pdfaViolation) error) SaveOption {
 	return saveOptionFunc(func(c *saveConfig) { c.pdfa, c.pdfaErr = &o, mk })
 }
 
+// withCheckedPDFAConfig is withPDFAConfig for a caller that has just run the repairs and the check on the
+// document as it stands, with the same flavour and encryption choice: the save then does not repeat them.
+func withCheckedPDFAConfig(o pdfaConfig, mk func([]pdfaViolation) error) SaveOption {
+	return saveOptionFunc(func(c *saveConfig) { c.pdfa, c.pdfaErr, c.pdfaDone = &o, mk, true })
+}
+
 // pdfaBeforeSave is the PDF/A part of a full save: it runs before anything is written.
 func (d *Document) pdfaBeforeSave(ctx context.Context, cfg *saveConfig) error {
 	o := *cfg.pdfa
@@ -117,12 +123,14 @@ func (d *Document) pdfaBeforeSave(ctx context.Context, cfg *saveConfig) error {
 		return err
 	}
 	// An encrypted file stays a violation (6.1.3) unless the caller asked for the encryption to go.
-	vs, err := d.pdfaRun(ctx, o, true, cfg.encAction == encRemove, true)
-	if err != nil {
-		return err
-	}
-	if len(vs) > 0 {
-		return cfg.pdfaErr(vs)
+	if !cfg.pdfaDone {
+		vs, err := d.pdfaRun(ctx, o, true, cfg.encAction == encRemove, true)
+		if err != nil {
+			return err
+		}
+		if len(vs) > 0 {
+			return cfg.pdfaErr(vs)
+		}
 	}
 	// ISO 19005-2 6.1.2: the header is %PDF-1.n with n at most 7; the family writes exactly 1.7.
 	if cfg.minVersion == "" || versionLess(cfg.minVersion, "1.7") {

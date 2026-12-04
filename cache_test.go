@@ -198,13 +198,30 @@ func TestDecodedStreamsAreCached(t *testing.T) {
 	if &x[0] == &y[0] {
 		t.Error("data larger than a quarter of the budget was cached")
 	}
-	// An editable document never serves cached data: the filters may be edited.
+	// An editable document caches too, under a stamp of the stored bytes and the filters: an edit to either
+	// makes the old entry unusable, and the stream decodes afresh.
 	doc, _ := OpenBytes(b.bytes(), WithEditing())
 	o, _ := doc.Object(4)
-	x1, _ := o.(*Stream).Decode()
-	x2, _ := o.(*Stream).Decode()
-	if &x1[0] == &x2[0] {
-		t.Error("an editable document cached decoded data")
+	st := o.(*Stream)
+	x1, _ := st.Decode()
+	x2, _ := st.Decode()
+	if &x1[0] != &x2[0] {
+		t.Error("an editable document inflated an unchanged stream again")
+	}
+	if err := st.SetData([]byte("q Q"), true); err != nil {
+		t.Fatal(err)
+	}
+	x3, _ := st.Decode()
+	if string(x3) != "q Q" {
+		t.Errorf("after SetData the stream decoded to %q", x3)
+	}
+	x4, _ := st.Decode()
+	if &x3[0] != &x4[0] {
+		t.Error("replaced data was not cached")
+	}
+	st.Dict().Delete("Filter")
+	if x5, _ := st.Decode(); len(x5) == 0 || x5[0] != 0x78 {
+		t.Errorf("after the filter was removed the stream decoded to %q, want its stored bytes", x5)
 	}
 }
 

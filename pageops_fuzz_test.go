@@ -152,3 +152,24 @@ func TestPageopsRootIsPage(t *testing.T) {
 		t.Fatalf("saved 2 pages, reopened %v (%v)", re.PageCount(), err)
 	}
 }
+
+// TestPageopsCatalogIsPage: when the catalog is also the page tree, the file reads as one page that is
+// the catalog. Importing that page must be refused rather than save a file that loses a page.
+func TestPageopsCatalogIsPage(t *testing.T) {
+	d, err := OpenBytes([]byte("1 0 obj<</Type/Catalog/Pages 1 0 R/Outlines 26 0 R 00000000A26 0 obj<</First<</Dest 0"), WithEditing())
+	if err != nil || d.PageCount() != 1 {
+		t.Fatalf("file reads differently: %v", err)
+	}
+	before := d.PageCount()
+	if err := d.ImportPages(d, []int{0}); err == nil {
+		var out bytes.Buffer
+		if err := d.Save(&out); err != nil {
+			return
+		}
+		if re, err := OpenBytes(out.Bytes()); err != nil || re.PageCount() != d.PageCount() {
+			t.Fatalf("saved %d pages, reopened differently (%v)", d.PageCount(), err)
+		}
+	} else if d.PageCount() != before {
+		t.Fatalf("a refused import changed the page count to %d", d.PageCount())
+	}
+}

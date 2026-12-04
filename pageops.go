@@ -83,6 +83,13 @@ func (d *Document) pageopsSetPages(pages []*Dict) error {
 	if root == nil || root.Ref().IsZero() {
 		return editErr("the document has no page tree")
 	}
+	// A file whose catalog is also its only page tree node reads as one page, the catalog. That page cannot
+	// be listed under a parent without turning the catalog into a page, so such a file is not edited.
+	for _, pd := range pages {
+		if ty, _ := pd.Name("Type"); pd == cat || ty == "Catalog" || (!pd.Ref().IsZero() && pd.Ref() == cat.Ref()) {
+			return editErr("the catalog is used as a page")
+		}
+	}
 	cur := d.pagesFlat().pages
 	byDict := make(map[*Dict]*Page, len(cur))
 	for _, p := range cur {

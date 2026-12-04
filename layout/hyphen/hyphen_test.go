@@ -124,7 +124,7 @@ func TestResolve(t *testing.T) {
 		}
 	}
 	for _, tag := range []string{"", "x", "xx", "sv", "ru", "english", "ca", "cs"} {
-		if Supported(tag) || For(tag) != nil {
+		if _, ok := Resolve(tag); ok || For(tag) != nil {
 			t.Errorf("%q should not be supported", tag)
 		}
 	}

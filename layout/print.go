@@ -6,15 +6,6 @@ import (
 	"recursiveai.org/go/onepdf"
 )
 
-// BoxColor is how a viewer outlines a page box (/BoxColorInfo, ISO 32000-2
-// 14.11.2.2): the colour as red, green and blue between 0 and 1, the line
-// width in points (0 means 1) and, when set, the lengths of a dashed line.
-type BoxColor struct {
-	R, G, B   float64
-	LineWidth float64
-	Dash      []float64
-}
-
 // Print is the geometry of a page made for a printer: bleed and slug around
 // the trim size, printer's marks in the slug, and the boxes a print workflow
 // reads (ISO 32000-2 14.11.2). Set it on a [Document] for every section that
@@ -40,8 +31,10 @@ type Print struct {
 	// page artifacts. A slug narrower than Marks.MinimumSlug on any side is
 	// refused with an error wrapping [ErrInvalid].
 	Marks *onepdf.PrinterMarks
-	// CropColor, BleedColor, TrimColor and ArtColor set /BoxColorInfo.
-	CropColor, BleedColor, TrimColor, ArtColor *BoxColor
+	// CropColor, BleedColor, TrimColor and ArtColor set /BoxColorInfo (ISO
+	// 32000-2 14.11.2.2). Channels are clamped to 0..1, a zero LineWidth means
+	// 1, and a Dash makes the outline dashed whatever Style says.
+	CropColor, BleedColor, TrimColor, ArtColor *onepdf.BoxColor
 }
 
 // PrintBleed returns a setup with a bleed and a slug of the given widths on

@@ -3,8 +3,8 @@
 // languages (see data/NOTICES.txt for each file's copyright and licence) and
 // builds hyphenators from the caller's own patterns.
 //
-// A [Hyphenator] satisfies the layout engine's hyphenation hook
-// (layout.Hyphenator) without importing it:
+// A [Hyphenator] and an [Auto] satisfy the layout engine's hyphenation hook
+// (layout.Hyphenator) without this package importing it:
 //
 //	h := hyphen.For("de-DE")                // nil when no patterns are bundled
 //	para.Hyphenator = h

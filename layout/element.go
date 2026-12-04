@@ -4,23 +4,29 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"recursiveai.org/go/onepdf/device"
+	"recursiveai.org/go/onepdf/tag"
 	"strconv"
 	"strings"
 )
 
-// Inf is the width or height offered to an element that may take as much
+// inf is the width or height offered to an element that may take as much
 // room as it needs.
-var Inf = math.Inf(1)
+var inf = math.Inf(1)
 
-// Constraint is the room an element is offered: a width and a height (either
-// may be [Inf]) and whether nothing sits above it on its page, in which case a
-// new page would not give it more room.
+// Constraint is the room an element is offered, in points: a width W and a
+// height H, either of which may be +Inf (math.Inf(1)) when the element may take
+// as much as it needs. AtTop is true when nothing sits above the element on its
+// page, so a new page would not give it more room: an element that still does
+// not fit then reports the overflow with [Context.Overflow]; otherwise it
+// returns [NoFit] and the engine retries on the next page.
 type Constraint struct {
 	W, H  float64
 	AtTop bool
 }
 
-// Status says how an element used the room it was offered.
+// Status says how an element used the room it was offered. It is part of the
+// [Result] an [Element] returns.
 type Status uint8
 
 // Statuses.
@@ -40,13 +46,21 @@ const (
 // placed tree to draw. For Partial and Break, Next is the element that
 // continues on the following page; it is a new value, the original is
 // untouched, so an element may be laid out again.
+//
+// A Result for Complete or Partial has W and H no larger than the room
+// offered and a Node whose own W and H match.
+// A [NoFit] Result needs no other field. The zero Result is a Complete
+// element that takes no room and draws nothing.
 type Result struct {
+	// Status says how the room was used.
 	Status Status
 	// W and H are the size the element takes.
 	W, H float64
 	// Node is the placed box, with its children, relative to the parent. It
 	// is nil when nothing is drawn.
 	Node *Node
+	// Next continues the element on the following page, for Partial and
+	// Break; nil otherwise.
 	Next Element
 
 	// skip marks content that is hidden: it takes no room and containers add
@@ -60,6 +74,23 @@ type Result struct {
 // keep state between calls other than in the [Context]. An element returns
 // NoFit when it cannot start in the room offered; with AtTop set it reports
 // the overflow itself through [Context.Overflow].
+//
+// # Custom elements
+//
+// Any type that implements Element can be used wherever the package's own
+// elements go: as a [Section]'s Content or Header, or among the Items of a
+// [Column] or [Row]. The Element, [Context], [Constraint], [Result],
+// [Status], [Node], [Canvas] and [MinMaxer] types are the supported
+// extension surface and follow the module's compatibility promise.
+//
+// A leaf element measures itself and returns a [Node] whose Paint draws on a
+// [Canvas] at the position the engine gives it. A container lays out each
+// child through [Context.Layout], never by calling the child's Layout
+// directly, so that errors name the element path and nesting depth stays
+// bounded; it places the children's nodes in its own Node. Record failures
+// with [Context.Fail], overflows with [Context.Overflow] and notes with
+// [Context.Note]. Elements are values or pointers that layout never changes,
+// so that a document can be laid out more than once.
 type Element interface {
 	Layout(ctx *Context, c Constraint) Result
 }
@@ -68,7 +99,7 @@ type Element interface {
 // the narrowest width they can be set in without breaking a word or box
 // (min) and the width of their natural, unwrapped layout (max). Tables and
 // rows use it for automatic widths. An element without it counts as min 0 and
-// max the width it takes when offered [Inf].
+// max the width it takes when offered +Inf.
 type MinMaxer interface {
 	MinMax(ctx *Context) (min, max float64)
 }
@@ -94,7 +125,7 @@ type Node struct {
 	ArtifactKind ArtifactKind
 	// Transform maps the node's own coordinates (origin at its top-left
 	// corner) to the parent's before translation by X, Y.
-	Transform *Matrix
+	Transform *device.Matrix
 	// Clip clips painting to the node's box.
 	Clip bool
 	// Alpha, when above 0, sets the constant opacity of the node.
@@ -141,7 +172,7 @@ type DrawState struct {
 	// toc is set while the page is drawn to collect the table of contents.
 	toc func(ContentsEntry)
 	// stack holds the transforms of the nodes being drawn, outermost first.
-	stack []Matrix
+	stack []device.Matrix
 }
 
 // note records a diagnostic found while painting, at the path of the element
@@ -156,7 +187,7 @@ func (d *DrawState) note(path, format string, args ...any) {
 // known, otherwise through the canvas's deferred drawing, which calls paint
 // again with the counts (and the page this box is on) when they are. r is the
 // box in the coordinates of cv; paint is given the top-left corner of the box.
-func (d *DrawState) draw(cv Canvas, key string, r Rect, paint func(cv Canvas, d *DrawState, x, y float64)) {
+func (d *DrawState) draw(cv Canvas, key string, r Frame, paint func(cv Canvas, d *DrawState, x, y float64)) {
 	if dc, ok := cv.(DeferredCanvas); ok && d.deferred {
 		page, ctx := d.Page, d.ctx
 		dc.Deferred(key, r, func(fcv Canvas, total int, sections []int) {
@@ -180,13 +211,13 @@ type noLinkCanvas struct {
 }
 
 // Deferred passes a deferred drawing on, when the canvas underneath takes one.
-func (c *noLinkCanvas) Deferred(key string, r Rect, paint func(cv Canvas, total int, sections []int)) {
+func (c *noLinkCanvas) Deferred(key string, r Frame, paint func(cv Canvas, total int, sections []int)) {
 	if dc, ok := c.Canvas.(DeferredCanvas); ok {
 		dc.Deferred(key, r, paint)
 	}
 }
 
-func (c *noLinkCanvas) Link(Rect, Link) {
+func (c *noLinkCanvas) Link(Frame, Link) {
 	if !c.noted {
 		c.noted = true
 		c.d.note(c.name, "a link inside a rotation or scale is not recorded")
@@ -234,9 +265,9 @@ func (d *DrawState) PagePoint(x, y float64) (float64, float64) {
 	return x, y
 }
 
-// PageRect is the page-space bounding box of a rectangle drawn in a node's
+// PageFrame is the page-space bounding box of a rectangle drawn in a node's
 // coordinates.
-func (d *DrawState) PageRect(r Rect) Rect {
+func (d *DrawState) PageFrame(r Frame) Frame {
 	if len(d.stack) == 0 {
 		return r
 	}
@@ -246,7 +277,7 @@ func (d *DrawState) PageRect(r Rect) Rect {
 	x3, y3 := d.PagePoint(r.X+r.W, r.Y+r.H)
 	minx, maxx := min(x0, x1, x2, x3), max(x0, x1, x2, x3)
 	miny, maxy := min(y0, y1, y2, y3), max(y0, y1, y2, y3)
-	return Rect{X: minx, Y: miny, W: maxx - minx, H: maxy - miny}
+	return Frame{X: minx, Y: miny, W: maxx - minx, H: maxy - miny}
 }
 
 // Draw paints the node and its children with the parent's top-left corner at
@@ -264,13 +295,13 @@ func (n *Node) Draw(c Canvas, d *DrawState, ox, oy float64) {
 	if saved {
 		c.Save()
 		if n.Clip {
-			c.ClipRect(Rect{X: ax, Y: ay, W: n.W, H: n.H})
+			c.ClipRect(Frame{X: ax, Y: ay, W: n.W, H: n.H})
 		}
 		if n.Alpha > 0 {
 			c.SetOpacity(n.Alpha)
 		}
 		if n.Transform != nil {
-			m := n.Transform.Mul(Matrix{1, 0, 0, 1, ax, ay})
+			m := n.Transform.Mul(device.Translate(ax, ay))
 			c.Concat(m)
 			if t := n.Transform; t.A != 1 || t.B != 0 || t.C != 0 || t.D != 1 {
 				// A rotated or scaled link would need a quadrilateral: none is recorded.
@@ -309,7 +340,9 @@ type Options struct {
 	MaxPages int
 	// MaxDepth bounds the nesting of elements during layout; 0 means 256.
 	MaxDepth int
-	// Untagged turns off structure tags: no BeginTag calls are drawn.
+	// Untagged turns off the structure tree: no BeginTag calls are drawn and a
+	// PDF written from the document is untagged. It is the only switch, and
+	// output is tagged by default.
 	Untagged bool
 	// MaxDiagnostics bounds the diagnostics kept; 0 means 1000.
 	MaxDiagnostics int
@@ -361,7 +394,10 @@ type pathEntry struct {
 
 // Context carries the state of one layout run: the paragraph engine, options,
 // the element path for errors and the first error. Elements get it in
-// Layout. A Context is not safe for concurrent use.
+// Layout and use it to lay out children ([Context.Layout]), shape text through
+// its Engine, and report problems ([Context.Fail], [Context.Overflow],
+// [Context.Note]). A Context is not safe for concurrent use, and an element
+// must not keep it after Layout returns.
 type Context struct {
 	// Engine is the paragraph engine for this run.
 	Engine *Engine
@@ -568,14 +604,14 @@ func (ctx *Context) minMax(label string, idx int, e Element) (mn, mx float64) {
 		ctx.leave(n)
 		return mn, mx
 	}
-	r := ctx.Layout(label, idx, e, Constraint{W: Inf, H: Inf})
+	r := ctx.Layout(label, idx, e, Constraint{W: inf, H: inf})
 	return 0, r.W
 }
 
 // tagFor returns the one tag of an element, so the pieces of an element that
 // splits over pages share it. It returns nil when tagging is off or the
 // element sits inside a structure element that owns its text.
-func (ctx *Context) tagFor(key any, role string) *Tag {
+func (ctx *Context) tagFor(key any, role tag.Role) *Tag {
 	if ctx.opts.Untagged {
 		return nil
 	}
@@ -588,7 +624,7 @@ func (ctx *Context) tagFor(key any, role string) *Tag {
 }
 
 // newTag returns a fresh tag, or nil when tagging is off.
-func (ctx *Context) newTag(role string) *Tag {
+func (ctx *Context) newTag(role tag.Role) *Tag {
 	if ctx.opts.Untagged {
 		return nil
 	}

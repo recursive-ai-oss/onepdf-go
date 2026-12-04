@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"recursiveai.org/go/onepdf/device"
 )
 
 // errNoSplit is recorded when an element that cannot split over pages is
@@ -13,7 +14,7 @@ var errNoSplit = errors.New("layout: element cannot be split over pages")
 // noSplit records the refusal of an element whose content asks for a page
 // break; w is the width the element was offered.
 func noSplit(ctx *Context, what string, w float64) {
-	ctx.Fail(&OverflowError{Path: ctx.pathString(), AvailW: w, AvailH: Inf, NeedW: math.NaN(), NeedH: math.NaN(),
+	ctx.Fail(&OverflowError{Path: ctx.pathString(), AvailW: w, AvailH: inf, NeedW: math.NaN(), NeedH: math.NaN(),
 		Reason: fmt.Errorf("%s: content inside it needs a page break: %w", what, errNoSplit)})
 }
 
@@ -37,7 +38,7 @@ func (r Rotate) Layout(ctx *Context, c Constraint) Result {
 	if quarter {
 		offW = c.H
 	}
-	res := ctx.Layout("Rotate", -1, r.Child, Constraint{W: offW, H: Inf, AtTop: true})
+	res := ctx.Layout("Rotate", -1, r.Child, Constraint{W: offW, H: inf, AtTop: true})
 	if res.Status == NoFit {
 		return res
 	}
@@ -50,7 +51,7 @@ func (r Rotate) Layout(ctx *Context, c Constraint) Result {
 		cw = 0
 	}
 	// Corners of the turned child.
-	m := Matrix{A: cos, B: sin, C: -sin, D: cos}
+	m := device.Matrix{A: cos, B: sin, C: -sin, D: cos}
 	minx, miny, maxx, maxy := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
 	for _, p := range [4][2]float64{{0, 0}, {cw, 0}, {0, ch}, {cw, ch}} {
 		x, y := m.Apply(p[0], p[1])
@@ -74,7 +75,7 @@ func (r Rotate) Layout(ctx *Context, c Constraint) Result {
 
 // MinMax implements [MinMaxer].
 func (r Rotate) MinMax(ctx *Context) (float64, float64) {
-	res := ctx.Layout("Rotate", -1, r, Constraint{W: Inf, H: Inf, AtTop: true})
+	res := ctx.Layout("Rotate", -1, r, Constraint{W: inf, H: inf, AtTop: true})
 	return res.W, res.W
 }
 
@@ -105,7 +106,7 @@ func (s Scale) Layout(ctx *Context, c Constraint) Result {
 		return Result{Status: NoFit}
 	}
 	w, h := res.W*math.Abs(sx), res.H*math.Abs(sy)
-	m := Matrix{A: sx, D: sy}
+	m := device.Matrix{A: sx, D: sy}
 	if sx < 0 {
 		m.E = res.W * -sx
 	}

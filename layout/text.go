@@ -2,6 +2,8 @@ package layout
 
 import (
 	"fmt"
+	"recursiveai.org/go/onepdf/tag"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -13,8 +15,9 @@ import (
 // [Heading], a list marker or another element that owns its text.
 type TextBlock struct {
 	Paragraph Paragraph
-	// Role overrides the structure type ("P" by default).
-	Role string
+	// Role overrides the structure type (tag.P by default). The zero value
+	// means the default.
+	Role tag.Role
 	// Alt is not used by text; Lang is the BCP 47 language of the tag when it
 	// differs from the surroundings.
 	Lang string
@@ -96,11 +99,11 @@ func (t *TextBlock) name() string {
 	return "Text"
 }
 
-func (t *TextBlock) role() string {
-	if t.Role != "" {
+func (t *TextBlock) role() tag.Role {
+	if t.Role != 0 {
 		return t.Role
 	}
-	return "P"
+	return tag.P
 }
 
 // textPiece places as many lines of pl as fit and builds the continuation.
@@ -169,7 +172,7 @@ func textPiece(ctx *Context, c Constraint, t *TextBlock, sp *Shaped, pl *Paragra
 }
 
 func (ctx *Context) paraTag(t *TextBlock) *Tag {
-	if ctx.noPara > 0 && t.Role == "" {
+	if ctx.noPara > 0 && t.Role == 0 {
 		return nil
 	}
 	tag := ctx.tagFor(t, t.role())
@@ -311,15 +314,15 @@ type Heading struct {
 // Layout implements [Element].
 func (h Heading) Layout(ctx *Context, c Constraint) Result {
 	lvl := clampInt(h.Level, 1, 6)
-	tag := h.tag
-	if tag == nil {
-		tag = ctx.newTag("H" + string(rune('0'+lvl)))
+	ht := h.tag
+	if ht == nil {
+		ht = ctx.newTag(tag.H1 + tag.Role(lvl-1))
 	}
 	ctx.noPara++
 	r := ctx.Layout("Heading", -1, h.Child, c)
 	ctx.noPara--
 	if r.Node != nil {
-		r.Node = &Node{W: r.W, H: r.H, Tag: tag, Children: []*Node{r.Node}, Name: "Heading"}
+		r.Node = &Node{W: r.W, H: r.H, Tag: ht, Children: []*Node{r.Node}, Name: "Heading"}
 		if !h.cont && r.Status != NoFit && !r.skip {
 			// The heading is a bookmark under its own text; a table of
 			// contents lists it under that text or ListedAs. Its anchor is
@@ -343,7 +346,7 @@ func (h Heading) Layout(ctx *Context, c Constraint) Result {
 		}
 	}
 	if r.Next != nil {
-		r.Next = Heading{Level: h.Level, NoContents: h.NoContents, ListedAs: h.ListedAs, Child: r.Next, tag: tag, cont: true}
+		r.Next = Heading{Level: h.Level, NoContents: h.NoContents, ListedAs: h.ListedAs, Child: r.Next, tag: ht, cont: true}
 	}
 	return r
 }
@@ -386,33 +389,39 @@ func (a Artifact) MinMax(ctx *Context) (float64, float64) { return ctx.minMax("A
 func (a Artifact) keepWithNext() bool                     { return isKeepWithNext(a.Child) }
 
 // Tagged wraps its child in a structure element of the given role, for
-// roles the engine does not derive itself ("Figure" with Alt, "Div", "Link").
+// roles the engine does not derive itself (tag.Figure with Alt, tag.Div,
+// tag.Link). A zero Role is an error wrapping [ErrInvalid].
 type Tagged struct {
-	Role, Alt, Lang string
-	Child           Element
+	Role      tag.Role
+	Alt, Lang string
+	Child     Element
 
 	tag *Tag
 }
 
 // Layout implements [Element].
 func (t Tagged) Layout(ctx *Context, c Constraint) Result {
-	tag := t.tag
-	if tag == nil {
-		if tag = ctx.newTag(t.Role); tag != nil {
-			tag.Alt = t.Alt
+	tg := t.tag
+	if tg == nil {
+		if t.Role == 0 {
+			ctx.Fail(fmt.Errorf("%w: Tagged has no Role", ErrInvalid))
+			return Result{Status: NoFit}
+		}
+		if tg = ctx.newTag(t.Role); tg != nil {
+			tg.Alt = t.Alt
 			if t.Lang != "" {
-				tag.Lang = t.Lang
+				tg.Lang = t.Lang
 			}
 		}
 	}
 	ctx.noPara++
 	r := ctx.Layout("Tagged", -1, t.Child, c)
 	ctx.noPara--
-	if r.Node != nil && tag != nil {
-		r.Node = &Node{W: r.W, H: r.H, Tag: tag, Children: []*Node{r.Node}, Name: "Tagged"}
+	if r.Node != nil && tg != nil {
+		r.Node = &Node{W: r.W, H: r.H, Tag: tg, Children: []*Node{r.Node}, Name: "Tagged"}
 	}
 	if r.Next != nil {
-		r.Next = Tagged{t.Role, t.Alt, t.Lang, r.Next, tag}
+		r.Next = Tagged{t.Role, t.Alt, t.Lang, r.Next, tg}
 	}
 	return r
 }
@@ -445,16 +454,20 @@ func (l Language) Layout(ctx *Context, c Constraint) Result {
 func (l Language) MinMax(ctx *Context) (float64, float64) { return ctx.minMax("Language", -1, l.Child) }
 func (l Language) keepWithNext() bool                     { return isKeepWithNext(l.Child) }
 
-// StructureGroups are the grouping types [Group] takes (ISO 32000-2 14.8.4.3).
-// Aside, FENote and Title exist in PDF 2.0 only, so a PDF/UA-1 save refuses
-// them.
-var StructureGroups = []string{"Div", "Part", "Sect", "BlockQuote", "Aside", "FENote", "Title"}
+// StructureGroups returns the grouping types [Group] takes (ISO 32000-2
+// 14.8.4.3). tag.Aside, tag.FENote and tag.Title exist in PDF 2.0 only, so a
+// PDF/UA-1 save refuses them.
+func StructureGroups() []tag.Role {
+	return []tag.Role{tag.Div, tag.Part, tag.Sect, tag.BlockQuote, tag.Aside, tag.FENote, tag.Title}
+}
 
-// Group wraps its child in a grouping structure element of the given Type.
-// The paragraphs, lists and tables inside keep their own elements and become
-// the group's children. An unknown Type is an error wrapping [ErrInvalid].
+// Group is a layout element and has nothing to do with [device.Group], the
+// transparency group of a content stream. It wraps its child in a grouping structure element of the given Role,
+// one of [StructureGroups]. The paragraphs, lists and tables inside keep their
+// own elements and become the group's children. Any other Role is an error
+// wrapping [ErrInvalid].
 type Group struct {
-	Type  string
+	Role  tag.Role
 	Child Element
 
 	tag *Tag
@@ -462,26 +475,26 @@ type Group struct {
 
 // Layout implements [Element].
 func (g Group) Layout(ctx *Context, c Constraint) Result {
-	tag := g.tag
-	if tag == nil {
-		if !containsStr(StructureGroups, g.Type) {
-			ctx.Fail(fmt.Errorf("%w: unknown structure group %q", ErrInvalid, g.Type))
+	gt := g.tag
+	if gt == nil {
+		if !slices.Contains(StructureGroups(), g.Role) {
+			ctx.Fail(fmt.Errorf("%w: %v is not a structure group", ErrInvalid, g.Role))
 			return Result{Status: NoFit}
 		}
-		tag = ctx.newTag(g.Type)
+		gt = ctx.newTag(g.Role)
 	}
-	if g.Type == "Title" {
+	if g.Role == tag.Title {
 		ctx.noPara++ // the title's own text is its content
 	}
 	r := ctx.Layout("Group", -1, g.Child, c)
-	if g.Type == "Title" {
+	if g.Role == tag.Title {
 		ctx.noPara--
 	}
-	if r.Node != nil && tag != nil {
-		r.Node = &Node{W: r.W, H: r.H, Tag: tag, Children: []*Node{r.Node}, Name: "Group"}
+	if r.Node != nil && gt != nil {
+		r.Node = &Node{W: r.W, H: r.H, Tag: gt, Children: []*Node{r.Node}, Name: "Group"}
 	}
 	if r.Next != nil {
-		r.Next = Group{g.Type, r.Next, tag}
+		r.Next = Group{g.Role, r.Next, gt}
 	}
 	return r
 }

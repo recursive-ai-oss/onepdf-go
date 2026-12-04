@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"recursiveai.org/go/onepdf/tag"
 
 	"recursiveai.org/go/onepdf"
 )
@@ -129,7 +130,8 @@ const (
 	Stretch
 )
 
-// Image places a picture of a known pixel size. The engine never decodes:
+// Image is a layout element that places a picture of a known pixel size; it is
+// not [device.Image], a decoded image a content stream drew. The engine never decodes:
 // Source is handed to [Canvas.Image] as is. Width and Height are the
 // picture's natural size in points (pixels at the DPI the caller chose; see
 // [NewImage]). In tagged output an image with Alt is a "Figure"; without Alt
@@ -177,18 +179,18 @@ func (im *Image) Layout(ctx *Context, c Constraint) Result {
 			sc := math.Max(w/iw, h/ih)
 			dw, dh := float64(iw*sc), float64(ih*sc)
 			cv.Save()
-			cv.ClipRect(Rect{X: x, Y: y, W: w, H: h})
-			cv.Image(src, Rect{X: x + float64((w-dw)/2), Y: y + float64((h-dh)/2), W: dw, H: dh})
+			cv.ClipRect(Frame{X: x, Y: y, W: w, H: h})
+			cv.Image(src, Frame{X: x + float64((w-dw)/2), Y: y + float64((h-dh)/2), W: dw, H: dh})
 			cv.Restore()
 			return
 		}
-		cv.Image(src, Rect{X: x, Y: y, W: w, H: h})
+		cv.Image(src, Frame{X: x, Y: y, W: w, H: h})
 	}
 	switch {
 	case im.Decorative:
 		node = &Node{W: w, H: h, Artifact: true, Children: []*Node{node}, Name: "Image"}
 	default:
-		if tag := ctx.newTag("Figure"); tag != nil {
+		if tag := ctx.newTag(tag.Figure); tag != nil {
 			tag.Alt = im.Alt
 			node.Tag = tag
 		}

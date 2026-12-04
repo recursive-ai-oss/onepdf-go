@@ -675,7 +675,7 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 						Glyphs: []Glyph{{ID: uint16(id), X: pen}}}
 				}
 			}
-			obj.draw(c, Rect{X: pen, Y: top, W: obj.Width, H: obj.Height}, alt)
+			obj.draw(c, Frame{X: pen, Y: top, W: obj.Width, H: obj.Height}, alt)
 			pen += it.adv
 			if st.Link != nil {
 				lk := st.Link
@@ -766,7 +766,7 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 			if m.UnderlinePosition == 0 {
 				pos = -0.1 * s.it.size
 			}
-			c.FillRect(Rect{X: s.x0, Y: by - pos, W: s.x1 - s.x0, H: th}, *s.st.Color)
+			c.FillRect(Frame{X: s.x0, Y: by - pos, W: s.x1 - s.x0, H: th}, *s.st.Color)
 		}
 		if s.st.Strike {
 			th := float64(m.StrikeoutSize) * k
@@ -778,17 +778,17 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 			if m.StrikeoutPosition == 0 {
 				pos = 0.3 * s.it.size
 			}
-			c.FillRect(Rect{X: s.x0, Y: by - pos, W: s.x1 - s.x0, H: th}, *s.st.Color)
+			c.FillRect(Frame{X: s.x0, Y: by - pos, W: s.x1 - s.x0, H: th}, *s.st.Color)
 		}
 	}
 	for _, s := range links {
 		lk := *s.linkKey
 		lk.Contents = strings.TrimSpace(s.text)
 		if s.own {
-			c.Link(Rect{X: s.x0, Y: s.oy, W: s.x1 - s.x0, H: s.oh}, lk)
+			c.Link(Frame{X: s.x0, Y: s.oy, W: s.x1 - s.x0, H: s.oh}, lk)
 			continue
 		}
-		c.Link(Rect{X: s.x0, Y: lineTop, W: s.x1 - s.x0, H: l.Height}, lk)
+		c.Link(Frame{X: s.x0, Y: lineTop, W: s.x1 - s.x0, H: l.Height}, lk)
 	}
 }
 

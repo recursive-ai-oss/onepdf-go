@@ -16,7 +16,10 @@ const (
 	GradientRadial
 )
 
-// GradientStop is a colour at a position from 0 to 1 along the gradient.
+// GradientStop is a colour at a position from 0 to 1 along the gradient. Layout
+// has its own because its colours are 8-bit sRGB with optional gray or CMYK
+// values, where the content builder's stop (onepdf.GradientStop) takes a
+// [onepdf.GradientColor].
 //
 // A stop is an RGB colour by default. Set Gray (0 black to 1 white) or CMYK
 // (each 0 to 1) instead for a stop in DeviceGray or DeviceCMYK; the stops of

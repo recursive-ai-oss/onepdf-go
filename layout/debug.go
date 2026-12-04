@@ -1,5 +1,7 @@
 package layout
 
+import "recursiveai.org/go/onepdf/device"
+
 // debugLabel is the shaped name drawn on a debug box.
 type debugLabel struct{ pl *ParagraphLayout }
 
@@ -50,7 +52,7 @@ func (ctx *Context) addDebug(r *Result, name string, e Element) {
 		red := debugRed
 		p := Paragraph{Spans: []Span{{Text: name, Style: TextStyle{Size: 5, Color: &red}}}}
 		if sp, err := ctx.Engine.Shape(&p); err == nil {
-			lbl.pl = sp.Layout(Inf)
+			lbl.pl = sp.Layout(inf)
 		}
 		ctx.debug[name] = lbl
 	}
@@ -59,11 +61,11 @@ func (ctx *Context) addDebug(r *Result, name string, e Element) {
 		Paint: func(cv Canvas, d *DrawState, x, y float64) {
 			// One closed rectangle, stroked: a viewer draws four joined edges
 			// with no gaps at the corners.
-			var p Path
-			p.MoveTo(x, y)
-			p.LineTo(x+w, y)
-			p.LineTo(x+w, y+h)
-			p.LineTo(x, y+h)
+			var p device.Path
+			p.Move(x, y)
+			p.Line(x+w, y)
+			p.Line(x+w, y+h)
+			p.Line(x, y+h)
 			p.Close()
 			red := debugRed
 			cv.DrawPath(&p, &PathStyle{Stroke: &red, Width: 0.25})

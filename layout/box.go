@@ -184,7 +184,7 @@ func (b *Box) Layout(ctx *Context, c Constraint) Result {
 		return Result{Status: Complete}
 	}
 	// Border-box width.
-	bw := Inf
+	bw := inf
 	switch {
 	case b.Width > 0:
 		bw = b.Width
@@ -199,7 +199,7 @@ func (b *Box) Layout(ctx *Context, c Constraint) Result {
 	}
 	bw = max(bw, 0)
 	hIns := g.bl.Width + g.br.Width + g.pl + g.pr
-	inW := Inf
+	inW := inf
 	if finite(bw) {
 		inW = max(bw-hIns, 0)
 	}
@@ -210,7 +210,7 @@ func (b *Box) Layout(ctx *Context, c Constraint) Result {
 	}
 	vIns := topIns + botIns
 	offH := c.H
-	childH := Inf
+	childH := inf
 	cut := false
 	switch {
 	case b.AspectRatio > 0 && finite(bw):
@@ -405,16 +405,16 @@ func (b *Box) keepWithNext() bool { return isKeepWithNext(b.Child) }
 func boxPaint(cv Canvas, x, y, w, h float64, g *boxGeom, bg *Color, grad *Gradient, radius float64, first, last bool) {
 	if bg != nil && w > 0 && h > 0 {
 		if radius > 0 {
-			cv.FillRoundedRect(Rect{X: x, Y: y, W: w, H: h}, min(radius, min(w, h)/2), *bg)
+			cv.FillRoundedRect(Frame{X: x, Y: y, W: w, H: h}, min(radius, min(w, h)/2), *bg)
 		} else {
-			cv.FillRect(Rect{X: x, Y: y, W: w, H: h}, *bg)
+			cv.FillRect(Frame{X: x, Y: y, W: w, H: h}, *bg)
 		}
 	}
 	if grad != nil && w > 0 && h > 0 {
-		cv.FillGradient(Rect{X: x, Y: y, W: w, H: h}, min(radius, min(w, h)/2), grad)
+		cv.FillGradient(Frame{X: x, Y: y, W: w, H: h}, min(radius, min(w, h)/2), grad)
 	}
 	if radius > 0 && g.bt.Width > 0 && g.bt == g.bb && g.bt == g.bl && g.bt == g.br {
-		cv.StrokeRoundedRect(Rect{X: x, Y: y, W: w, H: h}, min(radius, min(w, h)/2), g.bt.Width, g.bt.Color)
+		cv.StrokeRoundedRect(Frame{X: x, Y: y, W: w, H: h}, min(radius, min(w, h)/2), g.bt.Width, g.bt.Color)
 		return
 	}
 	if s := g.bt; s.Width > 0 && first {

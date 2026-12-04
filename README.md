@@ -1,6 +1,115 @@
 # onepdf-go
 
-A pure-Go PDF library.
+A pure-Go PDF library: no cgo, no bindings, no WebAssembly. It reads, repairs and decrypts PDFs, reads their structure and
+text, interprets pages into a drawing device, and writes, edits, signs, redacts, tags, converts to PDF/A and PDF/UA, and lays
+out documents. Files are treated as untrusted: the library is written not to panic or hang on any input, and what it allocates is
+bounded by limits you can change. It never runs document code and never touches the network.
+
+```
+go get recursiveai.org/go/onepdf
+```
+
+Go 1.24 or later.
+
+## Packages
+
+| Import path | What it is for |
+|---|---|
+| `recursiveai.org/go/onepdf` | Open, repair and decrypt; objects, pages, metadata, outlines, forms, annotations; save, merge, split and page edits; content creation. |
+| `.../onepdf/device` | The drawing device the interpreter drives, with the geometry, path, colour and glyph types it passes. |
+| `.../onepdf/device/displaylist` | Records, replays and serialises the calls a device receives. |
+| `.../onepdf/text` | Text extraction: glyphs, words, lines and blocks in reading order, plain text, the shared JSON form. |
+| `.../onepdf/tag` | Tagging an untagged file, and reading and editing structure trees. |
+| `.../onepdf/pdfa` | PDF/A checks, preparation, conformance saves and conversion of existing files. |
+| `.../onepdf/pdfua` | PDF/UA checks, preparation and conformance saves. |
+| `.../onepdf/redact` | Removing content for good. |
+| `.../onepdf/sign` | Verifying and writing digital signatures, timestamps and two-phase signing. |
+| `.../onepdf/layout` | Laying out documents in code: text, boxes, tables, lists, pages, headers and footers, tagged PDF output. |
+| `.../onepdf/layout/hyphen` | Hyphenation patterns for the layout engine. |
+| `.../onepdf/fonts` | A nested module with substitute fonts (Liberation, Noto); see *Fonts*. |
+
+Each package has two layers: a short happy path (open, extract, fill, save) built on a low layer you can use directly
+(objects, the content-stream interpreter and its device, the writer).
+
+## Examples
+
+The snippets are the examples in `readme_example_test.go`, which `go test` runs. `doc` is an `*onepdf.Document` from
+`onepdf.OpenFile(path)` or `onepdf.OpenBytes(data)`; add `onepdf.WithEditing()` to change it.
+
+### Extract text
+
+```go
+doc, err := onepdf.OpenFile("letter.pdf")
+if err != nil {
+	log.Fatal(err)
+}
+s, err := text.Plain(doc) // reading order; text.Extract gives words, lines and blocks
+```
+
+### Fill a form and save
+
+```go
+doc, _ := onepdf.OpenFile("form.pdf", onepdf.WithEditing())
+err := doc.Form().Fill(map[string]any{"name": "Ada", "agree": true})
+err = doc.SaveFile("filled.pdf")
+```
+
+### Sign
+
+```go
+cred, err := sign.NewCredential(cert, key) // an *x509.Certificate and its RSA or ECDSA key
+doc, _ := onepdf.OpenFile("in.pdf", onepdf.WithEditing())
+res, err := sign.Sign(doc, out, cred, sign.WithReason("I approve"))
+
+report, err := sign.Verify(signedDoc, sign.WithTrustAnchors(root)) // report.Signatures[i].IsValid
+```
+
+### Convert to PDF/A
+
+```go
+res, err := pdfa.Convert(ctx, dst, src, size) // PDF/A-2b; res.Changes lists what was repaired
+```
+
+### Tag an untagged file
+
+```go
+doc, _ := onepdf.OpenFile("in.pdf", onepdf.WithEditing())
+pages, _ := text.Extract(doc, text.WithRetainGlyphs(true))
+_, err := tag.Tag(doc, pages, func(b tag.BlockInfo) tag.BlockRole {
+	if b.BlockIndex == 0 {
+		return tag.BlockHeading(1) // you choose every role
+	}
+	return tag.BlockParagraph()
+}, tag.WithLanguage("en"))
+```
+
+### Redact
+
+```go
+doc, _ := onepdf.OpenFile("in.pdf", onepdf.WithEditing())
+res, err := redact.Apply(doc, []redact.Region{{Page: 0, Rect: area}}) // glyphs, paths and pixels under area are gone
+err = doc.Save(out)
+```
+
+### Lay out a document
+
+```go
+fonts := layout.NewFonts()
+fonts.Add(fontBytes, layout.FontSpec{Family: "Mono"})
+doc := &layout.Document{
+	Fonts:        fonts,
+	DefaultStyle: layout.TextStyle{Size: 12},
+	Sections: []*layout.Section{{
+		Size:    layout.A4,
+		Margin:  layout.All(layout.Mm(20)),
+		Content: layout.Text("Hello from layout."),
+	}},
+}
+_, err := doc.WritePDF(out, layout.WithTitle("Hello"), layout.WithLanguage("en"))
+```
+
+The PDF is tagged by default. `layout.WithSaveOptions` takes the save options of the core package, so a PDF/A or PDF/UA file
+is `layout.WithSaveOptions(pdfa.WithPDFA())` or `layout.WithSaveOptions(pdfua.WithPDFUA())`.
 
 ## Fonts
 

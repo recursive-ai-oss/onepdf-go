@@ -247,6 +247,9 @@ type Input struct {
 	// caller must not use Glyphs afterwards.
 	Consume bool
 	// Scratch, when set, supplies the analysis' work arrays; see [Scratch].
+	// The Words of the result's lines are stored in the Scratch: they stay valid
+	// only until it is used for another page, so the caller converts or copies
+	// the blocks first.
 	Scratch *Scratch
 }
 

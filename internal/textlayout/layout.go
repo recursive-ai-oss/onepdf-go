@@ -101,6 +101,7 @@ type lineSpan struct{ lo, hi int }
 func (c *layoutClass) useScratch(k int) {
 	c.cs = &c.sc.cls[k]
 	c.wordArena = c.cs.words[:0]
+	c.frags, c.lines = c.cs.frags[:0], c.cs.lines[:0]
 }
 
 // releaseScratch gives the slot its words array back, emptied so that it holds
@@ -108,6 +109,7 @@ func (c *layoutClass) useScratch(k int) {
 func (c *layoutClass) releaseScratch() {
 	clear(c.wordArena)
 	c.cs.words = c.wordArena[:0]
+	c.cs.frags, c.cs.lines = c.frags[:0], c.lines[:0]
 }
 
 func isCJKRune(r rune) bool {
@@ -158,14 +160,14 @@ func hasRune(s string, set ...rune) bool {
 }
 
 // splitByClass lists the glyph indices of each direction class.
-func splitByClass(cls []int8) (by [4][]int) {
+func splitByClass(cls []int8, sc *Scratch) (by [4][]int) {
 	var n [4]int
 	for _, k := range cls {
 		n[k]++
 	}
 	for k := range by {
 		if n[k] > 0 {
-			by[k] = make([]int, 0, n[k])
+			by[k] = grow(&sc.cls[k].idx, n[k])[:0]
 		}
 	}
 	for i, k := range cls {

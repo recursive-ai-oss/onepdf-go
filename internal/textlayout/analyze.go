@@ -39,6 +39,7 @@ func scratchOf(in Input) *Scratch {
 func AnalyzeBlocks(in Input, o Options) *Page {
 	p := &Page{Index: in.Index, Width: in.Width, Height: in.Height}
 	sc := scratchOf(in)
+	sc.woff = 0 // the page's words start a fresh slab
 	gs := clean(in.Glyphs, in.Side, in.Width, in.Height, &o, in.Consume, sc)
 	p.Glyphs, p.Side = gs, in.Side
 	pageRTL := rtlShare(gs)
@@ -161,7 +162,7 @@ func layoutGlyphs(gs []Glyph, idx []int, pageRTL bool, o *Options, sc *Scratch) 
 			stacked[i] = true
 		}
 	}
-	byClass := splitByClass(cls)
+	byClass := splitByClass(cls, sc)
 	order := []int{0, 1, 2, 3}
 	sort.SliceStable(order, func(a, b int) bool { return len(byClass[order[a]]) > len(byClass[order[b]]) })
 	var vbs []visBlock
@@ -182,7 +183,7 @@ func layoutGlyphs(gs []Glyph, idx []int, pageRTL bool, o *Options, sc *Scratch) 
 			vbs = append(vbs, c.blockLines(b))
 		}
 	}
-	blocks := finishBlocks(vbs, sub, pageRTL, o)
+	blocks := finishBlocks(vbs, sub, pageRTL, o, sc)
 	for _, c := range used {
 		if c != nil {
 			c.releaseScratch()

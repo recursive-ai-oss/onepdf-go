@@ -106,8 +106,8 @@ func TestOrderLineLTRMatchesGeneral(t *testing.T) {
 			w.gl = []int{i}
 			vl.words = append(vl.words, w)
 		}
-		fast := orderLineLTR(&vl)
-		slow := orderLine(&vl, false, true, nil) // the general path (no controls are present)
+		fast := orderLineLTR(&vl, nil)
+		slow := orderLine(&vl, false, true, nil, nil) // the general path (no controls are present)
 		if !reflect.DeepEqual(fast, slow) {
 			t.Fatalf("round %d: %+v differs from %+v", round, fast, slow)
 		}

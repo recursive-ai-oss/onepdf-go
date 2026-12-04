@@ -2,6 +2,7 @@ package text
 
 import (
 	"context"
+	"runtime"
 	"testing"
 
 	"recursiveai.org/go/onepdf"
@@ -98,5 +99,28 @@ func TestPlainContentOrderCancelled(t *testing.T) {
 	cancel()
 	if _, err := PlainContext(ctx, doc, WithMode(ContentOrder)); err == nil {
 		t.Fatal("want an error from a cancelled context")
+	}
+}
+
+// The layout's work arrays and the words of its lines live in the worker's
+// scratch, so a page of 40 lines allocates a bounded number of bytes: about
+// 60 KB now, 160 KB before the arrays moved there.
+func TestExtractBytesBound(t *testing.T) {
+	const pages = 150
+	doc, err := onepdf.OpenBytes(benchDocument(pages, 40))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Extract(doc, WithParallelism(1)); err != nil { // warm the document's caches
+		t.Fatal(err)
+	}
+	var a, b runtime.MemStats
+	runtime.ReadMemStats(&a)
+	if _, err := Extract(doc, WithParallelism(1)); err != nil {
+		t.Fatal(err)
+	}
+	runtime.ReadMemStats(&b)
+	if per := (b.TotalAlloc - a.TotalAlloc) / pages; per > 130<<10 {
+		t.Fatalf("%d bytes allocated per page, want at most 130 KiB", per)
 	}
 }

@@ -157,8 +157,8 @@ func clean(in []Glyph, side *Side, w, h float64, o *Options, consume bool, sc *S
 			out = append(out, *g)
 		}
 	}
-	// /ActualText: the first glyph of a span carries the string, the rest
-	// keep their geometry and lose their text.
+	// /ActualText: the first glyph of a span carries the string and the
+	// span's box, the rest lose their text and their advance.
 	var carrier map[int32]bool
 	for i := range out {
 		if out[i].Span > 0 && out[i].Actual != 0 {

@@ -348,6 +348,7 @@ func (b *Barcode) Layout(ctx *Context, c Constraint) Result {
 	return Result{Status: Complete, W: g.w, H: totalH, Node: node}
 }
 
+// String describes the barcode by symbology and value, for debug output.
 func (b *Barcode) String() string { return fmt.Sprintf("Barcode(%d, %q)", b.Symbology, b.Value) }
 
 // eanGuard reports whether module j of an EAN or UPC symbol of n modules is

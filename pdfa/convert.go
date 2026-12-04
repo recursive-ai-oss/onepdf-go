@@ -106,6 +106,9 @@ func conversion(in *conform.Conversion, err error) (*Conversion, error) {
 // Cancellation is checked between fonts, pages and objects; a cancelled conversion returns the context's error
 // and writes nothing.
 func Convert(ctx context.Context, dst io.Writer, src io.ReaderAt, size int64, opts ...Option) (*Conversion, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	c := newConfig(opts)
 	if err := conform.Engine.ConvertCheck(c.convert()); err != nil {
 		return nil, err
@@ -126,6 +129,9 @@ func Convert(ctx context.Context, dst io.Writer, src io.ReaderAt, size int64, op
 // is moved into place only when the conversion succeeded, so a refusal or a cancellation leaves an existing
 // dstPath untouched. See [Convert].
 func ConvertFile(ctx context.Context, dstPath, srcPath string, opts ...Option) (*Conversion, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	data, err := os.ReadFile(srcPath)
 	if err != nil {
 		return nil, err
@@ -155,5 +161,8 @@ func ConvertFile(ctx context.Context, dstPath, srcPath string, opts ...Option) (
 // repairs made before a cancellation stay in the document. [WithPassword] is ignored: the document is open.
 // See [Convert].
 func ConvertDocument(ctx context.Context, doc *onepdf.Document, dst io.Writer, opts ...Option) (*Conversion, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return conversion(conform.Engine.ConvertDoc(ctx, doc, dst, newConfig(opts).convert(), makeError))
 }

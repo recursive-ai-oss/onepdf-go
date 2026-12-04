@@ -17,6 +17,9 @@ func (t *Tree) FindMissingContent() ([]Node, error) {
 // FindMissingContentContext is FindMissingContent that stops when ctx is done
 // and returns ctx's error with what it had found. It checks between references.
 func (t *Tree) FindMissingContentContext(ctx context.Context) ([]Node, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if t.IsStale() {
 		return nil, staleError{}
 	}

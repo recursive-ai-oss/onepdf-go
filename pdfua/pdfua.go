@@ -203,6 +203,9 @@ func Check(doc *onepdf.Document, part Part) []Violation {
 // CheckContext is [Check] with cancellation, checked between pages. It returns the findings so far and the
 // context's error when it stops early.
 func CheckContext(ctx context.Context, doc *onepdf.Document, part Part) ([]Violation, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	v, err := conform.Engine.CheckUA(ctx, doc, part.norm())
 	return violations(v), err
 }
@@ -223,6 +226,9 @@ func Prepare(doc *onepdf.Document, opts ...Option) ([]Violation, error) {
 
 // PrepareContext is [Prepare] with cancellation.
 func PrepareContext(ctx context.Context, doc *onepdf.Document, opts ...Option) ([]Violation, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	v, err := conform.Engine.PrepareUA(ctx, doc, newConfig(opts))
 	return violations(v), err
 }

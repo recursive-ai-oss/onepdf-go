@@ -264,6 +264,9 @@ func Check(doc *onepdf.Document, opts ...Option) []Violation {
 // CheckContext is [Check] with cancellation, checked between objects and pages. A cancelled check returns what
 // it had found and the context's error.
 func CheckContext(ctx context.Context, doc *onepdf.Document, opts ...Option) ([]Violation, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	vs, err := conform.Engine.CheckPDFA(ctx, doc, newConfig(opts).engine())
 	return violations(vs), err
 }
@@ -279,6 +282,9 @@ func Prepare(doc *onepdf.Document, opts ...Option) ([]Violation, error) {
 // PrepareContext is [Prepare] with cancellation. A cancelled preparation returns the context's error and
 // leaves the repairs made so far in the document.
 func PrepareContext(ctx context.Context, doc *onepdf.Document, opts ...Option) ([]Violation, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	vs, err := conform.Engine.PreparePDFA(ctx, doc, newConfig(opts).engine())
 	return violations(vs), err
 }

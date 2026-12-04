@@ -161,6 +161,9 @@ func Open(r io.ReaderAt, size int64, opts ...Option) (*Document, error) {
 // above all rebuilding a large damaged file, checks ctx between reads and then
 // returns ctx's error. Once Open returns, ctx no longer matters.
 func OpenContext(ctx context.Context, r io.ReaderAt, size int64, opts ...Option) (*Document, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if size < 0 {
 		return nil, formatErr(-1, -1, "negative size")
 	}
@@ -175,6 +178,9 @@ func OpenBytes(data []byte, opts ...Option) (*Document, error) {
 
 // OpenBytesContext is OpenBytes that stops when ctx is done, as OpenContext does.
 func OpenBytesContext(ctx context.Context, data []byte, opts ...Option) (*Document, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return openSourceContext(ctx, &memSource{data: data}, newConfig(opts))
 }
 
@@ -187,6 +193,9 @@ func OpenReader(r io.Reader, opts ...Option) (*Document, error) {
 // OpenReaderContext is OpenReader that stops when ctx is done, both while
 // reading r and while opening the data. It returns ctx's error then.
 func OpenReaderContext(ctx context.Context, r io.Reader, opts ...Option) (*Document, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	const maxRead = 2 << 30
 	data, err := io.ReadAll(io.LimitReader(ctxReader{ctx, r}, maxRead+1))
 	if err != nil {
@@ -221,6 +230,9 @@ func OpenFile(path string, opts ...Option) (*Document, error) {
 // The file's modification time is compared with the one seen at open at most
 // every 100 ms, besides its length on every read; a change gives ErrSourceChanged.
 func OpenFileContext(ctx context.Context, path string, opts ...Option) (*Document, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err

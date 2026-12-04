@@ -92,6 +92,9 @@ func (d *Document) Flatten(opts ...FlattenOption) (FlattenResult, error) {
 // document then holds the pages already flattened and still lists the others' annotations; close it
 // and reopen the source, or call Flatten again, which finishes the job.
 func (d *Document) FlattenContext(ctx context.Context, opts ...FlattenOption) (FlattenResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	cfg := &flattenConfig{mode: AnnotationsView, fields: true, generate: true}
 	for _, o := range opts {
 		if o != nil {

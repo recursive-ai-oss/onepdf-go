@@ -123,3 +123,11 @@ func FuzzZlibLiterals(f *testing.F) {
 		}
 	})
 }
+
+func TestDistCodeTable(t *testing.T) {
+	for d := 1; d <= windowSize; d++ {
+		if got, want := distCode(d), searchDist(d); got != want {
+			t.Fatalf("distCode(%d) = %d, want %d", d, got, want)
+		}
+	}
+}

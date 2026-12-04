@@ -14,13 +14,27 @@ import (
 	"sync"
 )
 
+// params are the match search's limits.
+type params struct {
+	chain  int // hash-chain candidates examined per position
+	good   int // a match this long ends the search
+	lazy   int // below this length, the next position is searched for a longer match
+	insert int // a match longer than this adds only its first position to the hash chains
+}
+
+var (
+	// defaultParams are the limits of Zlib: a close-to-best result for any data.
+	defaultParams = params{chain: 48, good: 128, lazy: 128, insert: 1 << 30}
+	// fastParams trade a little size for speed: for the repetitive page content the writer
+	// compresses, they cost a few percent of size for a quarter less time.
+	fastParams = params{chain: 8, good: 32, lazy: 8, insert: 16}
+)
+
 const (
 	windowSize   = 1 << 15
 	minMatch     = 3
 	maxMatch     = 258
 	hashBits     = 15
-	maxChain     = 48
-	goodEnough   = 128
 	maxBlockToks = 1 << 15
 )
 
@@ -33,6 +47,9 @@ var (
 	lengthCode [maxMatch - minMatch + 1]uint8
 	// codeOrder is the order in which code-length code lengths are sent (RFC 1951 3.2.7).
 	codeOrder = [19]uint8{16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15}
+
+	distLow  [256]uint8
+	distHigh [256]uint8
 
 	fixedLit  [288]uint8
 	fixedDist [30]uint8
@@ -62,6 +79,10 @@ func init() {
 		distBase[i] = d
 		d += 1 << distExtra[i]
 	}
+	for i := 0; i < 256; i++ {
+		distLow[i] = uint8(searchDist(i + 1))
+		distHigh[i] = uint8(searchDist(i<<7 + 1))
+	}
 	for i := range fixedLit {
 		switch {
 		case i < 144:
@@ -79,8 +100,8 @@ func init() {
 	}
 }
 
-func distCode(dist int) int {
-	// Binary search over distBase.
+// searchDist finds a distance's code by binary search over distBase; it builds the tables.
+func searchDist(dist int) int {
 	lo, hi := 0, 29
 	for lo < hi {
 		mid := (lo + hi + 1) / 2
@@ -91,6 +112,16 @@ func distCode(dist int) int {
 		}
 	}
 	return lo
+}
+
+// distCode is the distance code for a distance of 1 to 32768. Distances up to 256 index a
+// table directly; longer ones index it by dist>>7, where each code's range starts on a
+// multiple of 128 (RFC 1951 3.2.5).
+func distCode(dist int) int {
+	if dist <= 256 {
+		return int(distLow[dist-1])
+	}
+	return int(distHigh[(dist-1)>>7])
 }
 
 // token is a literal (match bit clear, value in the low byte) or a match
@@ -139,11 +170,18 @@ var statePool = sync.Pool{New: func() any { return new(state) }}
 
 // Zlib returns src compressed as a zlib stream. The result for empty input is a valid empty stream.
 // It is safe for concurrent use; encoder memory is pooled between calls.
-func Zlib(src []byte) []byte {
+func Zlib(src []byte) []byte { return zlibWith(src, defaultParams) }
+
+// ZlibFast is Zlib with a shorter search for repeats: about a quarter faster on repetitive
+// text such as page content, and a few percent larger on it. It is safe for
+// concurrent use and deterministic.
+func ZlibFast(src []byte) []byte { return zlibWith(src, fastParams) }
+
+func zlibWith(src []byte, pr params) []byte {
 	st := statePool.Get().(*state)
 	w := &bitWriter{out: st.out[:0]}
 	w.out = append(w.out, 0x78, 0x9c)
-	e := &encoder{w: w, src: src, st: st, toks: st.toks[:0]}
+	e := &encoder{w: w, src: src, st: st, toks: st.toks[:0], pr: pr}
 	e.run()
 	w.flush()
 	sum := adler32.Checksum(src)
@@ -173,6 +211,8 @@ type encoder struct {
 	start int
 	// open leaves the last block unfinished, for a chunk that is followed by others.
 	open bool
+	// pr limits the match search; the zero value is not usable.
+	pr params
 	// literals codes every byte as itself, with no search for matches.
 	literals bool
 }
@@ -207,6 +247,7 @@ func (e *encoder) run() {
 	}
 	st := e.st
 	head, prev := &st.head, &st.prev
+	pr := e.pr
 	// Entries are base+position+1; anything at or below base is from an
 	// earlier stream (or empty).
 	if int64(st.base)+int64(n)+1 > 1<<31-1 {
@@ -232,7 +273,7 @@ func (e *encoder) run() {
 		}
 		cand := head[hash3(src[i:])]
 		best := minMatch - 1
-		for chain := 0; cand > base && chain < maxChain; chain++ {
+		for chain := 0; cand > base && chain < pr.chain; chain++ {
 			c := int(cand - base - 1)
 			d := i - c
 			if d > windowSize {
@@ -242,7 +283,7 @@ func (e *encoder) run() {
 				l := matchLen(src, c, i, limit)
 				if l > best {
 					best, dist = l, d
-					if l >= goodEnough || l == limit {
+					if l >= pr.good || l == limit {
 						break
 					}
 				}
@@ -272,7 +313,7 @@ func (e *encoder) run() {
 		if l >= minMatch {
 			// Lazy matching: a longer match one byte on beats this one.
 			insert(i)
-			if l < goodEnough && i+1 < n {
+			if l < pr.lazy && i+1 < n {
 				l2, d2 := find(i + 1)
 				if l2 > l {
 					e.toks = append(e.toks, token(src[i]))
@@ -282,8 +323,10 @@ func (e *encoder) run() {
 				}
 			}
 			e.toks = append(e.toks, matchBit|token(l)<<16|token(d))
-			for k := 1; k < l; k++ {
-				insert(i + k)
+			if l <= pr.insert {
+				for k := 1; k < l; k++ {
+					insert(i + k)
+				}
 			}
 			i += l
 		} else {
@@ -676,7 +719,7 @@ func zlibChunked(src []byte, chunk int, literals bool) []byte {
 func rawPiece(src []byte, literals bool) []byte {
 	st := statePool.Get().(*state)
 	w := &bitWriter{out: st.out[:0]}
-	e := &encoder{w: w, src: src, st: st, toks: st.toks[:0], open: true, literals: literals}
+	e := &encoder{w: w, src: src, st: st, toks: st.toks[:0], open: true, literals: literals, pr: defaultParams}
 	e.run()
 	w.bits(0, 3)
 	w.flush()

@@ -8,11 +8,12 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"recursiveai.org/go/onepdf/tag"
+	"sync"
 	"unicode/utf8"
 
 	"recursiveai.org/go/onepdf"
 	"recursiveai.org/go/onepdf/device"
+	"recursiveai.org/go/onepdf/tag"
 )
 
 // PDFOption configures [Document.WritePDF] and [NewPDFTarget].
@@ -619,6 +620,15 @@ func (c *pdfCanvas) GlyphRun(r *GlyphRun) {
 	showGlyphRun(c.p.ContentBuilder, c.h, r, f)
 }
 
+// showScratch holds the glyph and offset arrays a run is converted through; the writer
+// keeps neither, so one set serves every run.
+type showScratch struct {
+	gl  []onepdf.ShapedGlyph
+	u16 []int
+}
+
+var showPool = sync.Pool{New: func() any { return new(showScratch) }}
+
 // showGlyphRun shows a run of glyphs on a content builder whose page is h
 // points high (the engine's coordinates have y down).
 func showGlyphRun(p *onepdf.ContentBuilder, h float64, r *GlyphRun, f onepdf.CreatedFont) {
@@ -626,29 +636,52 @@ func showGlyphRun(p *onepdf.ContentBuilder, h float64, r *GlyphRun, f onepdf.Cre
 		standardRun(p, h, r, f)
 		return
 	}
-	// Cluster indexes are UTF-16 offsets into the text.
-	u16 := make([]int, len(r.Text)+1)
-	n := 0
-	for i, ch := range r.Text {
-		u16[i] = n
-		if ch >= 0x10000 {
-			n += 2
-		} else {
-			n++
-		}
-		for j := i + 1; j < len(r.Text) && !utf8.RuneStart(r.Text[j]); j++ {
-			u16[j] = n
+	sc := showPool.Get().(*showScratch)
+	defer showPool.Put(sc)
+	if cap(sc.gl) < len(r.Glyphs) {
+		sc.gl = make([]onepdf.ShapedGlyph, len(r.Glyphs), len(r.Glyphs)+len(r.Glyphs)/4)
+	}
+	gl := sc.gl[:len(r.Glyphs)]
+	for i, g := range r.Glyphs {
+		gl[i] = onepdf.ShapedGlyph{GID: int(g.ID)}
+	}
+	// Cluster indexes are UTF-16 offsets into the text. In ASCII text, the usual case, a
+	// byte offset is already one.
+	ascii := true
+	for i := 0; i < len(r.Text); i++ {
+		if r.Text[i] >= 0x80 {
+			ascii = false
+			break
 		}
 	}
-	u16[len(r.Text)] = n
-	gl := make([]onepdf.ShapedGlyph, len(r.Glyphs))
-	for i, g := range r.Glyphs {
-		gl[i].GID = int(g.ID)
+	var u16 []int
+	n := len(r.Text)
+	if !ascii {
+		if cap(sc.u16) < len(r.Text)+1 {
+			sc.u16 = make([]int, len(r.Text)+1, len(r.Text)+1+len(r.Text)/4)
+		}
+		u16 = sc.u16[:len(r.Text)+1]
+		n = 0
+		for i, ch := range r.Text {
+			u16[i] = n
+			if ch >= 0x10000 {
+				n += 2
+			} else {
+				n++
+			}
+			for j := i + 1; j < len(r.Text) && !utf8.RuneStart(r.Text[j]); j++ {
+				u16[j] = n
+			}
+		}
+		u16[len(r.Text)] = n
 	}
 	for _, cl := range r.Clusters {
 		start := 0
 		if cl.TextStart >= 0 && cl.TextStart <= len(r.Text) {
-			start = u16[cl.TextStart]
+			start = cl.TextStart
+			if !ascii {
+				start = u16[cl.TextStart]
+			}
 		}
 		if n > 0 && start >= n {
 			start = n - 1

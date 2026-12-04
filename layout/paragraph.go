@@ -2,6 +2,7 @@ package layout
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,6 +34,7 @@ type Engine struct {
 	bidi   onefont.Bidi
 	run    onefont.Run
 	chains map[string]*chainEntry
+	last   *lastChain
 	// Defaults is the style every paragraph's own style is merged over.
 	Defaults TextStyle
 
@@ -59,6 +61,27 @@ func NewEngine(f *Fonts) *Engine {
 func (e *Engine) Fonts() *Fonts { return e.fonts }
 
 func (e *Engine) chainFor(st *TextStyle) (*chainEntry, error) {
+	// Consecutive paragraphs mostly share one style, so the last answer is kept: it saves
+	// building the map key, which allocated on every call.
+	if l := e.last; l != nil && l.weight == st.Weight && l.width == st.Width && l.italic == st.Italic && slices.Equal(l.families, st.Families) {
+		return l.ce, nil
+	}
+	ce, err := e.chainForSlow(st)
+	if err == nil {
+		e.last = &lastChain{families: slices.Clone(st.Families), weight: st.Weight, width: st.Width, italic: st.Italic, ce: ce}
+	}
+	return ce, err
+}
+
+// lastChain is the style chainFor answered last, and its answer.
+type lastChain struct {
+	families      []string
+	weight, width int
+	italic        bool
+	ce            *chainEntry
+}
+
+func (e *Engine) chainForSlow(st *TextStyle) (*chainEntry, error) {
 	var kb strings.Builder
 	for _, f := range st.Families {
 		kb.WriteString(f)
@@ -588,6 +611,9 @@ func padTag(s string) string {
 	return s
 }
 
+// dirOptions are the shaping options of a piece with no language or features, by bidi level parity.
+var dirOptions = [2][]onefont.ShapeOption{{onefont.WithDirection(onefont.DirectionLTR)}, {onefont.WithDirection(onefont.DirectionRTL)}}
+
 func (e *Engine) shapePiece(sp *Shaped, hs, a, b, si int, level uint8) error {
 	st := &sp.styles[si]
 	ce, err := e.chainFor(st)
@@ -601,18 +627,22 @@ func (e *Engine) shapePiece(sp *Shaped, hs, a, b, si int, level uint8) error {
 	}
 	var runBuf [1]onefont.FontRun
 	runs := runBuf[:0]
-	if len(ce.faces) == 1 {
-		// A chain of one font has nothing to choose between: the piece is one run.
-		runs = append(runs, onefont.FontRun{Start: 0, End: len(piece), Font: 0})
-	} else {
-		for fr := range ce.chain.Runs(piece) {
-			runs = append(runs, fr)
-		}
+	for fr := range ce.chain.Runs(piece) {
+		runs = append(runs, fr)
 	}
 	for _, fr := range runs {
 		face := ce.faces[fr.Font]
 		sub := piece[fr.Start:fr.End]
 		off := hs + a + fr.Start
+		plain := st.Language == "" && st.Script != Superscript && st.Script != Subscript && face.Standard == "" && len(st.Features) == 0
+		if plain {
+			// The common case reuses one option slice per direction instead of building it per piece.
+			if err := e.shaper.Shape(&e.run, sub, face.Font, dirOptions[level&1]...); err != nil {
+				return err
+			}
+			e.itemsFromRun(sp, face, off, len(sub), si, level, 1, 0)
+			continue
+		}
 		opts := []onefont.ShapeOption{onefont.WithDirection(dir)}
 		if st.Language != "" {
 			opts = append(opts, onefont.WithLanguage(st.Language))
@@ -644,7 +674,7 @@ func (e *Engine) shapePiece(sp *Shaped, hs, a, b, si int, level uint8) error {
 			if same {
 				// No font forms: scale and shift.
 				scale = scriptScale
-				m := face.Font.Metrics()
+				m := face.metrics()
 				upem := float64(face.Font.UnitsPerEm())
 				if st.Script == Superscript {
 					y := float64(m.SuperscriptYOffset)

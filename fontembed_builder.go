@@ -21,6 +21,9 @@ type embeddedFont struct {
 	codes []byte // two-byte code of every glyph, built on first use
 	// advances caches each glyph's /W advance in thousandths, -1 until asked.
 	advances []int32
+	// knownSet and knownText mirror emb.text by glyph, so use need not look in the map.
+	knownSet  []bool
+	knownText []string
 }
 
 func newEmbeddedFont(owner any, file *FontFile, opts []EmbedOption) (*embeddedFont, error) {
@@ -148,12 +151,41 @@ func (f *embeddedFont) encodeRune(r rune, note func(string)) ([]byte, float64) {
 
 // use records a glyph shown; the font is rewritten at the next save if it is new.
 func (f *embeddedFont) use(g int, text string) (mapped bool) {
+	// Glyphs seen before are answered from a table indexed by glyph; the map is only
+	// consulted, and written, when a glyph is new or first gets text.
+	if g < len(f.knownSet) && f.knownSet[g] {
+		old := f.knownText[g]
+		if old != "" || text == "" {
+			return text != "" && old == text
+		}
+	}
 	old, seen := f.emb.text[g]
 	if !seen || (old == "" && text != "") {
 		f.emb.text[g] = text
 		f.dirty = true
 	}
-	return text != "" && f.emb.text[g] == text
+	cur := f.emb.text[g]
+	if f.knownSet == nil {
+		n := f.file.GlyphCount()
+		f.knownSet, f.knownText = make([]bool, n), make([]string, n)
+	}
+	if g < len(f.knownSet) {
+		f.knownSet[g], f.knownText[g] = true, cur
+	}
+	return text != "" && cur == text
+}
+
+// codeLocked is the two-byte code of a glyph; f.mu is held and gid is in range.
+func (f *embeddedFont) codeLocked(gid int) []byte {
+	if f.codes == nil {
+		// Every glyph's two-byte code in one table, so showing glyphs allocates nothing.
+		n := f.file.GlyphCount()
+		f.codes = make([]byte, 2*n)
+		for g := 0; g < n; g++ {
+			f.codes[2*g], f.codes[2*g+1] = byte(g>>8), byte(g)
+		}
+	}
+	return f.codes[2*gid : 2*gid+2 : 2*gid+2]
 }
 
 func (f *embeddedFont) encodeGlyph(gid int, text string) ([]byte, bool, error) {
@@ -163,15 +195,7 @@ func (f *embeddedFont) encodeGlyph(gid int, text string) ([]byte, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	mapped := f.use(gid, text)
-	if f.codes == nil {
-		// Every glyph's two-byte code in one table, so showing glyphs allocates nothing.
-		n := f.file.GlyphCount()
-		f.codes = make([]byte, 2*n)
-		for g := 0; g < n; g++ {
-			f.codes[2*g], f.codes[2*g+1] = byte(g>>8), byte(g)
-		}
-	}
-	return f.codes[2*gid : 2*gid+2 : 2*gid+2], mapped, nil
+	return f.codeLocked(gid), mapped, nil
 }
 
 // isSpace is false: word spacing applies to a single-byte code 32 only (ISO

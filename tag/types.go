@@ -183,6 +183,7 @@ type Error struct {
 	Message string
 }
 
+// Error returns the failure message.
 func (e *Error) Error() string {
 	s := "tag: tagging refused (" + e.Reason.String() + ")"
 	if e.Page >= 0 {

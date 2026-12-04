@@ -348,6 +348,9 @@ func (d *Document) ImportPages(src *Document, indexes []int, opts ...ImportOptio
 
 // ImportPagesContext is ImportPages that stops with ctx.Err() when ctx is done.
 func (d *Document) ImportPagesContext(ctx context.Context, src *Document, indexes []int, opts ...ImportOption) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := d.editCheck(d.newest); err != nil {
 		return err
 	}
@@ -530,6 +533,9 @@ func Merge(docs []*Document, opts ...ImportOption) (*Document, error) {
 
 // MergeContext is Merge that stops with ctx.Err() when ctx is done.
 func MergeContext(ctx context.Context, docs []*Document, opts ...ImportOption) (*Document, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if len(docs) == 0 {
 		return nil, argErr("nothing to merge")
 	}
@@ -564,6 +570,9 @@ func Split(src *Document, ranges ...PageRange) ([]*Document, error) {
 
 // SplitContext is Split that stops with ctx.Err() when ctx is done.
 func SplitContext(ctx context.Context, src *Document, ranges ...PageRange) ([]*Document, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if src == nil {
 		return nil, argErr("no source document")
 	}
@@ -599,6 +608,9 @@ func SplitEvery(src *Document, perPart int) ([]*Document, error) {
 
 // SplitEveryContext is SplitEvery that stops with ctx.Err() when ctx is done.
 func SplitEveryContext(ctx context.Context, src *Document, perPart int) ([]*Document, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if src == nil {
 		return nil, argErr("no source document")
 	}

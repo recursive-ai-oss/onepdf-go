@@ -55,6 +55,7 @@ type Error struct {
 	Message string
 }
 
+// Error returns the failure message.
 func (e *Error) Error() string {
 	if e.Page >= 0 {
 		return "redact: redaction failed on page " + strconv.Itoa(e.Page) + ": " + e.Message
@@ -207,6 +208,9 @@ func Apply(doc *onepdf.Document, regions []Region, opts ...Option) (*Result, err
 
 // ApplyContext is Apply with cancellation, checked between pages; a cancelled call changes nothing.
 func ApplyContext(ctx context.Context, doc *onepdf.Document, regions []Region, opts ...Option) (*Result, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	hr := make([]hook.RedactRegion, len(regions))
 	for i, r := range regions {
 		hr[i] = hook.RedactRegion{Page: r.Page, Rect: r.Rect, FillColor: r.FillColor, OverlayText: r.OverlayText}
@@ -225,6 +229,9 @@ func ApplyAnnotations(doc *onepdf.Document, opts ...Option) (*Result, error) {
 
 // ApplyAnnotationsContext is ApplyAnnotations with cancellation.
 func ApplyAnnotationsContext(ctx context.Context, doc *onepdf.Document, opts ...Option) (*Result, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	res, err := hook.Redact(ctx, doc, nil, true, config(opts))
 	return convert(res, err)
 }

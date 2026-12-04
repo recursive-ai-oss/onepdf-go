@@ -47,6 +47,7 @@ type FormatError struct {
 	Message string
 }
 
+// Error returns the problem, with the byte offset and object number where they are known.
 func (e *FormatError) Error() string {
 	s := "onepdf: " + e.Message
 	if e.Object >= 0 {
@@ -75,6 +76,7 @@ type LimitError struct {
 	Offset int64
 }
 
+// Error names the limit that was exceeded and where.
 func (e *LimitError) Error() string {
 	s := fmt.Sprintf("onepdf: limit %s (%d) exceeded", e.Limit, e.Max)
 	if e.Object > 0 {

@@ -155,6 +155,9 @@ func (p *Page) Interpret(dev device.Device, opts ...InterpretOption) error {
 // the page stops it within 1024 operators; ctx's error is returned and the
 // device has received a balanced prefix.
 func (p *Page) InterpretContext(ctx context.Context, dev device.Device, opts ...InterpretOption) (err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	cfg := newInterpConfig(opts)
 	in := newInterp(p.doc, ctx, dev, cfg)
 	defer in.releaseGlyphBuffer()

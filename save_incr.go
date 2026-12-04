@@ -30,6 +30,9 @@ func (d *Document) SaveIncremental(w io.Writer, opts ...SaveOption) error {
 
 // SaveIncrementalContext is SaveIncremental with cancellation, checked between objects.
 func (d *Document) SaveIncrementalContext(ctx context.Context, w io.Writer, opts ...SaveOption) (err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	defer recoverSave(&err)
 	cfg := newSaveConfig(opts)
 	if cfg.pdfa != nil {

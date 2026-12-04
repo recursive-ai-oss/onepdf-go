@@ -40,6 +40,7 @@ type OverflowError struct {
 	Reason error
 }
 
+// Error describes what did not fit and where.
 func (e *OverflowError) Error() string {
 	if e.Reason != nil {
 		return fmt.Sprintf("layout: %s does not fit: %v", e.Path, e.Reason)

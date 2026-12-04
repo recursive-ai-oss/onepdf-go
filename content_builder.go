@@ -73,6 +73,8 @@ type ContentBuilder struct {
 
 	gsKeys map[string]string // graphics-state parameters seen, by key, to the resource name
 
+	runBuf []byte // the codes of the run ShowGlyphRun is writing, kept between calls
+
 	fontSeen CreatedFont // the font SetFont looked up last, and its resource name
 	fontName string
 }
@@ -85,6 +87,23 @@ type textState struct {
 	charSp   float64
 	wordSp   float64
 	renderMd TextRenderMode
+	// fill and stroke are the RGB colours last set, so that setting the same one again
+	// writes nothing.
+	fill, stroke knownColour
+	// width and cap are the line width and cap last set.
+	width, cap knownNumber
+}
+
+// knownNumber is a graphics-state number the stream has set and not replaced since.
+type knownNumber struct {
+	v   float64
+	set bool
+}
+
+// knownColour is a DeviceRGB colour the stream has set and not replaced since.
+type knownColour struct {
+	rgb [3]float64
+	set bool
 }
 
 func newContentBuilder(h builderHost) *ContentBuilder {
@@ -285,6 +304,10 @@ func (b *ContentBuilder) SetLineWidth(w float64) {
 		b.fail(argErr("a line width cannot be negative"))
 		return
 	}
+	if b.ts.width.set && b.ts.width.v == w {
+		return
+	}
+	b.ts.width = knownNumber{v: w, set: true}
 	b.w.num(w)
 	b.w.op("w")
 }
@@ -320,6 +343,10 @@ func (b *ContentBuilder) SetLineCap(c LineCap) {
 		b.fail(argErr("unknown line cap %d", c))
 		return
 	}
+	if b.ts.cap.set && b.ts.cap.v == float64(c) {
+		return
+	}
+	b.ts.cap = knownNumber{v: float64(c), set: true}
 	b.w.num(float64(c))
 	b.w.op("J")
 }
@@ -494,6 +521,25 @@ func (b *ContentBuilder) colour(op string, v ...float64) {
 	if !b.okNums(v...) {
 		return
 	}
+	// An RGB colour that is already the current one is not written again: layout sets the
+	// stroke colour for every rule and the fill colour for every run of text, and the
+	// state travels with q and Q, so the last value set is the current one.
+	switch op {
+	case "rg", "RG":
+		cur := &b.ts.fill
+		if op == "RG" {
+			cur = &b.ts.stroke
+		}
+		c := [3]float64{clamp01c(v[0]), clamp01c(v[1]), clamp01c(v[2])}
+		if cur.set && cur.rgb == c {
+			return
+		}
+		*cur = knownColour{rgb: c, set: true}
+	case "g", "k":
+		b.ts.fill = knownColour{}
+	case "G", "K":
+		b.ts.stroke = knownColour{}
+	}
 	for _, x := range v {
 		b.w.num(clamp01c(x))
 	}
@@ -511,6 +557,11 @@ func (b *ContentBuilder) SetStrokeRegistration() { b.registration("CS", "SC") }
 func (b *ContentBuilder) registration(csOp, scOp string) {
 	if !b.ok() {
 		return
+	}
+	if csOp == "cs" {
+		b.ts.fill = knownColour{}
+	} else {
+		b.ts.stroke = knownColour{}
 	}
 	name := b.resource("ColorSpace", registrationSpace(), "registration")
 	b.w.name(name)

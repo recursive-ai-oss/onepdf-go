@@ -74,6 +74,9 @@ func (b *ContentBuilder) SetFont(f CreatedFont, size float64) {
 	}
 	// A run of text nearly always sets the font it set last; the resource name is kept so
 	// that the lookup, which boxes the font's reference, is not repeated.
+	if b.ts.font == f && b.ts.size == size {
+		return // the text state already holds this font and size
+	}
 	if b.fontSeen != f {
 		b.fontName = b.resource("Font", f.fontRef(), "")
 		b.fontSeen = f

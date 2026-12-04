@@ -6,14 +6,31 @@ import (
 	"unicode/utf16"
 )
 
+// glyphGapTolerance is how far, in text units, a glyph may sit from where the shaper put
+// it before the run says so with a TJ adjustment. A font's /W array holds whole
+// thousandths of an em, so a shaped advance almost always differs from the one a reader
+// uses by a fraction of a thousandth; an adjustment for each of those would double the
+// size of the run and say nothing a reader could show. The cursor is compared with the
+// shaped position, not with the last glyph, so the difference never builds up.
+const glyphGapTolerance = 0.003
+
+// glyphGapEm is the same tolerance in ems: a quarter of the 1/1000 em a /W entry rounds to.
+const glyphGapEm = 0.25 / 1000
+
 // glyphAdvancer is implemented by fonts that know a glyph's advance in
 // thousandths of an em, as the /W array records it.
 type glyphAdvancer interface {
 	glyphAdvance(gid int) float64
-	// encodeGlyphAdvance is encodeGlyph and glyphAdvance in one call, which takes the
-	// font's lock once instead of twice per glyph.
+	// lockFont and unlockFont bracket a run, so that the font's lock is taken once for
+	// all of its glyphs; encodeGlyphAdvance is encodeGlyph and glyphAdvance in one call
+	// and needs the lock held.
+	lockFont()
+	unlockFont()
 	encodeGlyphAdvance(gid int, text string) (code []byte, mapped bool, adv float64, err error)
 }
+
+func (f *embeddedFont) lockFont()   { f.mu.Lock() }
+func (f *embeddedFont) unlockFont() { f.mu.Unlock() }
 
 func (f *embeddedFont) glyphAdvance(gid int) float64 {
 	f.mu.Lock()
@@ -26,11 +43,9 @@ func (f *embeddedFont) encodeGlyphAdvance(gid int, text string) ([]byte, bool, f
 	if gid < 0 || gid >= f.file.GlyphCount() {
 		return nil, false, 0, argErr("glyph %d is not in the font (it has %d)", gid, f.file.GlyphCount())
 	}
-	f.mu.Lock()
 	mapped := f.use(gid, text)
 	code := f.codeLocked(gid)
 	a := f.advanceLocked(gid)
-	f.mu.Unlock()
 	return code, mapped, a, nil
 }
 
@@ -96,12 +111,17 @@ func (b *ContentBuilder) ShowGlyphRun(x, y float64, glyphs []ShapedGlyph, text s
 		}
 	}
 	size := b.ts.size
+	// A quarter of a thousandth of an em, and never more than glyphGapTolerance.
+	gapTol := math.Min(glyphGapTolerance, size*glyphGapEm)
 	b.w.op("BT")
 	b.w.nums(1, 0, 0, 1, x, y)
 	b.w.op("Tm")
 	pen, cur, total := x, x, 0.0
 	open := false
-	var run []byte
+	run := b.runBuf[:0]
+	defer func() { b.runBuf = run[:0] }()
+	adv.lockFont()
+	defer adv.unlockFont()
 	var codeBuf [4][]byte
 	var advBuf [4]float64
 	flushRun := func() {
@@ -158,7 +178,7 @@ func (b *ContentBuilder) ShowGlyphRun(x, y float64, glyphs []ShapedGlyph, text s
 			g := glyphs[k]
 			want := pen + float64(g.DX*size/1000)
 			// The text cursor sits where the last shown glyph's /W advance left it.
-			if gap := want - cur; math.Abs(gap) > 5e-5 {
+			if gap := want - cur; math.Abs(gap) > gapTol {
 				if !open {
 					b.w.raw("[")
 					open = true

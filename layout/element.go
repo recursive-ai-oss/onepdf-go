@@ -403,6 +403,10 @@ type Context struct {
 	Engine *Engine
 	opts   Options
 
+	// Slabs the many small, equally long-lived tags and nodes of a run are carved from.
+	tagSlab  []Tag
+	nodeSlab []Node
+
 	path  []pathEntry
 	depth int
 	err   error
@@ -618,9 +622,27 @@ func (ctx *Context) tagFor(key any, role tag.Role) *Tag {
 	if t := ctx.tags[key]; t != nil {
 		return t
 	}
-	t := &Tag{Role: role, Lang: ctx.lang}
+	t := ctx.allocTag(role)
 	ctx.tags[key] = t
 	return t
+}
+
+// allocTag carves a tag from a slab; a chunk lives while any of its tags does, which is the length of the run.
+func (ctx *Context) allocTag(role tag.Role) *Tag {
+	if len(ctx.tagSlab) == cap(ctx.tagSlab) {
+		ctx.tagSlab = make([]Tag, 0, 128)
+	}
+	ctx.tagSlab = append(ctx.tagSlab, Tag{Role: role, Lang: ctx.lang})
+	return &ctx.tagSlab[len(ctx.tagSlab)-1]
+}
+
+// allocNode carves a node from a slab, as allocTag does a tag.
+func (ctx *Context) allocNode(n Node) *Node {
+	if len(ctx.nodeSlab) == cap(ctx.nodeSlab) {
+		ctx.nodeSlab = make([]Node, 0, 128)
+	}
+	ctx.nodeSlab = append(ctx.nodeSlab, n)
+	return &ctx.nodeSlab[len(ctx.nodeSlab)-1]
 }
 
 // newTag returns a fresh tag, or nil when tagging is off.
@@ -628,7 +650,7 @@ func (ctx *Context) newTag(role tag.Role) *Tag {
 	if ctx.opts.Untagged {
 		return nil
 	}
-	return &Tag{Role: role, Lang: ctx.lang}
+	return ctx.allocTag(role)
 }
 
 func isKeepWithNext(e Element) bool {

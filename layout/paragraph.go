@@ -39,10 +39,45 @@ type Engine struct {
 	Defaults TextStyle
 
 	breaks []onefont.LineBreak
+	// The arenas hand out the backing arrays of paragraphs shaped one after another, which
+	// are many and small in a table: one allocation serves a few dozen of them. A chunk
+	// stays alive while any paragraph carved from it does.
+	oppArena   []opp
+	bruns      []brun
+	itemArena  []item
+	glyphArena []glyphRec
+	styleArena []TextStyle
+	cumArena   []float64
+	trimArena  []int32
+	// bound marks the offsets of the current hard line where an item must begin: every
+	// break opportunity and every soft-hyphen or hyphenation point. hs is the line's start.
+	bound  []bool
+	bhs    int
 	groups []grp
 }
 
 type grp struct{ a, b int }
+
+// brun is a run of one bidi level in a hard line.
+type brun struct {
+	s, e  int
+	level uint8
+}
+
+// carve returns a slice of length n and capacity c cut from the arena, starting a new chunk
+// of chunk elements when it is used up. The capacity is exact, so appending past it copies
+// and never reaches the next slice. A request over a quarter of a chunk is allocated alone.
+func carve[T any](arena *[]T, n, c, chunk int) []T {
+	if c > chunk/4 {
+		return make([]T, n, c)
+	}
+	if len(*arena) < c {
+		*arena = make([]T, chunk)
+	}
+	out := (*arena)[:n:c]
+	*arena = (*arena)[c:]
+	return out
+}
 
 type chainEntry struct {
 	faces []*FontFace
@@ -117,7 +152,10 @@ func (e *Engine) chainForSlow(st *TextStyle) (*chainEntry, error) {
 
 // glyphRec is one shaped glyph, in points.
 type glyphRec struct {
-	id     uint16
+	id uint16
+	// clen is the byte length of the cluster this glyph starts, and 0 for a glyph that
+	// continues the cluster before it. An item holds the glyphs of one or more clusters.
+	clen   uint32
 	adv    float64
 	dx, dy float64 // dy is y up
 }
@@ -167,8 +205,10 @@ type Shaped struct {
 	glyphs   []glyphRec
 	opps     []opp
 	hls      []hardLine
-	cum      []float64 // prefix advance sums, one per item boundary of a hard line (indexed i - hardline offset)
-	trim     []int32   // for each item boundary, the index after dropping trailing hanging items
+	endBuf   [1]int
+	hlBuf    [1]hardLine // the usual single hard line, with no allocation of its own
+	cum      []float64   // prefix advance sums, one per item boundary of a hard line (indexed i - hardline offset)
+	trim     []int32     // for each item boundary, the index after dropping trailing hanging items
 	hyph     map[hyphKey]hyphGlyph
 	// Warnings lists characters no font of their style had; they are drawn
 	// as the first font's missing-glyph box.
@@ -257,6 +297,16 @@ func normalise(spans []Span) (text []byte, ends []int, shy []int) {
 	return text, ends, shy
 }
 
+// isPlainText reports whether normalise would return s unchanged: printable ASCII only, no tab or line end.
+func isPlainText(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c < 0x20 || c >= 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
 // isPlainASCII reports whether s holds only printable ASCII and tab: no
 // character that can be right-to-left or direct the bidirectional algorithm.
 func isPlainASCII(s string) bool {
@@ -320,16 +370,32 @@ func (e *Engine) Shape(p *Paragraph) (*Shaped, error) {
 			}
 		}
 	}
-	textB, ends, shy := normalise(p.Spans)
-	if utf8.RuneCount(textB) > MaxParagraphChars {
-		return nil, fmt.Errorf("%w: paragraph of more than %d characters", ErrLimit, MaxParagraphChars)
+	sp := &Shaped{p: p, align: p.Align, dir: p.Direction, indent: p.FirstLineIndent, jls: p.JustifyWithLetterSpacing}
+	var shy []int
+	if len(p.Spans) == 1 && p.Spans[0].Inline == nil && isPlainText(p.Spans[0].Text) {
+		// The usual cell or label: nothing for normalise to change, so the text is used as it is.
+		sp.text = p.Spans[0].Text
+		sp.endBuf[0] = len(sp.text)
+		sp.spanEnds = sp.endBuf[:1]
+		if len(sp.text) > MaxParagraphChars {
+			return nil, fmt.Errorf("%w: paragraph of more than %d characters", ErrLimit, MaxParagraphChars)
+		}
+	} else {
+		var textB []byte
+		textB, sp.spanEnds, shy = normalise(p.Spans)
+		if utf8.RuneCount(textB) > MaxParagraphChars {
+			return nil, fmt.Errorf("%w: paragraph of more than %d characters", ErrLimit, MaxParagraphChars)
+		}
+		sp.text = string(textB)
 	}
-	sp := &Shaped{p: p, text: string(textB), spanEnds: ends, align: p.Align, dir: p.Direction, indent: p.FirstLineIndent, jls: p.JustifyWithLetterSpacing}
 	sp.Notes = notes
 	base := e.Defaults.merge(&p.Style)
-	sp.items = make([]item, 0, min(len(sp.text)+4, 1<<20))
-	sp.glyphs = make([]glyphRec, 0, min(len(sp.text)+4, 1<<20))
-	sp.styles = make([]TextStyle, len(p.Spans))
+	// Items are words, spaces and the like: about one in four characters is a good first guess.
+	sp.items = carve(&e.itemArena, 0, min(len(sp.text)/4+4, 1<<20), 512)
+	sp.opps = carve(&e.oppArena, 0, min(len(sp.text)/4+4, 1<<20), 1024)
+	sp.hls = sp.hlBuf[:0]
+	sp.glyphs = carve(&e.glyphArena, 0, min(len(sp.text)+4, 1<<20), 1024)
+	sp.styles = carve(&e.styleArena, len(p.Spans), len(p.Spans), 64)
 	var gidBuf [4]int
 	gids := gidBuf[:0]
 	for range p.Spans {
@@ -386,8 +452,8 @@ func (e *Engine) Shape(p *Paragraph) (*Shaped, error) {
 		hs = he + 1
 	}
 	// Prefix sums and trailing-space table, per hard line.
-	sp.cum = make([]float64, len(sp.items)+len(sp.hls)+1)
-	sp.trim = make([]int32, len(sp.items)+len(sp.hls)+1)
+	sp.cum = carve(&e.cumArena, len(sp.items)+len(sp.hls)+1, len(sp.items)+len(sp.hls)+1, 4096)
+	sp.trim = carve(&e.trimArena, len(sp.items)+len(sp.hls)+1, len(sp.items)+len(sp.hls)+1, 8192)
 	return sp, sp.finishTables()
 }
 
@@ -424,12 +490,7 @@ func (e *Engine) shapeLine(sp *Shaped, hs, he int, gids []int, shy []int) error 
 		return nil
 	}
 	line := text[hs:he]
-	type brun struct {
-		s, e  int
-		level uint8
-	}
-	var brunBuf [1]brun
-	bruns := brunBuf[:0]
+	bruns := e.bruns[:0]
 	if sp.dir != RTL && isPlainASCII(line) {
 		// Without a right-to-left paragraph or any strong right-to-left character
 		// the algorithm gives every character level 0: one run, no resolution.
@@ -448,6 +509,45 @@ func (e *Engine) shapeLine(sp *Shaped, hs, he int, gids []int, shy []int) error 
 			sort.SliceStable(bruns, func(i, j int) bool { return bruns[i].s < bruns[j].s })
 		}
 	}
+	// Break opportunities: UAX #14, then soft hyphens and hyphenator points
+	// where UAX #14 offers none.
+	e.breaks = e.seg.AppendLineBreaks(e.breaks[:0], line)
+	// The set of UAX #14 positions is needed only to place soft hyphens and
+	// hyphenator points.
+	var uax map[int]bool
+	if len(shy) > 0 || sp.p.Hyphenator != nil {
+		uax = make(map[int]bool, len(e.breaks))
+		for _, b := range e.breaks {
+			uax[b.Pos] = true
+		}
+	}
+	var extra []int
+	for _, p := range shy {
+		if p > hs && p < he && !uax[p-hs] {
+			extra = append(extra, p-hs)
+		}
+	}
+	if sp.p.Hyphenator != nil {
+		extra = append(extra, hyphenationPoints(sp, line, hs, uax)...)
+	}
+	sort.Ints(extra)
+	if cap(e.bound) < len(line)+1 {
+		e.bound = make([]bool, len(line)+1, len(line)+1+len(line)/4)
+	}
+	e.bound = e.bound[:len(line)+1]
+	clear(e.bound)
+	for _, b := range e.breaks {
+		if b.Pos >= 0 && b.Pos <= len(line) {
+			e.bound[b.Pos] = true
+		}
+	}
+	for _, p := range extra {
+		if p >= 0 && p <= len(line) {
+			e.bound[p] = true
+		}
+	}
+	e.bhs = hs
+	e.bruns = bruns
 	for _, br := range bruns {
 		// Split at group changes of the spans.
 		a := br.s
@@ -472,28 +572,6 @@ func (e *Engine) shapeLine(sp *Shaped, hs, he int, gids []int, shy []int) error 
 	}
 	hl.i1 = len(sp.items)
 
-	// Break opportunities: UAX #14, then soft hyphens and hyphenator points
-	// where UAX #14 offers none.
-	e.breaks = e.seg.AppendLineBreaks(e.breaks[:0], line)
-	// The set of UAX #14 positions is needed only to place soft hyphens and
-	// hyphenator points.
-	var uax map[int]bool
-	if len(shy) > 0 || sp.p.Hyphenator != nil {
-		uax = make(map[int]bool, len(e.breaks))
-		for _, b := range e.breaks {
-			uax[b.Pos] = true
-		}
-	}
-	var extra []int
-	for _, p := range shy {
-		if p > hs && p < he && !uax[p-hs] {
-			extra = append(extra, p-hs)
-		}
-	}
-	if sp.p.Hyphenator != nil {
-		extra = append(extra, hyphenationPoints(sp, line, hs, uax)...)
-	}
-	sort.Ints(extra)
 	items := sp.items[hl.i0:hl.i1]
 	itemAt := func(pos int) int { // item starting at line offset pos, or -1
 		g := int32(hs + pos)
@@ -740,6 +818,12 @@ func (e *Engine) itemsFromRun(sp *Shaped, face *FontFace, off, n, si int, level 
 		return groups[k]
 	}
 	sIdx := si
+	// Left-to-right clusters of plain text run together into one item up to the next break
+	// opportunity: a line is then cut, measured and drawn by words and not by characters.
+	// Right-to-left runs and letter-spaced justification count clusters, so they keep one
+	// item per cluster.
+	merge := !rtl && !sp.jls
+	pend := -1 // index in sp.items of the item that may take the next cluster
 	for k := 0; k < nGroups; k++ {
 		g := logical(k)
 		cs := run.Clusters[g.a]
@@ -756,9 +840,9 @@ func (e *Engine) itemsFromRun(sp *Shaped, face *FontFace, off, n, si int, level 
 		}
 		st := &sp.styles[sIdx]
 		size := st.Size * scale
-		it := item{start: int32(start), end: int32(off + ce), g0: int32(len(sp.glyphs)), face: face, span: int32(sIdx), level: level, size: size, raise: raise}
 		r, _ := utf8.DecodeRuneInString(sp.text[start:])
 		if r == 0xFFFC && sIdx < len(sp.p.Spans) && sp.p.Spans[sIdx].Inline != nil {
+			it := item{start: int32(start), end: int32(off + ce), g0: int32(len(sp.glyphs)), face: face, span: int32(sIdx), level: level, size: size, raise: raise}
 			it.flags |= itemInline
 			it.g1 = it.g0
 			it.adv = sp.p.Spans[sIdx].Inline.Width
@@ -769,13 +853,27 @@ func (e *Engine) itemsFromRun(sp *Shaped, face *FontFace, off, n, si int, level 
 				}
 			}
 			sp.items = append(sp.items, it)
+			pend = -1
 			continue
 		}
+		var flags uint8
 		if isHangSpace(r) {
-			it.flags |= itemHang
+			flags |= itemHang
 		}
 		if isStretchSpace(r) {
-			it.flags |= itemStretch
+			flags |= itemStretch
+		}
+		// A cluster joins the item before it when neither is a space and no break
+		// opportunity, hyphenation point or style change lies between them.
+		join := merge && pend >= 0 && flags == 0 && int(sp.items[pend].span) == sIdx && sp.items[pend].flags == 0 &&
+			!(start-e.bhs >= 0 && start-e.bhs < len(e.bound) && e.bound[start-e.bhs])
+		if !join {
+			sp.items = append(sp.items, item{start: int32(start), g0: int32(len(sp.glyphs)), face: face, span: int32(sIdx), level: level, size: size, raise: raise, flags: flags})
+			pend = len(sp.items) - 1
+		}
+		it := &sp.items[len(sp.items)-1]
+		if join {
+			it = &sp.items[pend]
 		}
 		var adv float64
 		for i := g.a; i < g.b; i++ {
@@ -783,6 +881,9 @@ func (e *Engine) itemsFromRun(sp *Shaped, face *FontFace, off, n, si int, level 
 				adv: float64(run.AdvanceX[i]) * size / upem,
 				dx:  float64(run.OffsetX[i]) * size / upem,
 				dy:  float64(run.OffsetY[i]) * size / upem}
+			if i == g.a {
+				gl.clen = uint32(ce - cs)
+			}
 			if gl.id == 0 && !isInvisibleRune(r) {
 				sp.warnMissing(sp.text[start:off+ce], r)
 			}
@@ -793,9 +894,12 @@ func (e *Engine) itemsFromRun(sp *Shaped, face *FontFace, off, n, si int, level 
 			adv += st.LetterSpacing
 			sp.glyphs[len(sp.glyphs)-1].adv += st.LetterSpacing
 		}
+		it.end = int32(off + ce)
 		it.g1 = int32(len(sp.glyphs))
-		it.adv = adv
-		sp.items = append(sp.items, it)
+		it.adv += adv
+		if flags != 0 || !merge {
+			pend = -1
+		}
 	}
 }
 

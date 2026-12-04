@@ -44,6 +44,8 @@ type ParagraphLayout struct {
 	// Width is the box width the lines were broken for and Height the sum of
 	// the line heights.
 	Width, Height float64
+
+	lineBuf [1]Line // the usual one-line paragraph, with no allocation of its own
 }
 
 // Text returns the text of line i (without hanging spaces).
@@ -99,6 +101,7 @@ func (sp *Shaped) Layout(width float64) *ParagraphLayout {
 // line.
 func (sp *Shaped) layoutFrom(width float64, from int) *ParagraphLayout {
 	pl := &ParagraphLayout{sp: sp, Width: width}
+	pl.Lines = pl.lineBuf[:0]
 	h0 := 0
 	for h0 < len(sp.hls) && sp.hls[h0].end < from {
 		h0++
@@ -496,11 +499,12 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 	if cap(slabs.g) < nGlyphs+1 {
 		slabs.g = make([]Glyph, nGlyphs+1, nGlyphs+1+nGlyphs/4)
 	}
-	if cap(slabs.c) < len(order)+1 {
-		slabs.c = make([]Cluster, len(order)+1, len(order)+1+len(order)/4)
+	// A cluster has at least one glyph, so the glyph count bounds the cluster count.
+	if cap(slabs.c) < nGlyphs+1 {
+		slabs.c = make([]Cluster, nGlyphs+1, nGlyphs+1+nGlyphs/4)
 	}
 	glyphSlab := slabs.g[:nGlyphs+1]
-	clusterSlab := slabs.c[:len(order)+1]
+	clusterSlab := slabs.c[:nGlyphs+1]
 	if l.Hyphen && n > 0 {
 		last := &sp.items[l.t-1]
 		hg := sp.hyphenFor(last.face, last.size)
@@ -707,45 +711,59 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 			cur.gr.Clusters = append(cur.gr.Clusters, Cluster{TextStart: 0, TextEnd: 2, GlyphStart: 0, GlyphEnd: 1, Simple: false})
 			pen += d.hg.adv
 		} else {
-			gs := len(cur.gr.Glyphs)
-			extra := 0.0
-			if it.flags&itemStretch != 0 {
-				extra += l.spaceExtra
-			}
-			extra += l.letterExtra
-			if di == len(order)-1 {
-				extra = 0
-			}
 			gl := sp.glyphs[it.g0:it.g1]
-			for gi, g := range gl {
-				adv := g.adv
-				if gi == len(gl)-1 {
-					adv += extra
+			last := di == len(order)-1
+			stretch := it.flags&itemStretch != 0
+			pos := int(it.start)
+			for gi := 0; gi < len(gl); {
+				// One cluster: the glyph that starts it and those that follow with no length.
+				gj := gi + 1
+				for gj < len(gl) && gl[gj].clen == 0 {
+					gj++
 				}
-				cur.gr.Glyphs = append(cur.gr.Glyphs, Glyph{ID: g.id, X: pen + g.dx, Y: -g.dy, Advance: adv})
-				pen += adv
-			}
-			// Text: logical order, so a right-to-left run is prepended.
-			txt := sp.text[it.start:it.end]
-			cl := Cluster{GlyphStart: gs, GlyphEnd: len(cur.gr.Glyphs)}
-			if rtl {
-				cl.TextStart, cl.TextEnd = 0, len(txt) // shifted below
-				cur.gr.Text = txt + cur.gr.Text
-				for k := range cur.gr.Clusters {
-					cur.gr.Clusters[k].TextStart += len(txt)
-					cur.gr.Clusters[k].TextEnd += len(txt)
+				clen := int(gl[gi].clen)
+				extra := 0.0
+				if stretch {
+					extra += l.spaceExtra
 				}
-				cur.lastSt = int(it.start)
-			} else {
-				// A left-to-right run covers contiguous text, so its text is a slice of the paragraph's.
-				cl.TextStart = len(cur.gr.Text)
-				cl.TextEnd = cl.TextStart + len(txt)
-				cur.gr.Text = sp.text[cur.t0:it.end]
-				cur.lastEnd = int(it.end)
+				extra += l.letterExtra
+				if last && gj == len(gl) {
+					extra = 0
+				}
+				gs := len(cur.gr.Glyphs)
+				for k := gi; k < gj; k++ {
+					g := &gl[k]
+					adv := g.adv
+					if k == gj-1 {
+						adv += extra
+					}
+					cur.gr.Glyphs = append(cur.gr.Glyphs, Glyph{ID: g.id, X: pen + g.dx, Y: -g.dy, Advance: adv})
+					pen += adv
+				}
+				txt := sp.text[pos : pos+clen]
+				cl := Cluster{GlyphStart: gs, GlyphEnd: len(cur.gr.Glyphs)}
+				if rtl {
+					// Text: logical order, so a right-to-left run is prepended.
+					cl.TextStart, cl.TextEnd = 0, len(txt) // shifted below
+					cur.gr.Text = txt + cur.gr.Text
+					for k := range cur.gr.Clusters {
+						cur.gr.Clusters[k].TextStart += len(txt)
+						cur.gr.Clusters[k].TextEnd += len(txt)
+					}
+					cur.lastSt = int(it.start)
+				} else {
+					// A left-to-right run covers contiguous text, so its text is a slice of the paragraph's.
+					cl.TextStart = pos - cur.t0
+					cl.TextEnd = cl.TextStart + clen
+					cur.gr.Text = sp.text[cur.t0 : pos+clen]
+					cur.lastEnd = pos + clen
+				}
+				r, w := utf8.DecodeRuneInString(txt)
+				cl.Simple = w == len(txt) && r != utf8.RuneError && gj-gi == 1
+				cur.gr.Clusters = append(cur.gr.Clusters, cl)
+				pos += clen
+				gi = gj
 			}
-			r, w := utf8.DecodeRuneInString(txt)
-			cl.Simple = w == len(txt) && r != utf8.RuneError && len(gl) == 1
-			cur.gr.Clusters = append(cur.gr.Clusters, cl)
 		}
 		if !d.hyph {
 			if st.Underline || st.Strike {

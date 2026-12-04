@@ -98,7 +98,7 @@ func (sp *Shaped) kpBreak(h, a int, first bool, width float64) []int {
 	} else {
 		opt = *o
 	}
-	if hl.i1-a > kpMaxItems || isInf(width) {
+	if hl.i1-a > kpMaxItems || isInf(width) || sp.clusters(a, hl.i1) > kpMaxItems {
 		return nil
 	}
 	// Prefix sums of stretch and shrink over the items of this hard line.
@@ -390,4 +390,19 @@ func absInt(a int) int {
 		return -a
 	}
 	return a
+}
+
+// clusters counts the clusters in items [a, b). An item holds a word's worth of them, but
+// the limit on what the optimal breaker takes on is stated in characters.
+func (sp *Shaped) clusters(a, b int) int {
+	if a >= b {
+		return 0
+	}
+	n := 0
+	for _, g := range sp.glyphs[sp.items[a].g0:sp.items[b-1].g1] {
+		if g.clen > 0 {
+			n++
+		}
+	}
+	return n
 }

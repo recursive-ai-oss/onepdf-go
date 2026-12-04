@@ -26,10 +26,13 @@ type pdfaCheck struct {
 	o       pdfaConfig
 	dropEnc bool
 	saving  bool // a save writes the /ID itself
-	seenAct map[*Dict]bool
-	actions []Object
-	sepSig  map[string]string // Separation colour names with the alternate and tint transform they were first defined with
-	refCtx  map[int][2]string // the container key and key an object was first referenced under
+	// collectOnly stops the run once the colour spaces, defaults and intent are known: the font checks that
+	// follow only add findings.
+	collectOnly bool
+	seenAct     map[*Dict]bool
+	actions     []Object
+	sepSig      map[string]string // Separation colour names with the alternate and tint transform they were first defined with
+	refCtx      map[int][2]string // the container key and key an object was first referenced under
 
 	out   []pdfaViolation
 	kinds map[string]int
@@ -114,6 +117,9 @@ func (c *pdfaCheck) run() {
 	c.catalog()
 	c.pages()
 	c.deviceColour()
+	if c.collectOnly {
+		return // the callers that only want the colour spaces and intent never read the findings
+	}
 	c.notdef()
 	c.widthsShown()
 	c.toUnicodeValues()

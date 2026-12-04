@@ -50,6 +50,7 @@ type saveConfig struct {
 	capVersion string
 	pdfa       *pdfaConfig // set by pdfa.WithPDFA; combines with ua in one conformance save
 	pdfaErr    func([]pdfaViolation) error
+	pdfaDone   bool // the PDF/A repairs and check already ran on this document as it is now
 }
 
 // WithXRefFormat sets the cross-reference format. The default is XRefAuto.

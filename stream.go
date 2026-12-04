@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 
 	"recursiveai.org/go/onepdf/internal/filter"
 )
@@ -14,15 +15,16 @@ import (
 // Raw gives the bytes as stored (after decryption); Decode runs the stream's
 // filters. Neither is read from the file until it is called.
 type Stream struct {
-	doc  *Document
-	rev  int
-	ref  Ref
-	dict *Dict
-	off  int64  // where the stored bytes start in the document's source
-	n    int64  // how many bytes are stored
-	data []byte // the stored bytes, for a stream not read from a document or one whose data was replaced
-	mem  bool   // data holds the stored bytes, whatever the source says
-	extN int64  // for a stream with an /F entry: the bytes the file stores after the keyword, which are never used as the data
+	doc   *Document
+	rev   int
+	ref   Ref
+	dict  *Dict
+	off   int64  // where the stored bytes start in the document's source
+	n     int64  // how many bytes are stored
+	data  []byte // the stored bytes, for a stream not read from a document or one whose data was replaced
+	mem   bool   // data holds the stored bytes, whatever the source says
+	plain []byte // what data decodes to, when SetData made it before the stream had a document; used once, on adoption
+	extN  int64  // for a stream with an /F entry: the bytes the file stores after the keyword, which are never used as the data
 }
 
 // NewStream returns a stream with the given dictionary and stored bytes. It
@@ -190,11 +192,16 @@ func (s *Stream) decodePartial(ctx context.Context, maxOut int64) (data []byte, 
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	// A stream read from the file of a document that is not being edited
-	// decodes the same way every time, so its result is kept within the cache budget.
-	cacheable := maxOut == 0 && s.doc != nil && s.doc.ed == nil && !s.mem && s.data == nil && s.dict.Has("Filter")
+	// A stream of a document decodes the same way every time while its stored bytes and its filters stay the
+	// same, so its result is kept within the cache budget under a stamp of what the decoding depended on. An
+	// edit that changes either makes the stamp differ, and the entry is not used.
+	cacheable := maxOut == 0 && s.doc != nil && s.dict.Has("Filter")
+	var stamp decodeStamp
 	if cacheable {
-		if v, ok := s.doc.cache.getDecoded(s); ok {
+		stamp, cacheable = s.decodeStamp()
+	}
+	if cacheable {
+		if v, ok := s.doc.cache.getDecoded(s, stamp); ok {
 			return v, nil, nil
 		}
 	}
@@ -240,9 +247,55 @@ func (s *Stream) decodePartial(ctx context.Context, maxOut int64) (data []byte, 
 		data = out
 	}
 	if cacheable && s.doc.cache.fits(int64(len(data))) {
-		s.doc.cache.putDecoded(s, data, int64(len(data))+64)
+		s.doc.cache.putDecoded(s, stamp, data, int64(len(data))+64)
 	}
 	return data, nil, nil
+}
+
+// decodeStamp identifies the input of a stream's decoding: where its stored bytes are and the filters, with
+// their integer, real and boolean parameters, that apply to them.
+type decodeStamp struct {
+	p      *byte // the first stored byte of a stream whose bytes are held in memory
+	off, n int64 // the stored bytes of a stream read from the source
+	filt   string
+}
+
+// decodeStamp returns the stamp of the stream's current state; ok is false when it cannot be stamped.
+func (s *Stream) decodeStamp() (st decodeStamp, ok bool) {
+	if s.mem || s.data != nil {
+		if len(s.data) == 0 {
+			return st, false
+		}
+		st.p, st.n = &s.data[0], int64(len(s.data))
+	} else {
+		st.off, st.n = s.off, s.n
+	}
+	var b []byte
+	for _, f := range s.Filters() {
+		b = append(b, f.Name...)
+		b = append(b, '(')
+		if f.Params != nil {
+			for k := range f.Params.All() {
+				switch v := f.Params.Get(k).(type) {
+				case Int, Real:
+					b = append(b, k...)
+					b = append(b, '=')
+					b = strconv.AppendInt(b, toInt(v, 0), 10)
+				case Bool:
+					b = append(b, k...)
+					if v {
+						b = append(b, "=t"...)
+					} else {
+						b = append(b, "=f"...)
+					}
+				}
+				b = append(b, ',')
+			}
+		}
+		b = append(b, ')')
+	}
+	st.filt = string(b)
+	return st, true
 }
 
 func filterParams(d *Dict) filter.Params {

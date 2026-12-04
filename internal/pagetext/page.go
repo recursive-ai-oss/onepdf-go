@@ -3,6 +3,8 @@ package pagetext
 import (
 	"iter"
 	"strconv"
+	"strings"
+	"sync"
 
 	"recursiveai.org/go/onepdf/device"
 	"recursiveai.org/go/onepdf/internal/textlayout"
@@ -212,11 +214,14 @@ type Page[D any] struct {
 	glyphs   []Glyph
 	retained bool
 	opts     textlayout.Options
-	content  string
-	layout   string
-	reread   func() ([]Glyph, error)
-	owner    any // the document the page came from; nil for Analyze
-	slots    int // glyph slots the page showed (see Glyph.SourceIndex)
+	// The other two plain-text forms are made on first use, from the page's
+	// glyphs when it kept them and from a second reading of the page when not.
+	contentOnce, layoutOnce sync.Once
+	content, layout         string
+	reread                  func() ([]Glyph, error)
+	rereadLayout            func() []textlayout.Glyph
+	owner                   any // the document the page came from; nil for Analyze
+	slots                   int // glyph slots the page showed (see Glyph.SourceIndex)
 }
 
 // Glyphs returns the glyphs that took part in extraction: clipped and
@@ -243,30 +248,35 @@ func (p *Page[D]) Text() string { return p.TextIn(Mode(p.opts.Mode)) }
 func (p *Page[D]) TextIn(m Mode) string {
 	switch m {
 	case ContentOrder:
+		p.contentOnce.Do(func() { p.content = textlayout.ContentText(p.layoutGlyphs(), &p.opts) })
 		return p.content
 	case Layout:
+		p.layoutOnce.Do(func() { p.layout = textlayout.LayoutText(p.layoutGlyphs(), &p.opts) })
 		return p.layout
 	}
 	return p.readingText()
 }
 
-func (p *Page[D]) readingText() string {
-	// Rebuild the internal blocks' view the plain text needs.
-	bs := make([]textlayout.Block, len(p.Blocks))
-	for i := range p.Blocks {
-		b := &p.Blocks[i]
-		bs[i] = textlayout.Block{Role: textlayout.Role(b.Role)}
-		bs[i].Lines = make([]textlayout.Line, len(b.Lines))
-		for j := range b.Lines {
-			bs[i].Lines[j] = textlayout.Line{Cells: b.Lines[j].CellStarts}
-			ws := make([]textlayout.Word, len(b.Lines[j].Words))
-			for k := range ws {
-				ws[k].Text = b.Lines[j].Words[k].Text
-			}
-			bs[i].Lines[j].Words = ws
+// layoutGlyphs returns the glyphs the layout analysed, in the engine's form.
+func (p *Page[D]) layoutGlyphs() []textlayout.Glyph {
+	if p.retained {
+		gs := make([]textlayout.Glyph, len(p.glyphs))
+		for i := range p.glyphs {
+			gs[i] = *p.glyphs[i].toLayout()
 		}
+		return gs
 	}
-	return textlayout.ReadingText(bs, &p.opts)
+	if p.rereadLayout == nil {
+		return nil
+	}
+	return p.rereadLayout()
+}
+
+func (p *Page[D]) readingText() string {
+	return textlayout.ReadingTextOf(len(p.Blocks),
+		func(b int) textlayout.Role { return textlayout.Role(p.Blocks[b].Role) },
+		func(b int) int { return len(p.Blocks[b].Lines) },
+		func(b, l int) string { return p.Blocks[b].Lines[l].text }, &p.opts)
 }
 
 // Words yields every word of the page in reading order.
@@ -291,34 +301,32 @@ func (p *Page[D]) Words() iter.Seq[Word] {
 // two, gets the role [Header] ([Footer]). It keeps its place in the
 // reading order. Whole-document extraction does this itself.
 func FlagHeadersAndFooters[D any](pages []*Page[D]) {
-	lp := make([]*textlayout.Page, len(pages))
+	fp := make([]textlayout.FlagPage, len(pages))
 	for i, p := range pages {
-		lp[i] = &textlayout.Page{Height: p.Height, Blocks: toLayoutBlocks(p.Blocks)}
-	}
-	textlayout.FlagHeadersAndFooters(lp)
-	for i, p := range pages {
-		for j := range p.Blocks {
-			p.Blocks[j].Role = Role(lp[i].Blocks[j].Role)
+		fp[i] = textlayout.FlagPage{
+			Height: p.Height, N: len(p.Blocks),
+			Bounds: func(b int) [4]float64 {
+				r := p.Blocks[b].Bounds
+				return [4]float64{r.X0, r.Y0, r.X1, r.Y1}
+			},
+			Text: func(b int) string {
+				bl := &p.Blocks[b]
+				if len(bl.Lines) == 1 {
+					return bl.Lines[0].text
+				}
+				var sb strings.Builder
+				for i := range bl.Lines {
+					if i > 0 {
+						sb.WriteByte(' ')
+					}
+					sb.WriteString(bl.Lines[i].text)
+				}
+				return sb.String()
+			},
+			Set: func(b int, r textlayout.Role) { p.Blocks[b].Role = Role(r) },
 		}
 	}
-}
-
-func toLayoutBlocks(bs []Block) []textlayout.Block {
-	out := make([]textlayout.Block, len(bs))
-	for i := range bs {
-		b := &bs[i]
-		out[i] = textlayout.Block{Role: textlayout.Role(b.Role), Table: b.Table,
-			Bounds: [4]float64{b.Bounds.X0, b.Bounds.Y0, b.Bounds.X1, b.Bounds.Y1}}
-		out[i].Lines = make([]textlayout.Line, len(b.Lines))
-		for j := range b.Lines {
-			ws := make([]textlayout.Word, len(b.Lines[j].Words))
-			for k := range ws {
-				ws[k].Text = b.Lines[j].Words[k].Text
-			}
-			out[i].Lines[j] = textlayout.Line{Cells: b.Lines[j].CellStarts, Words: ws}
-		}
-	}
-	return out
+	textlayout.FlagPages(fp)
 }
 
 // GlyphPage is a page of glyphs supplied by the caller, for [Analyze].
@@ -348,18 +356,18 @@ func Analyze[D any](page GlyphPage, cfg Config, note func(string) D) *Page[D] {
 }
 
 func analyzeGlyphPage[D any](page GlyphPage, cfg Config, tree *textlayout.TreeInfo, note func(string) D) *Page[D] {
-	in := textlayout.Input{Index: page.Index, Width: page.Width, Height: page.Height, Tree: tree}
+	in := textlayout.Input{Index: page.Index, Width: page.Width, Height: page.Height, Tree: tree, Consume: true}
 	in.Glyphs = make([]textlayout.Glyph, len(page.Glyphs))
 	for i := range page.Glyphs {
 		in.Glyphs[i] = *page.Glyphs[i].toLayout()
 	}
-	return newPage(textlayout.Analyze(in, cfg.Opts), cfg, true, note)
+	return newPage(textlayout.AnalyzeBlocks(in, cfg.Opts), cfg, true, note)
 }
 
 func newPage[D any](r *textlayout.Page, cfg Config, keep bool, note func(string) D) *Page[D] {
 	p := &Page[D]{
 		Index: r.Index, Width: r.Width, Height: r.Height, UsedStructureTree: r.UsedTree,
-		opts: cfg.Opts, content: r.Content, layout: r.Layout, retained: keep,
+		opts: cfg.Opts, retained: keep,
 	}
 	for _, m := range r.Diagnostics {
 		p.Diagnostics = append(p.Diagnostics, note(m))

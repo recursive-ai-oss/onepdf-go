@@ -196,7 +196,7 @@ func (d *Device) ShowText(run *device.GlyphRun, st *device.State) {
 			adv = math.Abs(g.W1)
 		}
 		m = m.Mul(d.Flip)
-		if !m.IsFinite() || math.Hypot(m.C, m.D) == 0 {
+		if !m.IsFinite() || (m.C == 0 && m.D == 0) { // the y axis has no length
 			continue
 		}
 		tg := textlayout.Glyph{
@@ -204,11 +204,15 @@ func (d *Device) ShowText(run *device.GlyphRun, st *device.State) {
 			Vertical: run.Vertical, RenderMode: int(run.Mode), Invisible: invisible,
 			Color: color, MCID: mcid, FontID: fontID, Font: fontName, Source: first + i,
 		}
-		b := tg.Bounds()
-		if len(d.Clips) > 0 && (clip.Empty() || !clip.Intersects(device.Rect{X0: b[0], Y0: b[1], X1: b[2], Y1: b[3]})) {
-			// A conservative test: the box misses every clip's bounds. A rotated
-			// or curved clip never removes more than it should.
-			tg.Clipped = true
+		// The glyph origin lies on the glyph's box, so an origin inside the clip
+		// settles the common case without measuring the box.
+		if len(d.Clips) > 0 && !(m.E >= clip.X0 && m.E <= clip.X1 && m.F >= clip.Y0 && m.F <= clip.Y1) {
+			b := tg.Bounds()
+			if clip.Empty() || !clip.Intersects(device.Rect{X0: b[0], Y0: b[1], X1: b[2], Y1: b[3]}) {
+				// A conservative test: the box misses every clip's bounds. A rotated
+				// or curved clip never removes more than it should.
+				tg.Clipped = true
+			}
 		}
 		if d.span.cur != 0 {
 			tg.Span = d.span.cur

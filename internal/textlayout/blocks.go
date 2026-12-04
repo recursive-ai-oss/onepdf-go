@@ -2,6 +2,7 @@ package textlayout
 
 import (
 	"math"
+	"slices"
 	"sort"
 )
 
@@ -21,13 +22,16 @@ func (c *layoutClass) regionSize(r []int) float64 {
 
 func (c *layoutClass) sortedBy(r []int, key func(f *frag) (float64, float64)) []int {
 	s := append([]int(nil), r...)
-	sort.Slice(s, func(a, b int) bool {
-		ka, _ := key(&c.frags[s[a]])
-		kb, _ := key(&c.frags[s[b]])
-		if ka != kb {
-			return ka < kb
+	slices.SortFunc(s, func(a, b int) int {
+		ka, _ := key(&c.frags[a])
+		kb, _ := key(&c.frags[b])
+		switch {
+		case ka < kb:
+			return -1
+		case ka > kb:
+			return 1
 		}
-		return s[a] < s[b]
+		return a - b
 	})
 	return s
 }

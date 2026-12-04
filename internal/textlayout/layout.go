@@ -2,6 +2,7 @@ package textlayout
 
 import (
 	"math"
+	"slices"
 	"sort"
 	"unicode"
 )
@@ -38,17 +39,19 @@ type item struct {
 	x0, x1, y0, y1 float64
 	base           float64
 	size           float64
-	space          bool // only white space
-	ctl            bool // only joining controls: a point at a junction
+	space          bool       // only white space
+	ctl            bool       // only joining controls: a point at a junction
+	bounds         [4]float64 // the glyph box in page space, as Glyph.Bounds gives it
 }
 
 type frame struct{ ux, uy, vx, vy float64 }
 
 // cluster is a run of items that share a baseline.
 type cluster struct {
-	items []int // by x0
-	base  float64
-	size  float64
+	items   []int // by x0
+	base    float64
+	size    float64
+	maxSize float64 // the largest glyph that is not white space
 }
 
 type lineT struct {
@@ -73,9 +76,23 @@ type layoutClass struct {
 	frags   []frag
 	frame   frame
 	stacked []bool // by glyph: an ideograph stacked into a column by a horizontal producer
+
+	sc *Scratch
+
+	// The last coverage sweep, see sweepCoverage.
+	sweepFor  *int
+	sweepLen  int
+	sweepSegs []glyphSegment
+	sweepPeak int
+
+	glArena   []int     // the glyph lists of the words, back to back
+	wordArena []visWord // the words of the fragments, back to back
 }
 
 func isCJKRune(r rune) bool {
+	if r < 0x1100 {
+		return false // below the first Hangul block
+	}
 	return unicode.Is(unicode.Han, r) || unicode.Is(unicode.Hiragana, r) || unicode.Is(unicode.Katakana, r) ||
 		unicode.Is(unicode.Hangul, r)
 }
@@ -130,8 +147,7 @@ func classify(gs []Glyph) []int8 {
 	}
 	// Downward and across steps between successive ideographs in content order.
 	n := len(gs)
-	down := make([]bool, n)
-	across := make([]bool, n)
+	var down, across []bool // made when the first pair of ideographs turns up
 	steps := 0
 	for i := 0; i+1 < n; i++ {
 		a, b := &gs[i], &gs[i+1]
@@ -145,6 +161,9 @@ func classify(gs []Glyph) []int8 {
 		if s <= 0 {
 			continue
 		}
+		if down == nil {
+			down, across = make([]bool, n), make([]bool, n)
+		}
 		dx := (b.M[4] - a.M[4]) / s
 		dy := (b.M[5] - a.M[5]) / s
 		if abs(dx) <= stepSideEm && dy <= -stepMinEm && dy >= -stepMaxEm {
@@ -154,7 +173,7 @@ func classify(gs []Glyph) []int8 {
 			across[i], across[i+1] = true, true
 		}
 	}
-	if steps >= minStackedSteps {
+	if steps >= minStackedSteps && down != nil {
 		for i := range gs {
 			if down[i] && !across[i] {
 				cls[i] = 3
@@ -166,7 +185,7 @@ func classify(gs []Glyph) []int8 {
 
 // classFrame chooses the frame for a direction class: the axis frame, or one
 // turned by the median glyph angle when the class is skewed.
-func classFrame(gs []Glyph, idx []int, k int) frame {
+func classFrame(gs []Glyph, idx []int, k int, sc *Scratch) frame {
 	var ux, uy float64
 	switch k {
 	case 0:
@@ -179,7 +198,8 @@ func classFrame(gs []Glyph, idx []int, k int) frame {
 		ux, uy = 0, -1
 	}
 	axis := frame{ux, uy, uy, -ux}
-	var devs []float64
+	devs := grow(&sc.floats, len(idx))[:0]
+	turned := false // some glyph is at least skewMinDeg off the axis
 	for _, i := range idx {
 		g := &gs[i]
 		if g.Vertical {
@@ -190,12 +210,24 @@ func classFrame(gs []Glyph, idx []int, k int) frame {
 			continue
 		}
 		// Angle from the axis in degrees, in (-180, 180].
-		d := math.Atan2(float64(uy*x)*-1+float64(ux*y), float64(ux*x)+float64(uy*y)) * 180 / math.Pi
+		cross := float64(uy*x)*-1 + float64(ux*y)
+		dot := float64(ux*x) + float64(uy*y)
+		var d float64
+		if cross == 0 && dot > 0 {
+			d = math.Copysign(0, cross) // exactly on the axis, which atan2 returns as zero too
+		} else {
+			d = math.Atan2(cross, dot) * 180 / math.Pi
+		}
 		if d > -skewNearAxisDeg && d < skewNearAxisDeg {
 			devs = append(devs, d)
+			if abs(d) >= skewMinDeg {
+				turned = true
+			}
 		}
 	}
-	if len(devs) == 0 {
+	// Without a glyph turned by skewMinDeg none counts as good below, and the
+	// plain axis frame is the answer.
+	if len(devs) == 0 || !turned {
 		return axis
 	}
 	sorted := append([]float64(nil), devs...)
@@ -223,7 +255,7 @@ func classFrame(gs []Glyph, idx []int, k int) frame {
 
 // buildItems measures the class's glyphs in the frame.
 func (c *layoutClass) buildItems(idx []int, stacked []bool) {
-	c.items = make([]item, 0, len(idx))
+	c.items = grow(&c.sc.items, len(idx))[:0]
 	f := c.frame
 	for _, gi := range idx {
 		g := &c.gs[gi]
@@ -253,6 +285,12 @@ func (c *layoutClass) buildItems(idx []int, stacked []bool) {
 			}
 		}
 		cx, cy = cx/4, cy/4
+		it.bounds = [4]float64{
+			math.Min(math.Min(q[0], q[2]), math.Min(q[4], q[6])),
+			math.Min(math.Min(q[1], q[3]), math.Min(q[5], q[7])),
+			math.Max(math.Max(q[0], q[2]), math.Max(q[4], q[6])),
+			math.Max(math.Max(q[1], q[3]), math.Max(q[5], q[7])),
+		}
 		it.size = g.Size()
 		if g.Vertical || stacked[gi] {
 			it.base = float64(cx*f.vx) + float64(cy*f.vy)
@@ -281,15 +319,19 @@ func (c *layoutClass) buildLines() {
 	for i := range order {
 		order[i] = i
 	}
-	sort.Slice(order, func(a, b int) bool {
-		ia, ib := &c.items[order[a]], &c.items[order[b]]
-		if ia.base != ib.base {
-			return ia.base < ib.base
+	slices.SortFunc(order, func(a, b int) int {
+		ia, ib := &c.items[a], &c.items[b]
+		switch {
+		case ia.base < ib.base:
+			return -1
+		case ia.base > ib.base:
+			return 1
+		case ia.x0 < ib.x0:
+			return -1
+		case ia.x0 > ib.x0:
+			return 1
 		}
-		if ia.x0 != ib.x0 {
-			return ia.x0 < ib.x0
-		}
-		return order[a] < order[b]
+		return a - b
 	})
 	var cl []cluster
 	var sum, sizeSum float64
@@ -318,6 +360,11 @@ func (c *layoutClass) buildLines() {
 		for _, ix := range cl[i].items {
 			s += c.items[ix].base
 			z += c.items[ix].size
+		}
+		for _, ix := range cl[i].items {
+			if it := &c.items[ix]; !it.space && it.size > cl[i].maxSize {
+				cl[i].maxSize = it.size
+			}
 		}
 		cl[i].base = s / float64(len(cl[i].items))
 		cl[i].size = z / float64(len(cl[i].items))
@@ -405,19 +452,32 @@ func (c *layoutClass) buildLines() {
 		ln.base = s / float64(k)
 		c.lines = append(c.lines, ln)
 	}
-	sort.SliceStable(c.lines, func(a, b int) bool { return c.lines[a].base < c.lines[b].base })
+	slices.SortStableFunc(c.lines, func(a, b lineT) int {
+		switch {
+		case a.base < b.base:
+			return -1
+		case a.base > b.base:
+			return 1
+		}
+		return 0
+	})
 }
 
 func (c *layoutClass) sortByX(ix []int) {
-	sort.Slice(ix, func(a, b int) bool {
-		ia, ib := &c.items[ix[a]], &c.items[ix[b]]
-		if ia.x0 != ib.x0 {
-			return ia.x0 < ib.x0
+	slices.SortFunc(ix, func(a, b int) int {
+		ia, ib := &c.items[a], &c.items[b]
+		switch {
+		case ia.x0 < ib.x0:
+			return -1
+		case ia.x0 > ib.x0:
+			return 1
+		case ia.ctl != ib.ctl:
+			if ia.ctl {
+				return -1
+			}
+			return 1
 		}
-		if ia.ctl != ib.ctl {
-			return ia.ctl
-		}
-		return ix[a] < ix[b]
+		return a - b
 	})
 }
 
@@ -430,6 +490,9 @@ func (c *layoutClass) isScriptOf(run, line *cluster) bool {
 		a := &c.items[ai]
 		if a.space {
 			continue
+		}
+		if a.size > scriptSizeRatio*line.maxSize {
+			continue // not smaller than any glyph of the line, so no glyph's script
 		}
 		// First glyph of the line that starts after a's reach.
 		reach := a.x1 + float64(scriptGapTol*a.size)

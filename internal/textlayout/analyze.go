@@ -7,8 +7,39 @@ import (
 // Analyze cleans the page's glyphs and lays them out in words, lines and
 // blocks in reading order, and produces the other two plain-text forms.
 func Analyze(in Input, o Options) *Page {
+	p := AnalyzeBlocks(in, o)
+	p.Content = contentText(p.Glyphs, &o)
+	p.Layout = layoutText(p.Glyphs, &o, scratchOf(in))
+	return p
+}
+
+// ContentText is the plain text in the order the producer drew the glyphs; gs
+// are the glyphs of a page as [Clean] or [Page.Glyphs] return them.
+func ContentText(gs []Glyph, o *Options) string { return contentText(gs, o) }
+
+// LayoutText is the monospace spatial plain text of a page's glyphs.
+func LayoutText(gs []Glyph, o *Options) string { return layoutText(gs, o, new(Scratch)) }
+
+// Clean returns the glyphs that take part in the layout: unusable, clipped,
+// off-page and duplicate glyphs removed, text cleaned. It is the first step of
+// [AnalyzeBlocks]. With in.Consume the result reuses in.Glyphs' storage.
+func Clean(in Input, o Options) []Glyph {
+	return clean(in.Glyphs, in.Width, in.Height, &o, in.Consume, scratchOf(in))
+}
+
+func scratchOf(in Input) *Scratch {
+	if in.Scratch != nil {
+		return in.Scratch
+	}
+	return new(Scratch)
+}
+
+// AnalyzeBlocks is [Analyze] without the two other plain-text forms, which
+// [ContentText] and [LayoutText] make from the page's glyphs on request.
+func AnalyzeBlocks(in Input, o Options) *Page {
 	p := &Page{Index: in.Index, Width: in.Width, Height: in.Height}
-	gs := clean(in.Glyphs, in.Width, in.Height, &o)
+	sc := scratchOf(in)
+	gs := clean(in.Glyphs, in.Width, in.Height, &o, in.Consume, sc)
 	p.Glyphs = gs
 	pageRTL := rtlShare(gs)
 
@@ -39,17 +70,11 @@ func Analyze(in Input, o Options) *Page {
 			parts = append(parts, below)
 		}
 		for _, idx := range parts {
-			p.Blocks = append(p.Blocks, layoutGlyphs(gs, idx, pageRTL, &o)...)
+			p.Blocks = append(p.Blocks, layoutGlyphs(gs, idx, pageRTL, &o, sc)...)
 		}
 	} else {
-		all := make([]int, len(gs))
-		for i := range all {
-			all[i] = i
-		}
-		p.Blocks = layoutGlyphs(gs, all, pageRTL, &o)
+		p.Blocks = layoutGlyphs(gs, nil, pageRTL, &o, sc)
 	}
-	p.Content = contentText(gs, &o)
-	p.Layout = layoutText(gs, &o)
 	return p
 }
 
@@ -115,14 +140,18 @@ func treeGroups(gs []Glyph, t *TreeInfo, pageH float64) (groups [][]int, tail []
 }
 
 // layoutGlyphs lays out a subset of the page's glyphs (all of them, or one
-// tree group) and returns the blocks in reading order.
-func layoutGlyphs(gs []Glyph, idx []int, pageRTL bool, o *Options) []Block {
-	if len(idx) == 0 {
-		return nil
+// tree group) and returns the blocks in reading order. A nil idx means all of
+// them, which needs no copy and no mapping back.
+func layoutGlyphs(gs []Glyph, idx []int, pageRTL bool, o *Options, sc *Scratch) []Block {
+	sub := gs
+	if idx != nil {
+		sub = make([]Glyph, len(idx))
+		for k, i := range idx {
+			sub[k] = gs[i]
+		}
 	}
-	sub := make([]Glyph, len(idx))
-	for k, i := range idx {
-		sub[k] = gs[i]
+	if len(sub) == 0 {
+		return nil
 	}
 	cls := classify(sub)
 	stacked := make([]bool, len(sub))
@@ -144,8 +173,8 @@ func layoutGlyphs(gs []Glyph, idx []int, pageRTL bool, o *Options) []Block {
 		if len(ix) == 0 {
 			continue
 		}
-		c := &layoutClass{gs: sub, stacked: stacked}
-		c.frame = classFrame(sub, ix, k)
+		c := &layoutClass{gs: sub, stacked: stacked, sc: sc}
+		c.frame = classFrame(sub, ix, k, sc)
 		c.buildItems(ix, stacked)
 		c.buildLines()
 		c.buildFragments()
@@ -155,6 +184,9 @@ func layoutGlyphs(gs []Glyph, idx []int, pageRTL bool, o *Options) []Block {
 	}
 	blocks := finishBlocks(vbs, sub, pageRTL, o)
 	// Word glyph indices are relative to sub; map them back to the page's list.
+	if idx == nil {
+		return blocks
+	}
 	for bi := range blocks {
 		for li := range blocks[bi].Lines {
 			ws := blocks[bi].Lines[li].Words

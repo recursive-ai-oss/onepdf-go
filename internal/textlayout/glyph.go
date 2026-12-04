@@ -209,6 +209,11 @@ type Input struct {
 	Width, Height float64
 	Glyphs        []Glyph
 	Tree          *TreeInfo
+	// Consume lets the analysis reuse Glyphs' storage and overwrite it. The
+	// caller must not use Glyphs afterwards.
+	Consume bool
+	// Scratch, when set, supplies the analysis' work arrays; see [Scratch].
+	Scratch *Scratch
 }
 
 // Page is the analysed page.

@@ -84,3 +84,42 @@ func TestZlibChunked(t *testing.T) {
 		}
 	}
 }
+
+// ZlibLiterals output inflates to its input for any size, around the chunk boundaries too, and
+// is the same bytes every time.
+func TestZlibLiteralsRoundTrip(t *testing.T) {
+	rng := rand.New(rand.NewSource(3))
+	for _, n := range []int{0, 1, 4095, 4096, 8191, 8192, 8193, 40000, 100000} {
+		in := make([]byte, n)
+		for i := range in {
+			in[i] = byte(rng.ExpFloat64() * 5)
+		}
+		out := ZlibLiterals(in, 8192)
+		r, err := zlib.NewReader(bytes.NewReader(out))
+		if err != nil {
+			t.Fatalf("%d bytes: header: %v", n, err)
+		}
+		got, err := io.ReadAll(r)
+		if err != nil || !bytes.Equal(got, in) {
+			t.Fatalf("%d bytes: round trip failed (%v)", n, err)
+		}
+		if !bytes.Equal(out, ZlibLiterals(in, 8192)) {
+			t.Fatalf("%d bytes: output is not deterministic", n)
+		}
+	}
+}
+
+func FuzzZlibLiterals(f *testing.F) {
+	f.Add([]byte("hello hello hello"))
+	f.Add(bytes.Repeat([]byte{0, 1, 2, 3}, 3000))
+	f.Fuzz(func(t *testing.T, in []byte) {
+		r, err := zlib.NewReader(bytes.NewReader(ZlibLiterals(in, 4096)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(r)
+		if err != nil || !bytes.Equal(got, in) {
+			t.Fatalf("round trip failed (%v)", err)
+		}
+	})
+}

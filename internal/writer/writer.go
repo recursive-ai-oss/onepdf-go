@@ -191,6 +191,57 @@ func StreamRows(entries []StreamEntry) (data []byte, w [3]int, index [][2]int) {
 	return data, w, index
 }
 
+// StreamRowsOffsets is StreamRows for the usual cross-reference stream of a file written in one
+// pass: object 0 is the free-list head, and every other object is in use at its offset, or
+// free when its offset is not above zero (offs[i] is the offset of object i+1). The rows are
+// built in one pass without an entry for each object.
+func StreamRowsOffsets(offs []int64) (data []byte, w [3]int, index [][2]int) {
+	var maxA int64
+	for _, o := range offs {
+		if o > maxA {
+			maxA = o
+		}
+	}
+	w = [3]int{1, byteWidth(maxA), byteWidth(65535)}
+	rowLen := w[0] + w[1] + w[2]
+	n := len(offs) + 1
+	index = [][2]int{{0, n}}
+	data = make([]byte, 0, n*(rowLen+1))
+	prev := make([]byte, rowLen)
+	cur := make([]byte, rowLen)
+	emit := func() {
+		data = append(data, 2)
+		for k, b := range cur {
+			data = append(data, b-prev[k])
+		}
+		prev, cur = cur, prev
+	}
+	// Object 0: type 0, next free object 0, generation 65535.
+	cur[0] = 0
+	putBE(cur[1:1+w[1]], 0)
+	putBE(cur[1+w[1]:], 65535)
+	emit()
+	for _, o := range offs {
+		if o > 0 {
+			cur[0] = 1
+			putBE(cur[1:1+w[1]], o)
+		} else {
+			cur[0] = 0
+			putBE(cur[1:1+w[1]], 0)
+		}
+		putBE(cur[1+w[1]:], 0)
+		emit()
+	}
+	return data, w, index
+}
+
+func putBE(dst []byte, v int64) {
+	for i := len(dst) - 1; i >= 0; i-- {
+		dst[i] = byte(v)
+		v >>= 8
+	}
+}
+
 func byteWidth(v int64) int {
 	n := 1
 	for v > 0xff {

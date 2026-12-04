@@ -173,6 +173,8 @@ type encoder struct {
 	start int
 	// open leaves the last block unfinished, for a chunk that is followed by others.
 	open bool
+	// literals codes every byte as itself, with no search for matches.
+	literals bool
 }
 
 func hash3(b []byte) uint32 {
@@ -254,6 +256,17 @@ func (e *encoder) run() {
 	}
 	i := 0
 	e.start = 0
+	if e.literals {
+		for i < n {
+			e.toks = append(e.toks, token(src[i]))
+			i++
+			if len(e.toks) >= maxBlockToks && i < n {
+				e.flushBlock(i, false)
+			}
+		}
+		e.flushBlock(n, !e.open)
+		return
+	}
 	for i < n {
 		l, d := find(i)
 		if l >= minMatch {
@@ -620,8 +633,15 @@ func codesFor(lens []uint8) []code {
 // on its own goroutine: a piece does not see the data before it, so the result is a little
 // larger than Zlib's, and the same bytes for the same input and chunk whatever the number of
 // processors. Input of two chunks or fewer is compressed by Zlib.
-func ZlibChunked(src []byte, chunk int) []byte {
-	if chunk < 4096 || len(src) <= 2*chunk {
+func ZlibChunked(src []byte, chunk int) []byte { return zlibChunked(src, chunk, false) }
+
+// ZlibLiterals is ZlibChunked with no search for repeats: only the entropy coding is done.
+// It is several times faster, and smaller than a search that finds only short matches, for
+// tables of small records that differ in a byte or two, such as cross-reference rows.
+func ZlibLiterals(src []byte, chunk int) []byte { return zlibChunked(src, chunk, true) }
+
+func zlibChunked(src []byte, chunk int, literals bool) []byte {
+	if chunk < 4096 || len(src) <= 2*chunk && !literals {
 		return Zlib(src)
 	}
 	n := (len(src) + chunk - 1) / chunk
@@ -632,7 +652,7 @@ func ZlibChunked(src []byte, chunk int) []byte {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			parts[i] = rawPiece(src[lo:hi])
+			parts[i] = rawPiece(src[lo:hi], literals)
 		}()
 	}
 	wg.Wait()
@@ -653,10 +673,10 @@ func ZlibChunked(src []byte, chunk int) []byte {
 
 // rawPiece compresses src as DEFLATE blocks that end on a byte boundary with the stream still open
 // (a sync flush: an empty stored block), so pieces can be joined.
-func rawPiece(src []byte) []byte {
+func rawPiece(src []byte, literals bool) []byte {
 	st := statePool.Get().(*state)
 	w := &bitWriter{out: st.out[:0]}
-	e := &encoder{w: w, src: src, st: st, toks: st.toks[:0], open: true}
+	e := &encoder{w: w, src: src, st: st, toks: st.toks[:0], open: true, literals: literals}
 	e.run()
 	w.bits(0, 3)
 	w.flush()

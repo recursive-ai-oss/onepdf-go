@@ -24,7 +24,7 @@ func LayoutText(gs []Glyph, o *Options) string { return layoutText(gs, o, new(Sc
 // off-page and duplicate glyphs removed, text cleaned. It is the first step of
 // [AnalyzeBlocks]. With in.Consume the result reuses in.Glyphs' storage.
 func Clean(in Input, o Options) []Glyph {
-	return clean(in.Glyphs, in.Width, in.Height, &o, in.Consume, scratchOf(in))
+	return clean(in.Glyphs, in.Side, in.Width, in.Height, &o, in.Consume, scratchOf(in))
 }
 
 func scratchOf(in Input) *Scratch {
@@ -39,8 +39,9 @@ func scratchOf(in Input) *Scratch {
 func AnalyzeBlocks(in Input, o Options) *Page {
 	p := &Page{Index: in.Index, Width: in.Width, Height: in.Height}
 	sc := scratchOf(in)
-	gs := clean(in.Glyphs, in.Width, in.Height, &o, in.Consume, sc)
-	p.Glyphs = gs
+	sc.woff = 0 // the page's words start a fresh slab
+	gs := clean(in.Glyphs, in.Side, in.Width, in.Height, &o, in.Consume, sc)
+	p.Glyphs, p.Side = gs, in.Side
 	pageRTL := rtlShare(gs)
 
 	groups := [][]int(nil)
@@ -102,7 +103,7 @@ func treeGroups(gs []Glyph, t *TreeInfo, pageH float64) (groups [][]int, tail []
 			continue
 		}
 		total++
-		if _, ok := t.Group[g.MCID]; ok && g.MCID >= 0 {
+		if _, ok := t.Group[int(g.MCID)]; ok && g.MCID >= 0 {
 			listed++
 		}
 	}
@@ -113,7 +114,7 @@ func treeGroups(gs []Glyph, t *TreeInfo, pageH float64) (groups [][]int, tail []
 	var above, below []int
 	for i := range gs {
 		g := &gs[i]
-		if r, ok := t.Group[g.MCID]; ok && g.MCID >= 0 {
+		if r, ok := t.Group[int(g.MCID)]; ok && g.MCID >= 0 {
 			byRank[r] = append(byRank[r], i)
 			continue
 		}
@@ -161,16 +162,19 @@ func layoutGlyphs(gs []Glyph, idx []int, pageRTL bool, o *Options, sc *Scratch) 
 			stacked[i] = true
 		}
 	}
-	byClass := splitByClass(cls)
+	byClass := splitByClass(cls, sc)
 	order := []int{0, 1, 2, 3}
 	sort.SliceStable(order, func(a, b int) bool { return len(byClass[order[a]]) > len(byClass[order[b]]) })
 	var vbs []visBlock
+	var used [4]*layoutClass
 	for _, k := range order {
 		ix := byClass[k]
 		if len(ix) == 0 {
 			continue
 		}
 		c := &layoutClass{gs: sub, stacked: stacked, sc: sc}
+		c.useScratch(k)
+		used[k] = c
 		c.frame = classFrame(sub, ix, k, sc)
 		c.buildItems(ix, stacked)
 		c.buildLines()
@@ -179,7 +183,12 @@ func layoutGlyphs(gs []Glyph, idx []int, pageRTL bool, o *Options, sc *Scratch) 
 			vbs = append(vbs, c.blockLines(b))
 		}
 	}
-	blocks := finishBlocks(vbs, sub, pageRTL, o)
+	blocks := finishBlocks(vbs, sub, pageRTL, o, sc)
+	for _, c := range used {
+		if c != nil {
+			c.releaseScratch()
+		}
+	}
 	// Word glyph indices are relative to sub; map them back to the page's list.
 	if idx == nil {
 		return blocks

@@ -108,30 +108,52 @@ func (g Glyph) WithText(text string) Glyph {
 	return g
 }
 
-func (g Glyph) toLayout() *textlayout.Glyph {
-	return &textlayout.Glyph{
+func (g Glyph) toLayout() *textlayout.Glyph { return g.toLayoutIn(nil, nil) }
+
+// toLayoutIn converts g, putting its font name and /ActualText string into
+// side (names dedupes the names). With a nil side they are left out.
+func (g Glyph) toLayoutIn(side *textlayout.Side, names map[string]int32) *textlayout.Glyph {
+	lg := &textlayout.Glyph{
 		Text: g.Text,
 		M:    [6]float64{g.Matrix.A, g.Matrix.B, g.Matrix.C, g.Matrix.D, g.Matrix.E, g.Matrix.F},
 		// Advance and extents as given.
 		Advance: g.Advance, Ascent: g.Ascent, Descent: g.Descent,
-		Vertical: g.Vertical, RenderMode: g.RenderMode, Invisible: g.Invisible, Clipped: g.Clipped,
-		Color: g.Color, MCID: g.MCID, FontID: g.FontID, Font: g.Font,
-		Span: g.Span, ActualText: g.ActualText, HasActualText: g.HasActualText, Source: g.SourceIndex,
+		Vertical: g.Vertical, RenderMode: int8(g.RenderMode), Invisible: g.Invisible, Clipped: g.Clipped,
+		Color: g.Color, MCID: int32(g.MCID), FontID: int32(g.FontID),
+		Span: int32(g.Span), Source: int32(g.SourceIndex),
 	}
+	if side != nil {
+		if g.Font != "" {
+			id, ok := names[g.Font]
+			if !ok {
+				side.Names = append(side.Names, g.Font)
+				id = int32(len(side.Names))
+				names[g.Font] = id
+			}
+			lg.Name = id
+		}
+		if g.HasActualText {
+			side.Actuals = append(side.Actuals, g.ActualText)
+			lg.Actual = int32(len(side.Actuals))
+		}
+	}
+	return lg
 }
 
-func glyphFrom(g *textlayout.Glyph) Glyph {
+func glyphFrom(g *textlayout.Glyph, side *textlayout.Side) Glyph {
 	asc, desc := g.Ascent, g.Descent
 	if asc == 0 && desc == 0 {
 		asc, desc = textlayout.DefaultAscent, textlayout.DefaultDescent
 	}
-	return Glyph{
-		Text: g.Text, Font: g.Font, FontID: g.FontID,
+	out := Glyph{
+		Text: g.Text, Font: side.FontName(g), FontID: int(g.FontID),
 		Matrix:  device.Matrix{A: g.M[0], B: g.M[1], C: g.M[2], D: g.M[3], E: g.M[4], F: g.M[5]},
 		Advance: g.Advance, Ascent: asc, Descent: desc,
-		Vertical: g.Vertical, RenderMode: g.RenderMode, Invisible: g.Invisible, Clipped: g.Clipped,
-		Color: g.Color, MCID: g.MCID, Span: g.Span, ActualText: g.ActualText, HasActualText: g.HasActualText, SourceIndex: g.Source,
+		Vertical: g.Vertical, RenderMode: int(g.RenderMode), Invisible: g.Invisible, Clipped: g.Clipped,
+		Color: g.Color, MCID: int(g.MCID), Span: int(g.Span), SourceIndex: int(g.Source),
 	}
+	out.ActualText, out.HasActualText = side.ActualText(g)
+	return out
 }
 
 // Word is a run of glyphs set without a space.
@@ -354,8 +376,10 @@ func analyze(page GlyphPage, cfg config) *PageText {
 func analyzeGlyphPage(page GlyphPage, cfg config, tree *textlayout.TreeInfo) *PageText {
 	in := textlayout.Input{Index: page.Index, Width: page.Width, Height: page.Height, Tree: tree, Consume: true}
 	in.Glyphs = make([]textlayout.Glyph, len(page.Glyphs))
+	in.Side = new(textlayout.Side)
+	names := map[string]int32{}
 	for i := range page.Glyphs {
-		in.Glyphs[i] = *page.Glyphs[i].toLayout()
+		in.Glyphs[i] = *page.Glyphs[i].toLayoutIn(in.Side, names)
 	}
 	return newPage(textlayout.AnalyzeBlocks(in, cfg.Opts), cfg, true)
 }
@@ -375,7 +399,7 @@ func newPage(r *textlayout.Page, cfg config, keep bool) *PageText {
 	if keep {
 		p.glyphs = make([]Glyph, len(r.Glyphs))
 		for i := range r.Glyphs {
-			p.glyphs[i] = glyphFrom(&r.Glyphs[i])
+			p.glyphs[i] = glyphFrom(&r.Glyphs[i], r.Side)
 		}
 	} else {
 		// Word glyph indices point into the glyphs, which are not kept.

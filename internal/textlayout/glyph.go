@@ -11,7 +11,9 @@ package textlayout
 
 import "math"
 
-// Glyph is one shown character.
+// Glyph is one shown character. The struct is kept small because every pass of
+// the analysis walks the page's glyphs: the font name and the /ActualText
+// string, which few passes read, live in the page's [Side] tables.
 type Glyph struct {
 	// Text is the Unicode text the glyph stands for; it may be empty.
 	Text string
@@ -23,26 +25,50 @@ type Glyph struct {
 	// Ascent and Descent bound the glyph box above and below the baseline in
 	// em. Zero values are replaced by 0.9 and -0.2 when both are zero.
 	Ascent, Descent float64
-	Vertical        bool
-	// RenderMode is the text rendering mode, 0 to 7.
-	RenderMode int
-	Invisible  bool // true for invisible text (render mode 3, OCR layers)
-	Clipped    bool
 	// Color is 0xRRGGBB, or -1 when unknown.
 	Color int32
 	// MCID is the innermost marked-content id, -1 for none.
-	MCID int
+	MCID int32
 	// FontID numbers fonts in use order, -1 when unknown.
-	FontID int
-	Font   string
+	FontID int32
 	// Span is the number of the /ActualText span the glyph belongs to, 0 for
-	// none. The span's first glyph carries ActualText.
-	Span          int
-	ActualText    string
-	HasActualText bool
+	// none. The span's first glyph carries the string.
+	Span int32
 	// Source numbers the glyph among the glyph slots of its page, in the order the page
 	// shows them. It is what ties a glyph back to the content stream it came from.
-	Source int
+	Source int32
+	// Name is 1 plus the index of the font's name in [Side.Names], 0 for none.
+	Name int32
+	// Actual is 1 plus the index of the glyph's /ActualText string in
+	// [Side.Actuals], 0 when the glyph carries none.
+	Actual int32
+	// RenderMode is the text rendering mode, 0 to 7.
+	RenderMode int8
+	Vertical   bool
+	Invisible  bool // true for invisible text (render mode 3, OCR layers)
+	Clipped    bool
+}
+
+// Side holds the strings the glyphs of a page refer to by index.
+type Side struct {
+	Names   []string // font names, see [Glyph.Name]
+	Actuals []string // /ActualText strings, see [Glyph.Actual]
+}
+
+// FontName is the font name of g, "" if it has none.
+func (s *Side) FontName(g *Glyph) string {
+	if s == nil || g.Name <= 0 || int(g.Name) > len(s.Names) {
+		return ""
+	}
+	return s.Names[g.Name-1]
+}
+
+// ActualText is the /ActualText string of g and whether it has one.
+func (s *Side) ActualText(g *Glyph) (string, bool) {
+	if s == nil || g.Actual <= 0 || int(g.Actual) > len(s.Actuals) {
+		return "", false
+	}
+	return s.Actuals[g.Actual-1], true
 }
 
 // Default glyph box extents in em.
@@ -52,7 +78,12 @@ const (
 )
 
 // Size returns the em size in points: the length of the glyph's y axis.
-func (g *Glyph) Size() float64 { return math.Hypot(g.M[2], g.M[3]) }
+func (g *Glyph) Size() float64 {
+	if g.M[2] == 0 {
+		return math.Abs(g.M[3]) // Hypot(0, y) is |y|; upright text is the common case
+	}
+	return math.Hypot(g.M[2], g.M[3])
+}
 
 // Quad returns the glyph box corners in page space: bottom-left,
 // bottom-right, top-right, top-left of the glyph's own frame.
@@ -94,7 +125,8 @@ func (g *Glyph) Bounds() [4]float64 {
 	}
 }
 
-func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+// finite reports whether v is neither NaN nor infinite: v-v is zero exactly then.
+func finite(v float64) bool { return v-v == 0 }
 
 // Mode selects a plain-text form.
 type Mode int
@@ -208,11 +240,16 @@ type Input struct {
 	Index         int
 	Width, Height float64
 	Glyphs        []Glyph
-	Tree          *TreeInfo
+	// Side holds the strings the glyphs refer to; nil when none do.
+	Side *Side
+	Tree *TreeInfo
 	// Consume lets the analysis reuse Glyphs' storage and overwrite it. The
 	// caller must not use Glyphs afterwards.
 	Consume bool
 	// Scratch, when set, supplies the analysis' work arrays; see [Scratch].
+	// The Words of the result's lines are stored in the Scratch: they stay valid
+	// only until it is used for another page, so the caller converts or copies
+	// the blocks first.
 	Scratch *Scratch
 }
 
@@ -223,6 +260,7 @@ type Page struct {
 	// Glyphs are the glyphs that took part: clipped, off-page and duplicate
 	// glyphs are gone unless the options kept them.
 	Glyphs      []Glyph
+	Side        *Side // the tables of Glyphs, as given in Input
 	Blocks      []Block
 	UsedTree    bool
 	Diagnostics []string

@@ -116,7 +116,7 @@ func glyphDirection(g *Glyph) (x, y float64) {
 
 // clean drops and rewrites glyphs before layout (clean-up steps 1 to 6).
 // The returned glyphs are copies; stream order is kept.
-func clean(in []Glyph, w, h float64, o *Options, consume bool, sc *Scratch) []Glyph {
+func clean(in []Glyph, side *Side, w, h float64, o *Options, consume bool, sc *Scratch) []Glyph {
 	var out []Glyph
 	if consume {
 		out = in[:0] // the write position never passes the read position
@@ -159,11 +159,11 @@ func clean(in []Glyph, w, h float64, o *Options, consume bool, sc *Scratch) []Gl
 	}
 	// /ActualText: the first glyph of a span carries the string, the rest
 	// keep their geometry and lose their text.
-	var carrier map[int]bool
+	var carrier map[int32]bool
 	for i := range out {
-		if out[i].Span > 0 && out[i].HasActualText {
+		if out[i].Span > 0 && out[i].Actual != 0 {
 			if carrier == nil {
-				carrier = map[int]bool{}
+				carrier = map[int32]bool{}
 			}
 			carrier[out[i].Span] = true
 		}
@@ -172,8 +172,8 @@ func clean(in []Glyph, w, h float64, o *Options, consume bool, sc *Scratch) []Gl
 		for i := range out {
 			g := &out[i]
 			if g.Span > 0 && carrier[g.Span] {
-				if g.HasActualText {
-					g.Text = g.ActualText
+				if a, ok := side.ActualText(g); ok {
+					g.Text = a
 				} else {
 					g.Text = ""
 				}
@@ -200,7 +200,7 @@ type dupEntry struct {
 
 // duplicatePossible reports whether two glyphs of gs could be duplicates of each
 // other: the same text with origins within a tenth of the larger size on both
-// axes. It looks them up in a grid of cells that wide, in time linear in the
+// axes. It looks them up in a grid, in time linear in the
 // glyphs, so the page without such a pair, which is nearly every page, skips
 // the neighbour search. When the glyphs cannot be gridded it says yes.
 func duplicatePossible(gs []Glyph, sc *Scratch) bool {
@@ -213,10 +213,15 @@ func duplicatePossible(gs []Glyph, sc *Scratch) bool {
 			extent = e
 		}
 	}
-	cell := 0.1 * extent
-	if !(cell > 0) || math.IsInf(cell, 0) {
+	// Two glyphs are close when both coordinates differ by at most near. The
+	// grid cells are four near wide (a little more, for rounding), so a glyph
+	// has a close neighbour in an adjacent cell only when it lies in the outer
+	// quarter of its own cell on that side.
+	near := 0.1 * extent * 1.001
+	if !(near > 0) || math.IsInf(near, 0) {
 		return true
 	}
+	inv := 1 / (4.1 * near)
 	cx, cy, next := grow(&sc.cellX, n), grow(&sc.cellY, n), grow(&sc.cellNext, n)
 	size := 2
 	for size < 2*n {
@@ -227,14 +232,14 @@ func duplicatePossible(gs []Glyph, sc *Scratch) bool {
 		head[i] = -1
 	}
 	shift := uint(64 - bits.TrailingZeros(uint(size)))
+	// One multiplication mixes both coordinates into the top bits; a bad
+	// spread only lengthens a chain, because every hit is checked exactly.
 	slot := func(x, y int32) uint64 {
-		h := uint64(uint32(x))*0x9E3779B185EBCA87 + uint64(uint32(y))*0xC2B2AE3D27D4EB4F
-		h ^= h >> 32
-		return (h * 0x9E3779B97F4A7C15) >> shift
+		return (uint64(uint32(x))<<32 | uint64(uint32(y))) * 0x9E3779B97F4A7C15 >> shift
 	}
 	const lim = 1 << 30
 	for i := range gs {
-		fx, fy := math.Floor(gs[i].M[4]/cell), math.Floor(gs[i].M[5]/cell)
+		fx, fy := math.Floor(gs[i].M[4]*inv), math.Floor(gs[i].M[5]*inv)
 		if !(abs(fx) < lim && abs(fy) < lim) {
 			return true
 		}
@@ -242,29 +247,44 @@ func duplicatePossible(gs []Glyph, sc *Scratch) bool {
 	}
 	// The table is chained by cell: head holds the newest glyph of a slot, and
 	// glyphs sharing a slot (a cell or a collision) are linked through next.
-	for i := 0; i < n; i++ {
-		s := slot(cx[i], cy[i])
-		next[i] = head[s]
-		head[s] = int32(i)
-	}
-	// Compare each glyph with the glyphs of its own and the next cells in a
-	// half-plane, so that every pair of neighbouring cells is looked at once.
-	probe := [5][2]int32{{0, 0}, {1, -1}, {1, 0}, {1, 1}, {0, 1}}
-	for i := 0; i < n; i++ {
-		for k, d := range probe {
-			x, y := cx[i]+d[0], cy[i]+d[1]
-			for j := head[slot(x, y)]; j >= 0; j = next[j] {
-				if k == 0 && int(j) <= i {
-					continue // the same cell: each pair once
-				}
-				if cx[j] != x || cy[j] != y || gs[j].Text != gs[i].Text {
-					continue
-				}
-				if k == 0 || abs(gs[j].M[4]-gs[i].M[4]) <= cell && abs(gs[j].M[5]-gs[i].M[5]) <= cell {
-					return true
-				}
+	// Each glyph is compared with the earlier ones before it is added, so every
+	// pair is looked at once, from its later glyph.
+	look := func(i int, x, y int32) bool {
+		for j := head[slot(x, y)]; j >= 0; j = next[j] {
+			if cx[j] != x || cy[j] != y || gs[j].Text != gs[i].Text {
+				continue
+			}
+			if abs(gs[j].M[4]-gs[i].M[4]) <= near && abs(gs[j].M[5]-gs[i].M[5]) <= near {
+				return true
 			}
 		}
+		return false
+	}
+	for i := 0; i < n; i++ {
+		x, y := cx[i], cy[i]
+		if look(i, x, y) {
+			return true
+		}
+		// Which neighbouring column and row could hold a close glyph, if any.
+		var dx, dy int32
+		switch fr := float64(gs[i].M[4]*inv) - float64(x); {
+		case fr < 0.25:
+			dx = -1
+		case fr > 0.75:
+			dx = 1
+		}
+		switch fr := float64(gs[i].M[5]*inv) - float64(y); {
+		case fr < 0.25:
+			dy = -1
+		case fr > 0.75:
+			dy = 1
+		}
+		if (dx != 0 && look(i, x+dx, y)) || (dy != 0 && look(i, x, y+dy)) || (dx != 0 && dy != 0 && look(i, x+dx, y+dy)) {
+			return true
+		}
+		sl := slot(x, y)
+		next[i] = head[sl]
+		head[sl] = int32(i)
 	}
 	return false
 }

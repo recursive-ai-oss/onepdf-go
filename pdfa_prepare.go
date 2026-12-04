@@ -186,6 +186,7 @@ func (d *Document) pdfaAddIntent(profile []byte, n int, condition string) error 
 	if err != nil {
 		return err
 	}
+	ps.primeDecoded(append([]byte(nil), profile...))
 	oi := NewDict()
 	oi.set("Type", Name("OutputIntent"))
 	oi.set("S", Name("GTS_PDFA1"))

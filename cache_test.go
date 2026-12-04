@@ -312,3 +312,48 @@ func (c *cancelAfter) ReadAt(p []byte, off int64) (int, error) {
 	}
 	return n, nil
 }
+
+// A stream written with SetData is decoded from the bytes it was given, not by inflating what was just
+// deflated, whether the document already owns it or adopts it later.
+func TestSetDataPrimesDecodedCache(t *testing.T) {
+	plain := bytes.Repeat([]byte("BT /F1 12 Tf (x) Tj ET\n"), 100)
+	b := newPDF("1.7")
+	offs := map[int]int{0: 0}
+	offs[1] = b.obj(1, 0, "<</Type /Catalog/Pages 2 0 R>>")
+	offs[2] = b.obj(2, 0, "<</Type /Pages/Kids []/Count 0>>")
+	b.table(offs, "/Size 3/Root 1 0 R")
+	doc, err := OpenBytes(b.bytes(), WithEditing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewStream(NewDict(), nil)
+	if err := s.SetData(plain, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := doc.AddObject(s); err != nil {
+		t.Fatal(err)
+	}
+	x, err1 := s.Decode()
+	y, err2 := s.Decode()
+	if err1 != nil || err2 != nil || !bytes.Equal(x, plain) || &x[0] != &y[0] {
+		t.Fatalf("adopted stream: %v %v, equal=%v", err1, err2, bytes.Equal(x, plain))
+	}
+	ref, _ := doc.AddObject(NewStream(NewDict(), nil))
+	o, _ := doc.Object(ref.Number)
+	owned := o.(*Stream)
+	if err := owned.SetData(plain, true); err != nil {
+		t.Fatal(err)
+	}
+	x, _ = owned.Decode()
+	y, _ = owned.Decode()
+	if !bytes.Equal(x, plain) || &x[0] != &y[0] {
+		t.Error("owned stream did not serve the data it was given from the cache")
+	}
+	// Changing the stored bytes drops what was primed.
+	if err := owned.SetData([]byte("q Q"), true); err != nil {
+		t.Fatal(err)
+	}
+	if z, _ := owned.Decode(); string(z) != "q Q" {
+		t.Errorf("after a second SetData the stream decoded to %q", z)
+	}
+}

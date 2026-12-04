@@ -15,15 +15,16 @@ import (
 // Raw gives the bytes as stored (after decryption); Decode runs the stream's
 // filters. Neither is read from the file until it is called.
 type Stream struct {
-	doc  *Document
-	rev  int
-	ref  Ref
-	dict *Dict
-	off  int64  // where the stored bytes start in the document's source
-	n    int64  // how many bytes are stored
-	data []byte // the stored bytes, for a stream not read from a document or one whose data was replaced
-	mem  bool   // data holds the stored bytes, whatever the source says
-	extN int64  // for a stream with an /F entry: the bytes the file stores after the keyword, which are never used as the data
+	doc   *Document
+	rev   int
+	ref   Ref
+	dict  *Dict
+	off   int64  // where the stored bytes start in the document's source
+	n     int64  // how many bytes are stored
+	data  []byte // the stored bytes, for a stream not read from a document or one whose data was replaced
+	mem   bool   // data holds the stored bytes, whatever the source says
+	plain []byte // what data decodes to, when SetData made it before the stream had a document; used once, on adoption
+	extN  int64  // for a stream with an /F entry: the bytes the file stores after the keyword, which are never used as the data
 }
 
 // NewStream returns a stream with the given dictionary and stored bytes. It

@@ -76,7 +76,7 @@ type item struct {
 // concurrent use by any number of goroutines.
 type List struct {
 	items    []item
-	states   []device.State
+	states   chunked[device.State]
 	paths    []device.Path
 	runs     []device.GlyphRun
 	images   []*device.Image
@@ -86,12 +86,6 @@ type List struct {
 	mcs      []device.MarkedContent
 	glyphs3  []device.Type3Glyph
 	pages    []device.Page
-
-	// pooled storage the tables slice into
-	verbs  []device.Verb
-	points []device.Point
-	codes  []byte
-	glyphs []device.Glyph
 }
 
 var _ device.Replayer = (*List)(nil)
@@ -133,48 +127,48 @@ func (l *List) Replay(dev device.Device, clip *device.Rect) {
 			dev.EndPage()
 		case KindFill:
 			if visible(it, clip) {
-				dev.FillPath(&l.paths[it.arg], it.rule, &l.states[it.st])
+				dev.FillPath(&l.paths[it.arg], it.rule, l.states.at(int(it.st)))
 			}
 		case KindStroke:
 			if visible(it, clip) {
-				dev.StrokePath(&l.paths[it.arg], &l.states[it.st])
+				dev.StrokePath(&l.paths[it.arg], l.states.at(int(it.st)))
 			}
 		case KindFillStroke:
 			if visible(it, clip) {
-				device.FillStroke(dev, &l.paths[it.arg], it.rule, &l.states[it.st])
+				device.FillStroke(dev, &l.paths[it.arg], it.rule, l.states.at(int(it.st)))
 			}
 		case KindClip:
 			if !visible(it, clip) && it.end > int32(i) {
 				i = int(it.end)
 				continue
 			}
-			dev.Clip(&l.paths[it.arg], it.rule, &l.states[it.st])
+			dev.Clip(&l.paths[it.arg], it.rule, l.states.at(int(it.st)))
 		case KindClipText:
 			runs := make([]*device.GlyphRun, it.n)
 			for j := range runs {
 				runs[j] = &l.runs[int(it.arg)+j]
 			}
-			dev.ClipText(runs, &l.states[it.st])
+			dev.ClipText(runs, l.states.at(int(it.st)))
 		case KindPopClip:
 			dev.PopClip()
 		case KindText:
 			if visible(it, clip) {
-				dev.ShowText(&l.runs[it.arg], &l.states[it.st])
+				dev.ShowText(&l.runs[it.arg], l.states.at(int(it.st)))
 			}
 		case KindImage:
 			if visible(it, clip) {
-				dev.DrawImage(l.images[it.arg], &l.states[it.st])
+				dev.DrawImage(l.images[it.arg], l.states.at(int(it.st)))
 			}
 		case KindShading:
 			if visible(it, clip) {
-				dev.PaintShading(l.shadings[it.arg], &l.states[it.st])
+				dev.PaintShading(l.shadings[it.arg], l.states.at(int(it.st)))
 			}
 		case KindBeginGroup:
 			if !visible(it, clip) && it.end > int32(i) {
 				i = int(it.end)
 				continue
 			}
-			dev.BeginGroup(&l.groups[it.arg], &l.states[it.st])
+			dev.BeginGroup(&l.groups[it.arg], l.states.at(int(it.st)))
 		case KindEndGroup:
 			dev.EndGroup()
 		case KindBeginMarkedContent:
@@ -190,11 +184,11 @@ func (l *List) Replay(dev device.Device, clip *device.Rect) {
 		case KindEndAnnotation:
 			dev.EndAnnotation()
 		case KindBeginType3Glyph:
-			dev.BeginType3Glyph(&l.glyphs3[it.arg], &l.states[it.st])
+			dev.BeginType3Glyph(&l.glyphs3[it.arg], l.states.at(int(it.st)))
 		case KindEndType3Glyph:
 			dev.EndType3Glyph()
 		case KindState:
-			device.NoteState(dev, &l.states[it.st])
+			device.NoteState(dev, l.states.at(int(it.st)))
 		}
 	}
 }
@@ -215,13 +209,14 @@ type Recorder struct {
 	l     *List
 	last  int32
 	stack []int32
-	// Where each recorded path and glyph run starts in the pooled storage.
-	// Growing a pool leaves earlier tables pointing into its old backing
-	// arrays, which would all stay alive; List re-slices them from the final
-	// arrays so the old ones can go.
-	pathAt, runAt [][2]int32
-	base          device.Matrix
-	hasBase       bool
+	// Geometry is carved from shared blocks, so recording a path or a glyph
+	// run copies it once and never moves it again.
+	verbs   arena[device.Verb]
+	points  arena[device.Point]
+	codes   arena[byte]
+	glyphs  arena[device.Glyph]
+	base    device.Matrix
+	hasBase bool
 }
 
 var (
@@ -238,25 +233,6 @@ func NewRecorder() *Recorder { return &Recorder{l: &List{}, last: -1} }
 // unclosed in the list; replaying delivers them as recorded.
 func (r *Recorder) List() *List {
 	l := r.l
-	for i := range l.paths {
-		v0, p0 := r.pathAt[i][0], r.pathAt[i][1]
-		v1, p1 := int32(len(l.verbs)), int32(len(l.points))
-		if i+1 < len(l.paths) {
-			v1, p1 = r.pathAt[i+1][0], r.pathAt[i+1][1]
-		}
-		l.paths[i].Verbs = l.verbs[v0:v1:v1]
-		l.paths[i].Points = l.points[p0:p1:p1]
-	}
-	for i := range l.runs {
-		c0, g0 := r.runAt[i][0], r.runAt[i][1]
-		c1, g1 := int32(len(l.codes)), int32(len(l.glyphs))
-		if i+1 < len(l.runs) {
-			c1, g1 = r.runAt[i+1][0], r.runAt[i+1][1]
-		}
-		l.runs[i].Codes = l.codes[c0:c1:c1]
-		l.runs[i].Glyphs = l.glyphs[g0:g1:g1]
-	}
-	r.pathAt, r.runAt = r.pathAt[:0], r.runAt[:0]
 	r.l = &List{}
 	r.last = -1
 	r.stack = r.stack[:0]
@@ -266,11 +242,11 @@ func (r *Recorder) List() *List {
 
 func (r *Recorder) state(st *device.State) int32 {
 	l := r.l
-	if r.last >= 0 && l.states[r.last].Equal(st) {
+	if r.last >= 0 && l.states.at(int(r.last)).Equal(st) {
 		return r.last
 	}
-	l.states = append(l.states, st.Clone())
-	r.last = int32(len(l.states) - 1)
+	l.states.push(st.Clone())
+	r.last = int32(l.states.n - 1)
 	return r.last
 }
 
@@ -281,23 +257,14 @@ func (r *Recorder) add(it item) int32 {
 
 func (r *Recorder) path(p *device.Path) int32 {
 	l := r.l
-	v0, p0 := len(l.verbs), len(l.points)
-	r.pathAt = append(r.pathAt, [2]int32{int32(v0), int32(p0)})
-	l.verbs = append(l.verbs, p.Verbs...)
-	l.points = append(l.points, p.Points...)
-	// The slices are filled in by List, from the final arrays.
-	l.paths = append(l.paths, device.Path{})
+	l.paths = append(l.paths, device.Path{Verbs: r.verbs.copy(p.Verbs), Points: r.points.copy(p.Points)})
 	return int32(len(l.paths) - 1)
 }
 
 func (r *Recorder) run(run *device.GlyphRun) int32 {
 	l := r.l
 	c := *run
-	c0, g0 := len(l.codes), len(l.glyphs)
-	r.runAt = append(r.runAt, [2]int32{int32(c0), int32(g0)})
-	l.codes = append(l.codes, run.Codes...)
-	l.glyphs = append(l.glyphs, run.Glyphs...)
-	c.Codes, c.Glyphs = nil, nil // filled in by List
+	c.Codes, c.Glyphs = r.codes.copy(run.Codes), r.glyphs.copy(run.Glyphs)
 	l.runs = append(l.runs, c)
 	return int32(len(l.runs) - 1)
 }
@@ -492,13 +459,44 @@ func strokeBounds(p *device.Path, st *device.State) device.Rect {
 func textBounds(run *device.GlyphRun, st *device.State) device.Rect {
 	out := device.EmptyRect
 	fallback := device.Rect{X0: -1, Y0: -1, X1: 2, Y1: 2}
-	for i := range run.Glyphs {
-		m := run.GlyphMatrix(i, st.CTM)
-		box := fallback
-		if o := run.Glyphs[i].Outline; o != nil && !o.Empty() {
-			box = o.Bounds()
+	if len(run.Glyphs) > 0 {
+		// Every glyph of a run shares the matrix's linear part; only the
+		// translation differs. Compute the shared part once and the two
+		// translation terms per glyph, in the order [device.GlyphRun.GlyphMatrix]
+		// uses, so the boxes are bit for bit the same.
+		m0 := run.GlyphMatrix(0, st.CTM)
+		r, c := run.Matrix, st.CTM
+		// The fallback box is the same for glyphs without an outline, so its
+		// corners, less the translation, are too.
+		var fx, fy [4]float64
+		for k, p := range [4][2]float64{{fallback.X0, fallback.Y0}, {fallback.X1, fallback.Y0}, {fallback.X1, fallback.Y1}, {fallback.X0, fallback.Y1}} {
+			fx[k] = float64(m0.A*p[0]) + float64(m0.C*p[1])
+			fy[k] = float64(m0.B*p[0]) + float64(m0.D*p[1])
 		}
-		out = out.Union(box.Transform(m))
+		for i := range run.Glyphs {
+			g := &run.Glyphs[i]
+			f0 := g.Y + run.Rise
+			e1 := float64(g.X*r.A) + float64(f0*r.C) + r.E
+			f1 := float64(g.X*r.B) + float64(f0*r.D) + r.F
+			m := m0
+			m.E = float64(e1*c.A) + float64(f1*c.C) + c.E
+			m.F = float64(e1*c.B) + float64(f1*c.D) + c.F
+			var box device.Rect
+			if o := g.Outline; o != nil && !o.Empty() {
+				box = o.Bounds().Transform(m)
+			} else {
+				box = device.Rect{
+					X0: math.Min(math.Min(fx[0]+m.E, fx[1]+m.E), math.Min(fx[2]+m.E, fx[3]+m.E)),
+					Y0: math.Min(math.Min(fy[0]+m.F, fy[1]+m.F), math.Min(fy[2]+m.F, fy[3]+m.F)),
+					X1: math.Max(math.Max(fx[0]+m.E, fx[1]+m.E), math.Max(fx[2]+m.E, fx[3]+m.E)),
+					Y1: math.Max(math.Max(fy[0]+m.F, fy[1]+m.F), math.Max(fy[2]+m.F, fy[3]+m.F)),
+				}
+				if !box.IsFinite() {
+					box = device.InfiniteRect
+				}
+			}
+			out = out.Union(box)
+		}
 	}
 	if out.Empty() {
 		return device.InfiniteRect
@@ -508,3 +506,49 @@ func textBounds(run *device.GlyphRun, st *device.State) device.Rect {
 	}
 	return out
 }
+
+// arena hands out copies of slices carved from shared blocks.
+type arena[T any] struct{ block []T }
+
+const arenaLen = 1024
+
+// copy returns a copy of src whose capacity is its length. The result stays
+// valid for as long as it is referenced; a block is freed once nothing in it is.
+func (a *arena[T]) copy(src []T) []T {
+	n := len(src)
+	if n == 0 {
+		return nil
+	}
+	if n > arenaLen/4 {
+		return append([]T(nil), src...)
+	}
+	if cap(a.block)-len(a.block) < n {
+		a.block = make([]T, 0, arenaLen)
+	}
+	k := len(a.block)
+	a.block = append(a.block, src...)
+	return a.block[k : k+n : k+n]
+}
+
+// chunked is an append-only sequence stored in fixed-size chunks, so adding
+// never copies what is already there and pointers into it stay valid.
+type chunked[T any] struct {
+	chunks [][]T
+	n      int
+}
+
+const (
+	chunkShift = 8
+	chunkLen   = 1 << chunkShift
+)
+
+func (c *chunked[T]) push(v T) {
+	if k := len(c.chunks); k == 0 || len(c.chunks[k-1]) == chunkLen {
+		c.chunks = append(c.chunks, make([]T, 0, chunkLen))
+	}
+	k := len(c.chunks) - 1
+	c.chunks[k] = append(c.chunks[k], v)
+	c.n++
+}
+
+func (c *chunked[T]) at(i int) *T { return &c.chunks[i>>chunkShift][i&(chunkLen-1)] }

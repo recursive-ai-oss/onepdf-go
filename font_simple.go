@@ -1,6 +1,8 @@
 package onepdf
 
 import (
+	"sync"
+
 	"recursiveai.org/go/onepdf/device"
 	"recursiveai.org/go/onepdf/internal/cmap"
 	"recursiveai.org/go/onepdf/internal/fontdata"
@@ -28,6 +30,11 @@ type simpleFont struct {
 
 	revCache map[int]uint32
 	revDone  bool
+
+	// widthTab holds width for the 256 one-byte codes, filled on first use:
+	// the standard-font path looks glyph names up in a map for every character.
+	widthOnce sync.Once
+	widthTab  [256]float64
 }
 
 func loadSimpleFont(d *Document, font *Dict, subtype string) (textFont, error) {
@@ -155,6 +162,18 @@ func (f *simpleFont) type3(uint32) (*Stream, device.Matrix, *Dict, bool) {
 // width returns the advance of a code in thousandths of an em, or -1 when
 // the font program decides.
 func (f *simpleFont) width(code uint32) float64 {
+	if code < 256 {
+		f.widthOnce.Do(func() {
+			for c := range f.widthTab {
+				f.widthTab[c] = f.widthOf(uint32(c))
+			}
+		})
+		return f.widthTab[code]
+	}
+	return f.widthOf(code)
+}
+
+func (f *simpleFont) widthOf(code uint32) float64 {
 	if f.hasWidths {
 		if i := int(code) - int(f.first); i >= 0 && i < len(f.widths) {
 			return f.widths[i]

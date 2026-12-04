@@ -115,3 +115,39 @@ func BenchmarkLex(b *testing.B) {
 		}
 	}
 }
+
+// The one-pass number reader must agree with the general one on every shape
+// it accepts, and decline the rest.
+func TestFastNumberMatchesGeneral(t *testing.T) {
+	seed := uint64(7)
+	next := func(n int) int {
+		seed = seed*6364136223846793005 + 1442695040888963407
+		return int(seed>>33) % n
+	}
+	alpha := "0123456789012345678901234567890123456789+-..e \n(/"
+	for i := 0; i < 200000; i++ {
+		n := 1 + next(24)
+		b := make([]byte, n)
+		for j := range b {
+			b[j] = alpha[next(len(alpha))]
+		}
+		var fast Token
+		end, ok := fastNumber(b, 0, &fast)
+		if !ok {
+			continue
+		}
+		l := New(b)
+		l.pos = 0
+		run := 0
+		for run < len(b) && regularTable[b[run]] {
+			run++
+		}
+		if run != end {
+			t.Fatalf("%q: fast ends at %d, token at %d", b, end, run)
+		}
+		gen, gok := number(b[:run])
+		if !gok || gen.Kind != fast.Kind || gen.Int != fast.Int || gen.Real != fast.Real {
+			t.Fatalf("%q: fast %+v, general %+v (%v)", b, fast, gen, gok)
+		}
+	}
+}

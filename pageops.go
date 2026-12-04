@@ -83,6 +83,22 @@ func (d *Document) pageopsSetPages(pages []*Dict) error {
 	if root == nil || root.Ref().IsZero() {
 		return editErr("the document has no page tree")
 	}
+	// A file whose catalog is also its only page tree node reads as one page, the catalog. That page cannot
+	// be listed under a parent without turning the catalog into a page, so such a file is not edited.
+	for _, pd := range pages {
+		if ty, _ := pd.Name("Type"); pd == cat || ty == "Catalog" || (!pd.Ref().IsZero() && pd.Ref() == cat.Ref()) {
+			return editErr("the catalog is used as a page")
+		}
+	}
+	// /Type /Page is required on every page (ISO 32000-2 7.7.3.3). A damaged file can have pages without it
+	// or with another name; readers count a tree leaf only by that type, so write it.
+	for _, pd := range pages {
+		if ty, _ := pd.Name("Type"); ty != "Page" {
+			if err := pd.Set("Type", Name("Page")); err != nil {
+				return err
+			}
+		}
+	}
 	cur := d.pagesFlat().pages
 	byDict := make(map[*Dict]*Page, len(cur))
 	for _, p := range cur {
@@ -146,6 +162,33 @@ func (d *Document) pageopsSetPages(pages []*Dict) error {
 	}
 	leaves := slices.Clone(nodes)
 	rootRef := root.Ref()
+	// A damaged tree can make the root node itself the only page. Pages need a parent that is not one of
+	// them (ISO 32000-2 7.7.3.2), so the old root becomes an ordinary page under a new root.
+	if i := slices.IndexFunc(refs, func(r Ref) bool { return r.Number == rootRef.Number }); i >= 0 {
+		for _, k := range [...]string{"Kids", "Count"} {
+			if err := nodes[i].Delete(k); err != nil {
+				return err
+			}
+		}
+		if err := nodes[i].Set("Type", Name("Page")); err != nil {
+			return err
+		}
+		nr := NewDict()
+		nr.set("Type", Name("Pages"))
+		r, err := d.AddObject(nr)
+		if err != nil {
+			return err
+		}
+		if err := cat.Set("Pages", r); err != nil {
+			return err
+		}
+		o, _ := d.Object(r.Number)
+		root, _ = o.(*Dict)
+		rootRef = r
+		if root == nil {
+			return editErr("the page tree cannot be rebuilt")
+		}
+	}
 	for len(nodes) > pageopsFanOut {
 		var nn []*Dict
 		var nr []Ref

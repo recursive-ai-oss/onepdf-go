@@ -81,3 +81,16 @@ func FuzzParse(f *testing.F) {
 		font.CodeToGID(65)
 	})
 }
+
+// TestParseNegativeROSString: the ROS operands come from the file, so a negative string id
+// must not index the standard strings.
+func TestParseNegativeROSString(t *testing.T) {
+	data := []byte("\x010\x040\x00\x01\x01\x01\v0000000000\x00\x01\x01\x01\"000\f\x1e0000000000\x12\xd3\x11000000000000000\x00\x00\x00\x0000000000000\x00\a\x010000000000000000000000000000000000000000000000000000000")
+	for i := 0; i < 2; i++ {
+		Parse(data) // must not panic
+	}
+	f := &Font{}
+	if f.sidString(-1) != "" {
+		t.Fatal("negative sid")
+	}
+}

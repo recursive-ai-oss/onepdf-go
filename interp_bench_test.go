@@ -111,3 +111,30 @@ func TestInterpretAllocationBounds(t *testing.T) {
 		t.Errorf("recording %d paths made %.0f allocations, want well under one per path", n, rec)
 	}
 }
+
+// Showing a string makes no allocation of its own: one run, one glyph buffer
+// and one string buffer serve the page. What is left is the parser's, about
+// nine allocations a line; a run, its glyphs and its codes per string would
+// add nine more and pass the bound.
+func TestInterpretTextAllocationBound(t *testing.T) {
+	const lines = 500
+	d, err := OpenBytes(textPage(lines).bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := d.Page(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Interpret(device.Base{}); err != nil { // warm caches
+		t.Fatal(err)
+	}
+	got := testing.AllocsPerRun(5, func() {
+		if err := p.Interpret(device.Base{}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if got > 12*lines {
+		t.Errorf("showing %d strings made %.0f allocations, want under 12 a line", 3*lines, got)
+	}
+}

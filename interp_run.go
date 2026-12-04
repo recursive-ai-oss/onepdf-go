@@ -50,6 +50,7 @@ type interp struct {
 	opFree         [][]operand
 	runBuf         device.GlyphRun // reused by showString for runs no one keeps
 	glyphBuf       []device.Glyph
+	strBuf         []byte // a TJ string, reused for each one
 
 	csCache  map[csKey]*colorSpace
 	fonts    map[fontKey]*fontEntry

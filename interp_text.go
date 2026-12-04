@@ -97,7 +97,10 @@ func (in *interp) textOperator(s *stream, op string) {
 		for i := 0; i < arr.Len(); i++ {
 			switch v := arr.Get(i).(type) {
 			case String:
-				in.showString(s, []byte(v))
+				// One buffer serves every string; showString copies the codes of a
+				// run it keeps.
+				in.strBuf = append(in.strBuf[:0], v...)
+				in.showString(s, in.strBuf)
 			case Int, Real:
 				n := toReal(v, 0)
 				if math.IsNaN(n) || math.IsInf(n, 0) {
@@ -159,6 +162,7 @@ func (in *interp) showString(s *stream, b []byte) {
 	if g.mode.Clips() || fe.type3 {
 		run = &device.GlyphRun{}
 		buf = make([]device.Glyph, 0, len(b))
+		b = append([]byte(nil), b...) // the caller may reuse its buffer
 	} else {
 		run = &in.runBuf
 		if cap(in.glyphBuf) < len(b) {

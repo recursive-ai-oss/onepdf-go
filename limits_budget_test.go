@@ -122,7 +122,7 @@ func TestDeviceCallAndGlyphBoundsAreConfigurable(t *testing.T) {
 	if err := p.Interpret(&countDev{}); !errors.Is(err, ErrLimit) {
 		t.Fatalf("glyph bound: %v", err)
 	}
-	if _, err := p.Text(); !errors.Is(err, ErrLimit) {
+	if _, err := rootText(p); !errors.Is(err, ErrLimit) {
 		t.Fatalf("glyph bound in extraction: %v", err)
 	}
 }

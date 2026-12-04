@@ -1,4 +1,4 @@
-package onepdf
+package pagetext
 
 import (
 	"encoding/hex"
@@ -6,37 +6,38 @@ import (
 	"strconv"
 
 	"recursiveai.org/go/onepdf/device"
+	"recursiveai.org/go/onepdf/internal/pdfstr"
 	"recursiveai.org/go/onepdf/internal/textlayout"
 )
 
-// textMaxGlyphs bounds the glyphs one page may show to text extraction. A
+// DefaultMaxGlyphs bounds the glyphs one page may show to text extraction. A
 // retained glyph costs several hundred bytes, so this keeps one page well under
 // a gigabyte; one string of millions of characters stops at the limit, counted
 // before each glyph is built.
-const textMaxGlyphs = 1 << 19
+const DefaultMaxGlyphs = 1 << 19
 
-// textDevice turns what a page shows into the glyphs the layout engine takes:
+// Device turns what a page shows into the glyphs the layout engine takes:
 // a [device.Device] that records every shown character in upright page space.
 // Text inside annotation appearances and Type 3 glyph procedures is not page
 // text (a Type 3 run already carries its text).
-type textDevice struct {
-	maxGlyphs int // glyphs one page may show; 0 means no bound
+type Device struct {
+	MaxGlyphs int // glyphs one page may show; 0 means no bound
 	device.Base
 
 	glyphs   []textlayout.Glyph
 	overflow bool
 
-	flip    device.Matrix // output space (y down) to upright page space
+	Flip    device.Matrix // output space (y down) to upright page space
 	width   float64
 	height  float64
 	fontIDs map[*device.Font]int
 
-	clips []device.Rect // the clip bounds in page space, innermost last
+	Clips []device.Rect // the clip bounds in page space, innermost last
 	mc    []mcFrame
 	span  spanState
 
-	skip int // depth of annotation and Type 3 content
-	slot int // glyph slots counted so far: one per glyph of every run that is read
+	Skip int // depth of annotation and Type 3 content
+	Slot int // glyph slots counted so far: one per glyph of every run that is read
 }
 
 type mcFrame struct {
@@ -53,48 +54,48 @@ type spanState struct {
 	text    string
 }
 
-func newTextDevice() *textDevice {
-	return &textDevice{maxGlyphs: textMaxGlyphs, fontIDs: map[*device.Font]int{}, span: spanState{next: 1}}
+func NewDevice() *Device {
+	return &Device{MaxGlyphs: DefaultMaxGlyphs, fontIDs: map[*device.Font]int{}, span: spanState{next: 1}}
 }
 
 // BeginPage learns the output size; the page's y axis points down in output
 // space and up in the glyphs this device makes.
-func (d *textDevice) BeginPage(p *device.Page) {
+func (d *Device) BeginPage(p *device.Page) {
 	d.width, d.height = p.Width, p.Height
-	d.flip = device.Matrix{A: 1, D: -1, F: p.Height}
-	d.clips = d.clips[:0]
+	d.Flip = device.Matrix{A: 1, D: -1, F: p.Height}
+	d.Clips = d.Clips[:0]
 }
 
-func (d *textDevice) Clip(path *device.Path, _ device.FillRule, st *device.State) {
-	b := path.BoundsUnder(st.CTM).Transform(d.flip)
-	d.clips = append(d.clips, b)
+func (d *Device) Clip(path *device.Path, _ device.FillRule, st *device.State) {
+	b := path.BoundsUnder(st.CTM).Transform(d.Flip)
+	d.Clips = append(d.Clips, b)
 }
 
 // ClipText does not narrow the clip: text clips are not a reason to drop text.
-func (d *textDevice) ClipText(runs []*device.GlyphRun, st *device.State) {
-	d.clips = append(d.clips, device.InfiniteRect)
+func (d *Device) ClipText(runs []*device.GlyphRun, st *device.State) {
+	d.Clips = append(d.Clips, device.InfiniteRect)
 }
 
-func (d *textDevice) PopClip() {
-	if n := len(d.clips); n > 0 {
-		d.clips = d.clips[:n-1]
+func (d *Device) PopClip() {
+	if n := len(d.Clips); n > 0 {
+		d.Clips = d.Clips[:n-1]
 	}
 }
 
-func (d *textDevice) BeginAnnotation(*device.Annotation) { d.skip++ }
-func (d *textDevice) EndAnnotation() {
-	if d.skip > 0 {
-		d.skip--
+func (d *Device) BeginAnnotation(*device.Annotation) { d.Skip++ }
+func (d *Device) EndAnnotation() {
+	if d.Skip > 0 {
+		d.Skip--
 	}
 }
-func (d *textDevice) BeginType3Glyph(*device.Type3Glyph, *device.State) { d.skip++ }
-func (d *textDevice) EndType3Glyph() {
-	if d.skip > 0 {
-		d.skip--
+func (d *Device) BeginType3Glyph(*device.Type3Glyph, *device.State) { d.Skip++ }
+func (d *Device) EndType3Glyph() {
+	if d.Skip > 0 {
+		d.Skip--
 	}
 }
 
-func (d *textDevice) BeginMarkedContent(mc *device.MarkedContent) {
+func (d *Device) BeginMarkedContent(mc *device.MarkedContent) {
 	f := mcFrame{}
 	if mc.Props != "" {
 		pr := parseMarkedProps(mc.Props)
@@ -111,7 +112,7 @@ func (d *textDevice) BeginMarkedContent(mc *device.MarkedContent) {
 	d.mc = append(d.mc, f)
 }
 
-func (d *textDevice) EndMarkedContent() {
+func (d *Device) EndMarkedContent() {
 	n := len(d.mc)
 	if n == 0 {
 		return
@@ -124,7 +125,7 @@ func (d *textDevice) EndMarkedContent() {
 }
 
 // innermostMCID is the innermost /MCID among the open sequences.
-func (d *textDevice) innermostMCID() int {
+func (d *Device) innermostMCID() int {
 	for i := len(d.mc) - 1; i >= 0; i-- {
 		if d.mc[i].hasMCID {
 			return d.mc[i].mcid
@@ -133,8 +134,8 @@ func (d *textDevice) innermostMCID() int {
 	return -1
 }
 
-func (d *textDevice) ShowText(run *device.GlyphRun, st *device.State) {
-	if d.skip > 0 || run == nil || d.overflow {
+func (d *Device) ShowText(run *device.GlyphRun, st *device.State) {
+	if d.Skip > 0 || run == nil || d.overflow {
 		return
 	}
 	size := run.Size
@@ -142,7 +143,7 @@ func (d *textDevice) ShowText(run *device.GlyphRun, st *device.State) {
 		return
 	}
 	var clip device.Rect = device.InfiniteRect
-	for _, c := range d.clips {
+	for _, c := range d.Clips {
 		clip = clip.Intersect(c)
 	}
 	invisible := run.Mode == device.TextInvisible || run.Mode == device.TextClip
@@ -168,11 +169,11 @@ func (d *textDevice) ShowText(run *device.GlyphRun, st *device.State) {
 			d.fontIDs[run.Font] = id
 		}
 		fontID = id
-		fontName = stripSubsetTag(run.Font.BaseFont)
+		fontName = pdfstr.StripSubsetTag(run.Font.BaseFont)
 	}
 	mcid := d.innermostMCID()
-	first := d.slot
-	d.slot += len(run.Glyphs)
+	first := d.Slot
+	d.Slot += len(run.Glyphs)
 	for i := range run.Glyphs {
 		g := &run.Glyphs[i]
 		text := g.Unicode
@@ -182,7 +183,7 @@ func (d *textDevice) ShowText(run *device.GlyphRun, st *device.State) {
 			}
 			text = "\uFFFD"
 		}
-		if d.maxGlyphs > 0 && len(d.glyphs) >= d.maxGlyphs {
+		if d.MaxGlyphs > 0 && len(d.glyphs) >= d.MaxGlyphs {
 			d.overflow = true
 			return
 		}
@@ -194,7 +195,7 @@ func (d *textDevice) ShowText(run *device.GlyphRun, st *device.State) {
 			m = device.Translate(g.VX, g.VY).Mul(m)
 			adv = math.Abs(g.W1)
 		}
-		m = m.Mul(d.flip)
+		m = m.Mul(d.Flip)
 		if !m.IsFinite() || math.Hypot(m.C, m.D) == 0 {
 			continue
 		}
@@ -204,7 +205,7 @@ func (d *textDevice) ShowText(run *device.GlyphRun, st *device.State) {
 			Color: color, MCID: mcid, FontID: fontID, Font: fontName, Source: first + i,
 		}
 		b := tg.Bounds()
-		if len(d.clips) > 0 && (clip.Empty() || !clip.Intersects(device.Rect{X0: b[0], Y0: b[1], X1: b[2], Y1: b[3]})) {
+		if len(d.Clips) > 0 && (clip.Empty() || !clip.Intersects(device.Rect{X0: b[0], Y0: b[1], X1: b[2], Y1: b[3]})) {
 			// A conservative test: the box misses every clip's bounds. A rotated
 			// or curved clip never removes more than it should.
 			tg.Clipped = true
@@ -364,7 +365,7 @@ func parseMarkedProps(s string) markedProps {
 		case 'h':
 			if key == "ActualText" {
 				if b, err := hex.DecodeString(val); err == nil {
-					out.actual, out.hasActual = String(b).Text(), true
+					out.actual, out.hasActual = pdfstr.Decode(string(b)), true
 				}
 			}
 		}

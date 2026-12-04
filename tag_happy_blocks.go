@@ -8,7 +8,7 @@ import (
 )
 
 // block turns one block into elements, by the role the caller gave it.
-func (pg *tagPager) block(pt *PageText, bi int, tb *TagBlockInfo, role BlockRole) error {
+func (pg *tagPager) block(pt *pageTextData, bi int, tb *TagBlockInfo, role BlockRole) error {
 	blk := tb.Block
 	switch role.kind {
 	case blockArtifact:
@@ -52,7 +52,7 @@ func (pg *tagPager) block(pt *PageText, bi int, tb *TagBlockInfo, role BlockRole
 // tagSeg is the words [w0, w1) of one line of the block.
 type tagSeg struct{ line, w0, w1 int }
 
-func (pg *tagPager) lineSegs(blk *TextBlock, from, to int) []tagSeg {
+func (pg *tagPager) lineSegs(blk *textBlock, from, to int) []tagSeg {
 	var out []tagSeg
 	for li := from; li < to; li++ {
 		out = append(out, tagSeg{li, 0, len(blk.Lines[li].Words)})
@@ -61,7 +61,7 @@ func (pg *tagPager) lineSegs(blk *TextBlock, from, to int) []tagSeg {
 }
 
 // fill gives e the content of segs, with the links that sit in them as Link elements.
-func (pg *tagPager) fill(e *TagElement, pt *PageText, bi int, tb *TagBlockInfo, segs []tagSeg) error {
+func (pg *tagPager) fill(e *TagElement, pt *pageTextData, bi int, tb *TagBlockInfo, segs []tagSeg) error {
 	for _, s := range segs {
 		if s.w1 <= s.w0 {
 			continue
@@ -105,7 +105,7 @@ func (pg *tagPager) fill(e *TagElement, pt *PageText, bi int, tb *TagBlockInfo, 
 	return nil
 }
 
-func (pg *tagPager) linkElem(parent *TagElement, pt *PageText, bi int, tb *TagBlockInfo, lk *tagLink) error {
+func (pg *tagPager) linkElem(parent *TagElement, pt *pageTextData, bi int, tb *TagBlockInfo, lk *tagLink) error {
 	var content []TagContent
 	for _, sp := range lk.spans {
 		content = append(content, TagWords(pt, bi, sp.line, sp.w0, sp.w1-sp.w0))
@@ -118,7 +118,7 @@ func (pg *tagPager) linkElem(parent *TagElement, pt *PageText, bi int, tb *TagBl
 // ---- links ---------------------------------------------------------------------------------------
 
 // findLinks lists the link annotations of the page and the words each covers.
-func (pg *tagPager) findLinks(pt *PageText) {
+func (pg *tagPager) findLinks(pt *pageTextData) {
 	if !pg.cfg.links {
 		return
 	}
@@ -181,7 +181,7 @@ func (pg *tagPager) findLinks(pt *PageText) {
 }
 
 // noteLinksOver warns about the links whose words are in block bi, which no element holds.
-func (pg *tagPager) noteLinksOver(pt *PageText, bi int, what string) {
+func (pg *tagPager) noteLinksOver(pt *pageTextData, bi int, what string) {
 	for _, lk := range pg.links[pt.Index] {
 		if lk.block == bi && !lk.made {
 			lk.made = true
@@ -192,7 +192,7 @@ func (pg *tagPager) noteLinksOver(pt *PageText, bi int, what string) {
 
 // ---- lists ---------------------------------------------------------------------------------------
 
-func (pg *tagPager) listBlock(pt *PageText, bi int, tb *TagBlockInfo) error {
+func (pg *tagPager) listBlock(pt *pageTextData, bi int, tb *TagBlockInfo) error {
 	blk := tb.Block
 	if pg.curList == nil {
 		l, err := pg.add(nil, TagL, tb)
@@ -251,7 +251,7 @@ func (pg *tagPager) listBlock(pt *PageText, bi int, tb *TagBlockInfo) error {
 
 // ---- tables --------------------------------------------------------------------------------------
 
-func (pg *tagPager) tableBlock(pt *PageText, bi int, tb *TagBlockInfo, continued bool) error {
+func (pg *tagPager) tableBlock(pt *pageTextData, bi int, tb *TagBlockInfo, continued bool) error {
 	blk := tb.Block
 	if !continued || pg.table == nil {
 		t, err := pg.add(nil, TagTable, tb)
@@ -304,7 +304,7 @@ func (pg *tagPager) tableBlock(pt *PageText, bi int, tb *TagBlockInfo, continued
 
 // ---- annotations -----------------------------------------------------------------------------------
 
-func (pg *tagPager) annotations(pt *PageText) error {
+func (pg *tagPager) annotations(pt *pageTextData) error {
 	// Links nobody held (their words were in a list label, say) are noted.
 	for _, lk := range pg.links[pt.Index] {
 		if !lk.made {

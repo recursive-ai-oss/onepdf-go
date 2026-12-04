@@ -63,7 +63,7 @@ func pageDigest(t testing.TB, d *Document, i int) string {
 		t.Errorf("page %d: %v", i, err)
 		return ""
 	}
-	pt, err := p.Text()
+	pt, err := rootText(p)
 	if err != nil {
 		t.Errorf("text %d: %v", i, err)
 		return ""

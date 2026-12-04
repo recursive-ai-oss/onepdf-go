@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"recursiveai.org/go/onepdf/device"
+	"recursiveai.org/go/onepdf/internal/pagetext"
 )
 
 // Reading a page for tagging. The interpreter runs the page with a tagObserver, which
@@ -131,7 +132,7 @@ type tagChildSum struct {
 }
 
 type tagObserver struct {
-	*textDevice
+	*pagetext.Device
 	in       *interp
 	claims   *tagPageClaims
 	stack    []*tagFrame
@@ -180,7 +181,7 @@ func (ro *tagObserver) beginOp(s *stream, op string, start, kwEnd int) {
 // ---- the device ---------------------------------------------------------------------------------
 
 func (ro *tagObserver) live() *tagFrame {
-	if ro.textDevice.skip > 0 {
+	if ro.Device.Skip > 0 {
 		return nil
 	}
 	fr := ro.top()
@@ -192,7 +193,7 @@ func (ro *tagObserver) live() *tagFrame {
 
 func (ro *tagObserver) mark(b device.Rect) {
 	if fr := ro.live(); fr != nil {
-		fr.cur.marks = append(fr.cur.marks, b.Transform(ro.flip))
+		fr.cur.marks = append(fr.cur.marks, b.Transform(ro.Flip))
 		fr.cur.painted = true
 	}
 }
@@ -227,7 +228,7 @@ func (ro *tagObserver) FillStrokePath(p *device.Path, _ device.FillRule, st *dev
 // PaintShading implements device.Device: the shading fills the current clip.
 func (ro *tagObserver) PaintShading(_ *device.Shading, _ *device.State) {
 	ext := device.InfiniteRect
-	for _, c := range ro.clips {
+	for _, c := range ro.Clips {
 		ext = ext.Intersect(c)
 	}
 	fr := ro.live()
@@ -245,13 +246,13 @@ func (ro *tagObserver) DrawImage(_ *device.Image, st *device.State) {
 
 // ShowText implements device.Device: the text device numbers the glyphs, then the run is noted.
 func (ro *tagObserver) ShowText(run *device.GlyphRun, st *device.State) {
-	before := ro.textDevice.slot
-	ro.textDevice.ShowText(run, st)
+	before := ro.Device.Slot
+	ro.Device.ShowText(run, st)
 	fr := ro.live()
 	if fr == nil {
 		return
 	}
-	r := tagRun{codes: append([]byte(nil), run.Codes...), first: before, n: ro.textDevice.slot - before}
+	r := tagRun{codes: append([]byte(nil), run.Codes...), first: before, n: ro.Device.Slot - before}
 	var tf textFont
 	if f := ro.in.gs.font; f != nil {
 		tf = f.tf

@@ -2,6 +2,7 @@ package bench
 
 import (
 	"bytes"
+	"context"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -24,7 +25,9 @@ import (
 
 	"recursiveai.org/go/onepdf"
 	"recursiveai.org/go/onepdf/fonts"
+	"recursiveai.org/go/onepdf/pdfa"
 	"recursiveai.org/go/onepdf/sign"
+	"recursiveai.org/go/onepdf/text"
 )
 
 // ---- forms: fill and flatten ----
@@ -142,7 +145,7 @@ func BenchmarkFormFlatten(b *testing.B) {
 		if f := d.Form(); f != nil && len(f.Fields()) != 0 {
 			b.Fatalf("%d fields left after flatten", len(f.Fields()))
 		}
-		pages, err := d.Text()
+		pages, err := text.Extract(d)
 		must(b, err)
 		if !strings.Contains(pages[0].Text(), "value 99") {
 			b.Fatal("flattened text missing from the page")
@@ -325,7 +328,7 @@ func BenchmarkConvertPDFA(b *testing.B) {
 	data := input(b, "small.pdf")
 	b.Run("small/onepdf", func(b *testing.B) {
 		conv := func(w io.Writer) error {
-			_, err := onepdf.ConvertPDFA(w, data, onepdf.WithConvertDocumentID(fixedID), onepdf.WithConvertFontProvider(fonts.Provider()))
+			_, err := pdfa.Convert(context.Background(), w, bytes.NewReader(data), int64(len(data)), pdfa.WithDocumentID(fixedID), pdfa.WithFontProvider(fonts.Provider()))
 			return err
 		}
 		var buf bytes.Buffer

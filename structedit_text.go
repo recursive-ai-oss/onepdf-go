@@ -47,7 +47,7 @@ func (e *StructElem) TextContext(ctx context.Context) (string, error) {
 			order = append(order, c)
 		}
 	}
-	glyphs := map[int][]TextGlyph{}
+	glyphs := map[int][]textGlyph{}
 	var sb strings.Builder
 	for _, c := range order {
 		if c.Page < 0 || c.MCID < 0 {
@@ -59,13 +59,13 @@ func (e *StructElem) TextContext(ctx context.Context) (string, error) {
 				return strings.TrimSpace(sb.String()), err
 			}
 			if p, err := t.doc.Page(c.Page); err == nil {
-				if pt, err := p.Text(WithRetainGlyphs(true), WithUseStructureTree(false), WithDetectHeadersAndFooters(false)); err == nil {
+				if pt, err := extractPageText(ctx, p); err == nil {
 					gs = pt.Glyphs()
 				}
 			}
 			glyphs[c.Page] = gs
 		}
-		var prev *TextGlyph
+		var prev *textGlyph
 		for i := range gs {
 			g := &gs[i]
 			if g.MCID != c.MCID || g.Text == "" {
@@ -85,7 +85,7 @@ func (e *StructElem) TextContext(ctx context.Context) (string, error) {
 }
 
 // structGap reports whether a space belongs between two consecutive glyphs of one run.
-func structGap(a, b *TextGlyph) bool {
+func structGap(a, b *textGlyph) bool {
 	size := a.Size()
 	if size <= 0 {
 		return false

@@ -19,7 +19,7 @@ func (c *uaChecker) checkPages() {
 		c.checkAnnotations(p)
 		c.checkResources(p, p.Resources(), fonts, forms)
 	}
-	if c.part == PDFUA1 {
+	if c.part == uaPart1 {
 		c.checkNotdef()
 	}
 }
@@ -228,10 +228,10 @@ func (c *uaChecker) checkAnnotations(p *Page) {
 		switch a.Subtype {
 		case "Link":
 			clause := c.cl("7.18.5", "8.9.2.2")
-			if owner == nil || (ot != "Link" && !(c.part == PDFUA2 && ot == "Reference")) {
+			if owner == nil || (ot != "Link" && !(c.part == uaPart2 && ot == "Reference")) {
 				c.add("28", clause, "a link annotation is not inside a Link structure element", num, p.index)
 			}
-			if c.part == PDFUA1 && !uaHasText(a.Contents) && !(owner != nil && (uaHasText(owner.Alt) || uaHasText(owner.ActualText))) {
+			if c.part == uaPart1 && !uaHasText(a.Contents) && !(owner != nil && (uaHasText(owner.Alt) || uaHasText(owner.ActualText))) {
 				c.add("28", clause, "a link annotation has no /Contents", num, p.index)
 			}
 		case "Widget":
@@ -253,7 +253,7 @@ func (c *uaChecker) checkAnnotations(p *Page) {
 	if any {
 		tabs, _ := p.dict.Name("Tabs")
 		ok := tabs == "S"
-		if c.part == PDFUA2 {
+		if c.part == uaPart2 {
 			ok = tabs == "S" || tabs == "A" || tabs == "W"
 		}
 		if !ok {

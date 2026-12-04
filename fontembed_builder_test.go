@@ -17,7 +17,7 @@ func pageTextOf(t *testing.T, data []byte) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pt, err := p.Text()
+	pt, err := rootText(p)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -18,6 +18,7 @@ rep, _ := doc.EmbedSubstituteFonts() // subset the faces into the document, keep
 drawn with the face its descriptor flags ask for (serif, fixed pitch, else sans serif); a symbolic font or a CJK
 collection gets none. `EmbedSubstituteFonts` embeds only fonts the package has a metric-compatible face for.
 
-The module has its own `go.mod`; until the root module is published, build it through a `go.work` that lists both.
+The module has its own `go.mod` and is versioned separately from the root module (tags `fonts/vX.Y.Z`):
+`go get recursiveai.org/go/onepdf/fonts` adds it, together with the onepdf version it requires.
 
 Installed system fonts are a separate, opt-in source (`onepdf.WithSystemFonts()`); registering this package does not turn them on.

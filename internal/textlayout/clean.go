@@ -169,6 +169,16 @@ func clean(in []Glyph, side *Side, w, h float64, o *Options, consume bool, sc *S
 		}
 	}
 	if len(carrier) > 0 {
+		// The span's first glyph in stream order carries the string and the span's box.
+		first := make(map[int32]int, len(carrier))
+		for i := range out {
+			if s := out[i].Span; s > 0 && carrier[s] {
+				if _, ok := first[s]; !ok {
+					first[s] = i
+				}
+			}
+		}
+		spanGeometry(out, first)
 		for i := range out {
 			g := &out[i]
 			if g.Span > 0 && carrier[g.Span] {
@@ -195,6 +205,7 @@ type dupEntry struct {
 	x, y, size float64
 	text       string
 	idx        int32
+	span       int32
 	dir        int8
 }
 
@@ -309,7 +320,7 @@ func collapseDuplicatesExact(gs []Glyph, sc *Scratch) []Glyph {
 	for i := range gs {
 		g := &gs[i]
 		x, y := glyphDirection(g)
-		ents[i] = dupEntry{x: g.M[4], y: g.M[5], size: g.Size(), text: g.Text, idx: int32(i), dir: int8(directionClass(x, y))}
+		ents[i] = dupEntry{x: g.M[4], y: g.M[5], size: g.Size(), text: g.Text, idx: int32(i), span: g.Span, dir: int8(directionClass(x, y))}
 	}
 	bucketSort(sc, ents, tmp, func(e *dupEntry) float64 { return e.x }, func(a, b dupEntry) int {
 		switch {
@@ -355,6 +366,10 @@ func collapseDuplicatesExact(gs []Glyph, sc *Scratch) []Glyph {
 					continue
 				}
 				if ej.dir != ei.dir || ej.text != ei.text {
+					continue
+				}
+				// The glyphs of a replaced /ActualText span share one origin on purpose: they are not fake bold.
+				if ej.span != 0 || ei.span != 0 {
 					continue
 				}
 				sj := ej.size

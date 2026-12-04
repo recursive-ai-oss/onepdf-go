@@ -19,6 +19,7 @@ type editState struct {
 	freed   map[int]bool   // objects removed since the document was opened
 	next    int            // the next object number to hand out
 	trailer bool           // the trailer was changed
+	hold    int            // while above zero, an edit keeps the flattened page tree (see pageopsHold)
 }
 
 // trailerOwner is the owner number of a value that lives directly in the trailer.
@@ -94,8 +95,10 @@ func (d *Document) markDirty(owner int) {
 // other views taken earlier are not refreshed; take them again.
 func (d *Document) editInvalidate() {
 	d.mu.Lock()
-	delete(d.pages, d.newest)
-	d.pageTab = pageTable{}
+	if d.ed == nil || d.ed.hold == 0 {
+		delete(d.pages, d.newest)
+		d.pageTab = pageTable{}
+	}
 	d.mu.Unlock()
 	d.model.mu.Lock()
 	d.model.labels, d.model.labelsDone, d.model.dests = nil, false, nil

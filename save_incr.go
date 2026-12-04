@@ -50,7 +50,7 @@ func (d *Document) saveIncremental(ctx context.Context, out *saveOut, cfg saveCo
 		return err
 	}
 	size := d.src.size()
-	n, err := io.Copy(out, d.Source())
+	n, err := out.copySource(d)
 	if err != nil {
 		return err
 	}

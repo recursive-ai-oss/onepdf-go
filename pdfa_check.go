@@ -31,7 +31,7 @@ type pdfaCheck struct {
 	sepSig  map[string]string // Separation colour names with the alternate and tint transform they were first defined with
 	refCtx  map[int][2]string // the container key and key an object was first referenced under
 
-	out   []PDFAViolation
+	out   []pdfaViolation
 	kinds map[string]int
 	full  bool
 
@@ -73,7 +73,7 @@ func (c *pdfaCheck) add(clause, kind string, obj int, format string, args ...any
 		c.full = true
 		return
 	}
-	c.out = append(c.out, PDFAViolation{Clause: clause, Message: fmt.Sprintf(format, args...), Object: obj, Page: c.page})
+	c.out = append(c.out, pdfaViolation{Clause: clause, Message: fmt.Sprintf(format, args...), Object: obj, Page: c.page})
 }
 
 func (c *pdfaCheck) addAt(page int, clause, kind string, obj int, format string, args ...any) {
@@ -84,7 +84,7 @@ func (c *pdfaCheck) addAt(page int, clause, kind string, obj int, format string,
 }
 
 // checkRun runs the whole check on d as it stands.
-func (d *Document) checkRun(ctx context.Context, o pdfaConfig, dropEnc, saving bool) []PDFAViolation {
+func (d *Document) checkRun(ctx context.Context, o pdfaConfig, dropEnc, saving bool) []pdfaViolation {
 	c := &pdfaCheck{d: d, ctx: ctx, o: o, dropEnc: dropEnc, saving: saving, seenAct: map[*Dict]bool{}, kinds: map[string]int{}, page: -1,
 		uses: map[string]pdfaUse{}, defaults: map[string]*pdfaDefaults{},
 		seenRes: map[*Dict]bool{}, seenObj: map[int]bool{}, seenFonts: map[*Dict]bool{}, seenForm: map[int]bool{},

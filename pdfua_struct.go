@@ -47,7 +47,7 @@ func uaHeadingLevel(t string) int {
 // defines it. "" when there is none.
 func (c *uaChecker) stdType(e *StructElem) string {
 	t := e.Type
-	if c.part == PDFUA2 {
+	if c.part == uaPart2 {
 		if uaPDF2Types[t] || uaPDF17Types[t] || uaHeadingLevel(t) > 0 {
 			return t
 		}
@@ -154,7 +154,7 @@ func (c *uaChecker) checkStructure() {
 		return
 	}
 	c.checkRoleMap()
-	p2 := c.part == PDFUA2
+	p2 := c.part == uaPart2
 	lastLevel, sawH, sawN := 0, false, false
 	for _, e := range c.nodes {
 		if c.cancelled() {
@@ -240,7 +240,7 @@ func uaHasText(s string) bool {
 
 // checkRoleMap: no circular mapping and no standard type remapped (ISO 14289-1 7.1).
 func (c *uaChecker) checkRoleMap() {
-	if c.part == PDFUA2 {
+	if c.part == uaPart2 {
 		return
 	}
 	root := c.tree.Root
@@ -307,7 +307,7 @@ type uaCell struct {
 
 // checkTable: a header cell in part 1, a regular grid, and header cells the data cells can find (ISO 14289-1 7.5).
 func (c *uaChecker) checkTable(e *StructElem) {
-	p2 := c.part == PDFUA2
+	p2 := c.part == uaPart2
 	clause := c.cl("7.5", "8.2.5.26")
 	var rows [][]*StructElem // cells per row, in order
 	hasTH := false

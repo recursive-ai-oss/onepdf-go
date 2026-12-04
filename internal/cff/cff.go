@@ -450,6 +450,9 @@ func (f *Font) readPrivates(top dict) error {
 }
 
 func (f *Font) sidString(sid int) string {
+	if sid < 0 {
+		return "" // a ROS operand is a number from the file and may be negative
+	}
 	if sid < len(fontdata.CFFStandardStrings) {
 		return fontdata.CFFStandardStrings[sid]
 	}

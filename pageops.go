@@ -146,6 +146,33 @@ func (d *Document) pageopsSetPages(pages []*Dict) error {
 	}
 	leaves := slices.Clone(nodes)
 	rootRef := root.Ref()
+	// A damaged tree can make the root node itself the only page. Pages need a parent that is not one of
+	// them (ISO 32000-2 7.7.3.2), so the old root becomes an ordinary page under a new root.
+	if i := slices.IndexFunc(refs, func(r Ref) bool { return r.Number == rootRef.Number }); i >= 0 {
+		for _, k := range [...]string{"Kids", "Count"} {
+			if err := nodes[i].Delete(k); err != nil {
+				return err
+			}
+		}
+		if err := nodes[i].Set("Type", Name("Page")); err != nil {
+			return err
+		}
+		nr := NewDict()
+		nr.set("Type", Name("Pages"))
+		r, err := d.AddObject(nr)
+		if err != nil {
+			return err
+		}
+		if err := cat.Set("Pages", r); err != nil {
+			return err
+		}
+		o, _ := d.Object(r.Number)
+		root, _ = o.(*Dict)
+		rootRef = r
+		if root == nil {
+			return editErr("the page tree cannot be rebuilt")
+		}
+	}
 	for len(nodes) > pageopsFanOut {
 		var nn []*Dict
 		var nr []Ref

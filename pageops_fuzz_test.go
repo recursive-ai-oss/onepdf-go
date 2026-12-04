@@ -131,3 +131,24 @@ func BenchmarkPageopsReorder(b *testing.B) {
 		}
 	}
 }
+
+// TestPageopsRootIsPage: a damaged file whose page tree root has no usable kids reads as one page,
+// the root itself. Duplicating that page must not leave the root listed among its own kids.
+func TestPageopsRootIsPage(t *testing.T) {
+	src := []byte("1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Kids 5/MediaBox[0 0 10 10]>>endobj\ntrailer<</Root 1 0 R>>")
+	d, err := OpenBytes(src, WithEditing())
+	if err != nil || d.PageCount() != 1 {
+		t.Fatalf("file reads differently: %v", err)
+	}
+	if err := d.DuplicatePage(0); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := d.Save(&out); err != nil {
+		t.Fatal(err)
+	}
+	re, err := OpenBytes(out.Bytes())
+	if err != nil || re.PageCount() != 2 {
+		t.Fatalf("saved 2 pages, reopened %v (%v)", re.PageCount(), err)
+	}
+}

@@ -1082,10 +1082,6 @@ func (st *tableState) paint(cv Canvas, x, y0 float64, rows []int, ry, rh []float
 		return
 	}
 	// Backgrounds.
-	rowPos := map[int]int{}
-	for i, r := range rows {
-		rowPos[r] = i
-	}
 	for i, r := range rows {
 		gr := st.rows[r]
 		if gr.bg != nil {

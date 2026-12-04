@@ -411,6 +411,7 @@ type structState struct {
 	openCount int
 	queue     structQueue
 	slab      []StructNode // the chunk the next elements are carved from
+	kidSlab   []Object     // the chunk the next child lists are carved from
 }
 
 func (w *DocumentWriter) structStart() error {
@@ -488,6 +489,18 @@ func (w *DocumentWriter) beginStruct(parent *StructNode, typ string, o Structure
 	}
 	e.kids = e.kidBuf[:0]
 	if parent != nil {
+		if len(parent.kids) == 1 && cap(parent.kids) == 1 {
+			// Leaving the inline slot: a second child usually means a row of cells. Room for
+			// four comes from a chunk, in place of one allocation at two and another at four.
+			if len(st.kidSlab)+4 > cap(st.kidSlab) {
+				st.kidSlab = make([]Object, 0, 1024)
+			}
+			n := len(st.kidSlab)
+			st.kidSlab = st.kidSlab[:n+4]
+			k := st.kidSlab[n : n+1 : n+4]
+			k[0] = parent.kids[0]
+			parent.kids = k
+		}
 		parent.kids = append(parent.kids, e.refObj)
 	} else {
 		w.structW.top = append(w.structW.top, ref)

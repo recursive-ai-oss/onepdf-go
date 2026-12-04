@@ -25,8 +25,8 @@ type params struct {
 var (
 	// defaultParams are the limits of Zlib: a close-to-best result for any data.
 	defaultParams = params{chain: 48, good: 128, lazy: 128, insert: 1 << 30}
-	// fastParams trade a little size for speed: for the repetitive page content the writer
-	// compresses, they cost a few percent of size for a quarter less time.
+	// fastParams trade some size for speed. On the page content the writer compresses they run
+	// two to four times faster: the same size on tables, up to a sixth larger on running text.
 	fastParams = params{chain: 8, good: 32, lazy: 8, insert: 16}
 )
 
@@ -172,8 +172,8 @@ var statePool = sync.Pool{New: func() any { return new(state) }}
 // It is safe for concurrent use; encoder memory is pooled between calls.
 func Zlib(src []byte) []byte { return zlibWith(src, defaultParams) }
 
-// ZlibFast is Zlib with a shorter search for repeats: about a quarter faster on repetitive
-// text such as page content, and a few percent larger on it. It is safe for
+// ZlibFast is Zlib with a shorter search for repeats: two to four times faster on repetitive
+// text such as page content, and up to a sixth larger on running text. It is safe for
 // concurrent use and deterministic.
 func ZlibFast(src []byte) []byte { return zlibWith(src, fastParams) }
 

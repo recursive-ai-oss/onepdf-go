@@ -25,6 +25,7 @@ import (
 	"recursiveai.org/go/onepdf"
 	"recursiveai.org/go/onepdf/fonts"
 	"recursiveai.org/go/onepdf/sign"
+	"recursiveai.org/go/onepdf/text"
 )
 
 // ---- forms: fill and flatten ----
@@ -142,7 +143,7 @@ func BenchmarkFormFlatten(b *testing.B) {
 		if f := d.Form(); f != nil && len(f.Fields()) != 0 {
 			b.Fatalf("%d fields left after flatten", len(f.Fields()))
 		}
-		pages, err := d.Text()
+		pages, err := text.Extract(d)
 		must(b, err)
 		if !strings.Contains(pages[0].Text(), "value 99") {
 			b.Fatal("flattened text missing from the page")

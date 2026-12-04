@@ -109,7 +109,8 @@ func (p *parser) next() (obj Object, kw string, err error) {
 			}
 			return p.closeAll(), "", nil
 		case lex.Int:
-			v = Int(tok.Int)
+			// The integer is boxed only once it is known not to start a reference:
+			// boxing an int allocates, and most integers in a reference are not values.
 			if tok.Int >= 0 && tok.Int <= math.MaxInt32 {
 				save := lx.Pos()
 				t2 := lx.Next()
@@ -122,6 +123,7 @@ func (p *parser) next() (obj Object, kw string, err error) {
 				}
 				lx.SetPos(save)
 			}
+			v = Int(tok.Int)
 		case lex.Real:
 			v = Real(tok.Real)
 		case lex.String:

@@ -21,11 +21,11 @@ type uaChecker struct {
 	err  error
 
 	kinds map[string]int
-	tree  *StructTree
+	tree  *structTree
 	// nodes are the structure elements in document order.
-	nodes []*StructElem
+	nodes []*structElem
 	// objOwner maps an annotation dictionary to the element whose OBJR lists it.
-	objOwner map[any]*StructElem
+	objOwner map[any]*structElem
 	// refs is the set of (page, MCID) pairs the tree references.
 	refs map[[2]int]bool
 	// destNames is the named destinations, read on first use.
@@ -64,7 +64,7 @@ func (c *uaChecker) add(checkpoint, clause, msg string, obj, page int) {
 }
 
 // addAt records a finding about an element.
-func (c *uaChecker) addAt(e *StructElem, checkpoint, clause, msg string) {
+func (c *uaChecker) addAt(e *structElem, checkpoint, clause, msg string) {
 	c.add(checkpoint, clause, msg, e.Dict.Ref().Number, e.Page)
 }
 
@@ -82,7 +82,7 @@ func (c *uaChecker) run() {
 		c.add("01", c.cl("7.1", "8.2.2"), "the document has no catalog", -1, -1)
 		return
 	}
-	c.tree = d.Structure()
+	c.tree = d.structure()
 	c.readTree()
 	c.checkDocument(cat)
 	c.checkSecurity()
@@ -96,18 +96,18 @@ func (c *uaChecker) run() {
 // readTree flattens the structure tree into document order with an explicit stack, and records which
 // annotations and marked-content sequences the tree reaches.
 func (c *uaChecker) readTree() {
-	c.objOwner = map[any]*StructElem{}
+	c.objOwner = map[any]*structElem{}
 	c.refs = map[[2]int]bool{}
 	if c.tree == nil {
 		return
 	}
-	note := func(parent *StructElem, ch StructChild) {
+	note := func(parent *structElem, ch structChild) {
 		switch ch.Kind {
-		case StructContent:
+		case structKindContent:
 			if ch.Stream == nil {
 				c.refs[[2]int{ch.Page, ch.MCID}] = true
 			}
-		case StructObject:
+		case structKindObject:
 			if parent != nil && ch.Object != nil {
 				id := nodeID(ch.Object)
 				if _, ok := c.objOwner[id]; !ok {
@@ -117,7 +117,7 @@ func (c *uaChecker) readTree() {
 		}
 	}
 	type frame struct {
-		kids []StructChild
+		kids []structChild
 		i    int
 	}
 	stack := []frame{{kids: c.tree.Children}}
@@ -132,7 +132,7 @@ func (c *uaChecker) readTree() {
 		}
 		ch := f.kids[f.i]
 		f.i++
-		if ch.Kind != StructElement || ch.Elem == nil {
+		if ch.Kind != structKindElement || ch.Elem == nil {
 			continue
 		}
 		e := ch.Elem

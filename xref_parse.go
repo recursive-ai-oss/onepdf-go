@@ -58,15 +58,23 @@ func (d *Document) parseTable(buf []byte, pos int, winOff int64, atEnd bool) (*x
 			recs = make([]xrefRec, 0, count)
 		}
 		for i := int64(0); i < count; i++ {
-			a, b, c := lx.Next(), lx.Next(), lx.Next()
-			if a.Kind != lex.Int || b.Kind != lex.Int || c.Kind != lex.Keyword || len(c.Bytes) != 1 || (c.Bytes[0] != 'n' && c.Bytes[0] != 'f') {
-				return short("malformed entry")
+			var off, gen int64
+			var typ byte
+			if o, g, ty, end, ok := xrefFixedEntry(buf, lx.Pos()); ok {
+				off, gen, typ = o, g, ty
+				lx.SetPos(end)
+			} else {
+				a, b, c := lx.Next(), lx.Next(), lx.Next()
+				if a.Kind != lex.Int || b.Kind != lex.Int || c.Kind != lex.Keyword || len(c.Bytes) != 1 || (c.Bytes[0] != 'n' && c.Bytes[0] != 'f') {
+					return short("malformed entry")
+				}
+				off, gen, typ = a.Int, b.Int, c.Bytes[0]
 			}
-			e := xrefEntry{b: int32(clampGen(b.Int))}
-			if c.Bytes[0] == 'n' && a.Int > 0 {
-				e.kind, e.a = 1, a.Int
-			} else if c.Bytes[0] == 'f' {
-				e.a = a.Int // a free entry's first field is the next free object: an incremental save chains onto it
+			e := xrefEntry{b: int32(clampGen(gen))}
+			if typ == 'n' && off > 0 {
+				e.kind, e.a = 1, off
+			} else if typ == 'f' {
+				e.a = off // a free entry's first field is the next free object: an incremental save chains onto it
 			}
 			recs = append(recs, xrefRec{int(first + i), e})
 		}
@@ -85,11 +93,40 @@ func (d *Document) parseTable(buf []byte, pos int, winOff int64, atEnd bool) (*x
 	if !ok {
 		return nil, false, formatErr(-1, winOff+int64(lx.Pos()), "trailer is not a dictionary")
 	}
-	sec := &xrefSection{entries: make(map[int]xrefEntry, len(recs)), trailer: tr, endScan: winOff + int64(p.lx.Pos())}
-	for _, r := range recs {
-		sec.entries[r.num] = r.e
-	}
+	sec := &xrefSection{entries: newXrefRecs(recs), trailer: tr, endScan: winOff + int64(p.lx.Pos())}
 	return sec, false, nil
+}
+
+// xrefFixedEntry reads an entry in the form ISO 32000-2 7.5.4 prescribes, ten
+// digits, a space, five digits, a space and n or f, starting after any white
+// space at pos. It spares the lexer three tokens per entry; anything else
+// (and an entry cut off by the end of the window) returns ok false and the
+// caller lexes it.
+func xrefFixedEntry(buf []byte, pos int) (off, gen int64, typ byte, end int, ok bool) {
+	p := pos
+	for p < len(buf) && (buf[p] == ' ' || buf[p] == '\n' || buf[p] == '\r') {
+		p++
+	}
+	if p+19 > len(buf) {
+		return 0, 0, 0, 0, false
+	}
+	b := buf[p : p+19]
+	if b[10] != ' ' || b[16] != ' ' || (b[17] != 'n' && b[17] != 'f') || pcClass[b[18]] == pcRegularClass {
+		return 0, 0, 0, 0, false
+	}
+	for i := 0; i < 10; i++ {
+		if b[i] < '0' || b[i] > '9' {
+			return 0, 0, 0, 0, false
+		}
+		off = off*10 + int64(b[i]-'0')
+	}
+	for i := 11; i < 16; i++ {
+		if b[i] < '0' || b[i] > '9' {
+			return 0, 0, 0, 0, false
+		}
+		gen = gen*10 + int64(b[i]-'0')
+	}
+	return off, gen, b[17], p + 18, true
 }
 
 func clampGen(g int64) int64 {
@@ -116,10 +153,7 @@ func (d *Document) readStreamSection(abs int64) (*xrefSection, error) {
 	if err != nil {
 		return nil, err
 	}
-	sec := &xrefSection{entries: make(map[int]xrefEntry, len(recs)), trailer: s.dict, stream: true, endScan: s.off + s.n}
-	for _, r := range recs {
-		sec.entries[r.num] = r.e
-	}
+	sec := &xrefSection{entries: newXrefRecs(recs), trailer: s.dict, stream: true, endScan: s.off + s.n}
 	return sec, nil
 }
 
@@ -240,8 +274,8 @@ func (d *Document) mergeHybrid(sec *xrefSection, xo int64) error {
 		return err
 	}
 	for _, r := range recs {
-		if cur, ok := sec.entries[r.num]; !ok || cur.kind == 0 {
-			sec.entries[r.num] = r.e
+		if cur, ok := sec.entries.get(r.num); !ok || cur.kind == 0 {
+			sec.entries.set(r.num, r.e)
 		}
 	}
 	return nil

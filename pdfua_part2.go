@@ -7,7 +7,7 @@ var uaBlockTypes = uaSet("Document", "DocumentFragment", "Part", "Sect", "Div", 
 var uaNoDirectContent = uaSet("Document", "Part", "Sect", "Table", "THead", "TBody", "TFoot", "TR", "L", "TOC")
 
 // checkElementPart2 applies the rules that only PDF/UA-2 has to one element.
-func (c *uaChecker) checkElementPart2(e *StructElem, t, pt string) {
+func (c *uaChecker) checkElementPart2(e *structElem, t, pt string) {
 	ns := c.elemNS(e)
 	switch {
 	case ns == "":
@@ -51,7 +51,7 @@ func (c *uaChecker) checkElementPart2(e *StructElem, t, pt string) {
 			n := len(e.Parent.Children)
 			pos := -1
 			for i, k := range e.Parent.Children {
-				if k.Kind == StructElement && k.Elem == e {
+				if k.Kind == structKindElement && k.Elem == e {
 					pos = i
 				}
 			}
@@ -86,7 +86,7 @@ func (c *uaChecker) checkElementPart2(e *StructElem, t, pt string) {
 	}
 	if uaNoDirectContent[t] {
 		for _, k := range e.Children {
-			if k.Kind == StructContent {
+			if k.Kind == structKindContent {
 				c.addAt(e, "", "8.2.5.2", "a /"+e.Type+" element holds marked content directly")
 				break
 			}
@@ -119,7 +119,7 @@ func uaSeq(got []string, want ...string) bool {
 
 // checkAssociatedFiles: a file in a Formula's /AF has an /AFRelationship and embeds its data (ISO 32000-2
 // 7.11.3 and 14.13; ISO 14289-2 8.2.5.29).
-func (c *uaChecker) checkAssociatedFiles(e *StructElem) {
+func (c *uaChecker) checkAssociatedFiles(e *structElem) {
 	var files []*Dict
 	switch v := e.Dict.Get("AF").(type) {
 	case *Dict:

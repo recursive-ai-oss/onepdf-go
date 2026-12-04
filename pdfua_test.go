@@ -221,9 +221,9 @@ func TestPDFUA2PrepareAndSave(t *testing.T) {
 		t.Errorf("the saved file fails its own check: %v", vs)
 	}
 	var types []string
-	for _, c := range back.Structure().Children {
+	for _, c := range back.structure().Children {
 		for _, k := range c.Elem.Children {
-			if k.Kind == StructElement {
+			if k.Kind == structKindElement {
 				types = append(types, k.Elem.Type)
 			}
 		}

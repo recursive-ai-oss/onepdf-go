@@ -1,80 +1,84 @@
-package onepdf
+package tag
 
 import (
 	"errors"
+	"fmt"
 	"iter"
+
+	"recursiveai.org/go/onepdf"
+	"recursiveai.org/go/onepdf/internal/hook"
 )
 
-// StructChildKind says what a StructChild is.
-type StructChildKind int
+// NodeKind says what a Node is.
+type NodeKind int
 
 // The kinds of content a structure element holds (ISO 32000-2 14.7.2, Table 355).
 const (
-	// StructElement is a child structure element.
-	StructElement StructChildKind = iota
-	// StructContent is marked content, found by its MCID on a page or in a form XObject's stream.
-	StructContent
-	// StructObject is a whole PDF object, such as a link annotation or an XObject.
-	StructObject
+	// NodeElement is a child structure element.
+	NodeElement NodeKind = iota
+	// NodeContent is marked content, found by its MCID on a page or in a form XObject's stream.
+	NodeContent
+	// NodeObject is a whole PDF object, such as a link annotation or an XObject.
+	NodeObject
 )
 
 // ErrStaleStructure means a structure tree, element or entry was read before a
 // call replaced the tree (RefreshStructure, RemoveTags, ApplyTags), so what it
 // holds no longer describes the document. Read the tree again. It matches
-// ErrNotEditable.
-var ErrStaleStructure = errors.New("onepdf: the structure tree was read before the document's tree changed")
+// onepdf.ErrNotEditable.
+var ErrStaleStructure = errors.New("tag: the structure tree was read before the document's tree changed")
 
-// structStaleError matches both ErrStaleStructure and ErrNotEditable.
-type structStaleError struct{}
+// staleError matches both ErrStaleStructure and onepdf.ErrNotEditable.
+type staleError struct{}
 
-func (structStaleError) Error() string { return ErrStaleStructure.Error() }
-func (structStaleError) Is(target error) bool {
-	return target == ErrStaleStructure || target == ErrNotEditable
+func (staleError) Error() string { return ErrStaleStructure.Error() }
+func (staleError) Is(target error) bool {
+	return target == ErrStaleStructure || target == onepdf.ErrNotEditable
 }
 
-// structItem is the identity of one entry of a /K array: an element, a marked-content
-// reference or an object reference. The edit calls change it; the StructChild values
+// item is the identity of one entry of a /K array: an element, a marked-content
+// reference or an object reference. The edit calls change it; the Node values
 // that name it are copies made when its parent's list was last built.
-type structItem struct {
-	tree    *StructTree
-	parent  *StructElem // nil for an entry of the root's /K
-	kind    StructChildKind
-	elem    *StructElem
+type item struct {
+	tree    *Tree
+	parent  *Elem // nil for an entry of the root's /K
+	kind    NodeKind
+	elem    *Elem
 	mcid    int
 	page    int
-	stream  *Stream
-	obj     *Dict
-	raw     *Dict // the MCR or OBJR dictionary as read; nil for an integer MCID
+	stream  *onepdf.Stream
+	obj     *onepdf.Dict
+	raw     *onepdf.Dict // the MCR or OBJR dictionary as read; nil for an integer MCID
 	removed bool
 }
 
-func (it *structItem) child() StructChild {
-	return StructChild{Kind: it.kind, Elem: it.elem, MCID: it.mcid, Page: it.page, Stream: it.stream, Object: it.obj, it: it}
+func (it *item) child() Node {
+	return Node{Kind: it.kind, Elem: it.elem, MCID: it.mcid, Page: it.page, Stream: it.stream, Object: it.obj, it: it}
 }
 
-// StructChild is one entry of a structure element's /K.
-type StructChild struct {
-	Kind StructChildKind
-	// Elem is the child element, for StructElement.
-	Elem *StructElem
-	// MCID is the marked-content identifier, for StructContent.
+// Node is one entry of a structure element's /K.
+type Node struct {
+	Kind NodeKind
+	// Elem is the child element, for NodeElement.
+	Elem *Elem
+	// MCID is the marked-content identifier, for NodeContent.
 	MCID int
 	// Page is the zero-based index of the page the content or object is on,
 	// from /Pg (the element's own /Pg when the entry has none); -1 when unknown.
 	Page int
 	// Stream is the content stream of a marked-content reference that
 	// names one in /Stm (a form XObject), or nil.
-	Stream *Stream
-	// Object is the referenced object's dictionary, for StructObject.
-	Object *Dict
+	Stream *onepdf.Stream
+	// Object is the referenced object's dictionary, for NodeObject.
+	Object *onepdf.Dict
 
-	it *structItem
+	it *item
 }
 
-// StructElem is one structure element (ISO 32000-2 14.7.2).
-type StructElem struct {
+// Elem is one structure element (ISO 32000-2 14.7.2).
+type Elem struct {
 	// Dict is the element's dictionary.
-	Dict *Dict
+	Dict *onepdf.Dict
 	// Type is /S as written: a standard or a custom type.
 	Type string
 	// StandardType is the standard type Type reaches through the role map, or ""
@@ -85,46 +89,46 @@ type StructElem struct {
 	// Expansion is /E, the expansion of an abbreviation.
 	Expansion string
 	// Parent is the element that listed this one, or nil for a child of the root.
-	Parent *StructElem
+	Parent *Elem
 	// Page is the element's /Pg page index, or -1.
 	Page int
 	// Children are the entries of /K in order.
-	Children []StructChild
+	Children []Node
 
-	it *structItem
+	it *item
 }
 
-// StructTree is the document's structure tree as read.
-type StructTree struct {
+// Tree is the document's structure tree as read.
+type Tree struct {
 	// Root is the /StructTreeRoot dictionary.
-	Root *Dict
+	Root *onepdf.Dict
 	// RoleMap is /RoleMap: custom type to the type it stands for.
 	RoleMap map[string]string
 	// Children are the entries of the root's /K.
-	Children []StructChild
+	Children []Node
 	// Diagnostics says what was wrong with the tree and how it was read: a
 	// cycle or shared element (read once), a /P that is not the listing parent,
 	// an entry of /K that is neither an element nor a reference, integer
 	// content with no page, the same marked content listed twice.
-	Diagnostics []Diagnostic
+	Diagnostics []onepdf.Diagnostic
 
-	doc    *Document
-	stale  bool
+	doc    *onepdf.Document
+	epoch  uint64 // the document's structure epoch when this tree was read
 	nelems int
 }
 
 // ElementCount is the number of structure elements the tree held when it was read.
-func (t *StructTree) ElementCount() int { return t.nelems }
+func (t *Tree) ElementCount() int { return t.nelems }
 
 // IsStale reports whether the document's tree was replaced after this one was read.
-func (t *StructTree) IsStale() bool { return t.stale }
+func (t *Tree) IsStale() bool { return t.doc != nil && hook.StructEpoch(t.doc) != t.epoch }
 
 // Items returns the entries of the root's /K, or an error matching ErrStaleStructure
 // when the tree is stale. The Children field is always readable but may describe a
 // tree that no longer exists.
-func (t *StructTree) Items() ([]StructChild, error) {
-	if t.stale {
-		return nil, structStaleError{}
+func (t *Tree) Items() ([]Node, error) {
+	if t.IsStale() {
+		return nil, staleError{}
 	}
 	return t.Children, nil
 }
@@ -133,57 +137,43 @@ func (t *StructTree) Items() ([]StructChild, error) {
 // when the catalog has no /StructTreeRoot.
 //
 // The tree is read once and kept: later calls return the same value until the
-// catalog's /StructTreeRoot is replaced, or RefreshStructure, RemoveTags or
-// ApplyTags make it stale. Edits made through the tree's own methods keep it in
-// step with the document; changes made to its dictionaries (StructElem.Dict,
-// StructTree.Root) are not seen until RefreshStructure.
+// catalog's /StructTreeRoot is replaced, or Refresh, Remove, Apply, page
+// operations or a PDF/UA preparation make it stale. Edits made through the
+// tree's own methods keep it in step with the document; changes made to its
+// dictionaries (Elem.Dict, Tree.Root) are not seen until Refresh.
 //
 // Reading never fails and never loops: it uses an explicit stack, stops at
 // Limits.MaxNesting levels and Limits.MaxObjects elements, and reads each
 // element once.
-func (d *Document) Structure() *StructTree {
-	root := d.StructTreeRoot()
-	d.mu.Lock()
-	t := d.structTree
-	d.mu.Unlock()
-	if t != nil && !t.stale && t.Root == root {
+func Structure(doc *onepdf.Document) *Tree {
+	if doc == nil {
+		return nil
+	}
+	root := doc.StructTreeRoot()
+	if t, _ := hook.StructCache(doc, false, nil).(*Tree); t != nil && t.Root == root && !t.IsStale() {
 		return t
 	}
-	return d.structRead(root, t)
+	return readTree(doc, root)
 }
 
-// RefreshStructure reads the tree again, after changes made to its dictionaries
+// Refresh reads the tree again, after changes made to its dictionaries
 // directly. The tree returned before, and every element and entry read from it,
 // becomes stale: Items and the edit calls report ErrStaleStructure. It returns
 // nil when the catalog has no /StructTreeRoot.
-func (d *Document) RefreshStructure() *StructTree {
-	d.mu.Lock()
-	old := d.structTree
-	d.mu.Unlock()
-	return d.structRead(d.StructTreeRoot(), old)
-}
-
-// structInvalidate marks the cached tree stale; the next Structure call reads again.
-func (d *Document) structInvalidate() {
-	d.mu.Lock()
-	if d.structTree != nil {
-		d.structTree.stale = true
-		d.structTree = nil
-	}
-	d.mu.Unlock()
-}
-
-func (d *Document) structRead(root *Dict, old *StructTree) *StructTree {
-	if old != nil {
-		old.stale = true
-	}
-	if root == nil {
-		d.mu.Lock()
-		d.structTree = nil
-		d.mu.Unlock()
+func Refresh(doc *onepdf.Document) *Tree {
+	if doc == nil {
 		return nil
 	}
-	t := &StructTree{Root: root, RoleMap: map[string]string{}, doc: d}
+	hook.StructInvalidate(doc)
+	return readTree(doc, doc.StructTreeRoot())
+}
+
+func readTree(d *onepdf.Document, root *onepdf.Dict) *Tree {
+	if root == nil {
+		hook.StructCache(d, true, nil)
+		return nil
+	}
+	t := &Tree{Root: root, RoleMap: map[string]string{}, doc: d, epoch: hook.StructEpoch(d)}
 	if rm := root.Dict("RoleMap"); rm != nil {
 		for _, k := range rm.Keys() {
 			if n, ok := rm.Name(k); ok {
@@ -191,10 +181,8 @@ func (d *Document) structRead(root *Dict, old *StructTree) *StructTree {
 			}
 		}
 	}
-	d.readStructTree(t)
-	d.mu.Lock()
-	d.structTree = t
-	d.mu.Unlock()
+	readItems(d, t)
+	hook.StructCache(d, true, t)
 	return t
 }
 
@@ -210,7 +198,7 @@ var standardStructTypes = func() map[string]bool {
 	return m
 }()
 
-func (t *StructTree) standardType(s string) string {
+func (t *Tree) standardType(s string) string {
 	for hops := 0; hops < 32; hops++ {
 		if standardStructTypes[s] {
 			return s
@@ -225,10 +213,10 @@ func (t *StructTree) standardType(s string) string {
 }
 
 // structKids lists the entries of an element's or the root's /K.
-func structKids(dict *Dict) []Object {
+func structKids(dict *onepdf.Dict) []onepdf.Object {
 	switch k := dict.Get("K").(type) {
-	case *Array:
-		out := make([]Object, 0, k.Len())
+	case *onepdf.Array:
+		out := make([]onepdf.Object, 0, k.Len())
 		for i := 0; i < k.Len(); i++ {
 			out = append(out, k.Get(i))
 		}
@@ -236,17 +224,17 @@ func structKids(dict *Dict) []Object {
 	case nil:
 		return nil
 	default:
-		return []Object{k}
+		return []onepdf.Object{k}
 	}
 }
 
-func (d *Document) readStructTree(t *StructTree) {
+func readItems(d *onepdf.Document, t *Tree) {
 	warn := func(obj int, format string, a ...any) {
-		if len(t.Diagnostics) < maxDiagnostics {
-			t.Diagnostics = append(t.Diagnostics, Diagnostic{Severity: DiagWarning, Object: obj, Offset: -1, Message: sprintf(format, a...)})
+		if len(t.Diagnostics) < 1000 {
+			t.Diagnostics = append(t.Diagnostics, onepdf.Diagnostic{Severity: onepdf.DiagWarning, Object: obj, Offset: -1, Message: fmt.Sprintf(format, a...)})
 		}
 	}
-	maxDepth, maxElems := d.limits.MaxNesting, d.limits.MaxObjects
+	maxDepth, maxElems := d.Limits().MaxNesting, d.Limits().MaxObjects
 	if maxDepth <= 0 {
 		maxDepth = 1 << 20
 	}
@@ -255,13 +243,13 @@ func (d *Document) readStructTree(t *StructTree) {
 	}
 	visited := map[any]bool{nodeID(t.Root): true}
 	type frame struct {
-		parent *StructElem // nil for the root
-		page   int         // inherited /Pg
-		kids   []Object
+		parent *Elem // nil for the root
+		page   int   // inherited /Pg
+		kids   []onepdf.Object
 		i      int
 	}
-	pageOf := func(dict *Dict, def int) int {
-		if r, ok := dict.Raw("Pg").(Ref); ok {
+	pageOf := func(dict *onepdf.Dict, def int) int {
+		if r, ok := dict.Raw("Pg").(onepdf.Ref); ok {
 			return d.PageIndex(r.Number)
 		}
 		return def
@@ -277,7 +265,7 @@ func (d *Document) readStructTree(t *StructTree) {
 		}
 		k := f.kids[f.i]
 		f.i++
-		add := func(it *structItem) {
+		add := func(it *item) {
 			it.tree, it.parent = t, f.parent
 			c := it.child()
 			if f.parent == nil {
@@ -287,7 +275,7 @@ func (d *Document) readStructTree(t *StructTree) {
 			}
 		}
 		switch v := k.(type) {
-		case Int:
+		case onepdf.Int:
 			if f.page < 0 {
 				warn(-1, "integer content in an element with no /Pg")
 			}
@@ -296,12 +284,12 @@ func (d *Document) readStructTree(t *StructTree) {
 				warn(-1, "marked content %d on page %d listed twice", int(v), f.page)
 			}
 			seenContent[key] = true
-			add(&structItem{kind: StructContent, mcid: int(v), page: f.page})
-		case *Dict:
+			add(&item{kind: NodeContent, mcid: int(v), page: f.page})
+		case *onepdf.Dict:
 			ty, _ := v.Name("Type")
 			switch ty {
 			case "MCR":
-				it := &structItem{kind: StructContent, mcid: int(v.IntOr("MCID", -1)), page: pageOf(v, f.page), stream: v.Stream("Stm"), raw: v}
+				it := &item{kind: NodeContent, mcid: int(v.IntOr("MCID", -1)), page: pageOf(v, f.page), stream: v.Stream("Stm"), raw: v}
 				key := [2]int{it.page, it.mcid}
 				if it.stream == nil {
 					if seenContent[key] {
@@ -312,7 +300,7 @@ func (d *Document) readStructTree(t *StructTree) {
 				add(it)
 			case "OBJR":
 				if o := v.Dict("Obj"); o != nil {
-					add(&structItem{kind: StructObject, obj: o, page: pageOf(v, f.page), raw: v})
+					add(&item{kind: NodeObject, obj: o, page: pageOf(v, f.page), raw: v})
 				} else {
 					warn(v.Ref().Number, "object reference with no object")
 				}
@@ -328,7 +316,7 @@ func (d *Document) readStructTree(t *StructTree) {
 					t.nelems = elems - 1
 					return
 				}
-				e := &StructElem{Dict: v, Parent: f.parent, Page: pageOf(v, f.page)}
+				e := &Elem{Dict: v, Parent: f.parent, Page: pageOf(v, f.page)}
 				if s, ok := v.Name("S"); ok {
 					e.Type = string(s)
 				}
@@ -348,7 +336,7 @@ func (d *Document) readStructTree(t *StructTree) {
 						warn(v.Ref().Number, "/P is not the element that lists this one")
 					}
 				}
-				e.it = &structItem{kind: StructElement, elem: e, page: e.Page}
+				e.it = &item{kind: NodeElement, elem: e, page: e.Page}
 				add(e.it)
 				if len(stack) >= maxDepth {
 					warn(v.Ref().Number, "structure tree is nested deeper than MaxNesting; its children are ignored")
@@ -369,13 +357,13 @@ func (d *Document) readStructTree(t *StructTree) {
 
 // Elements iterates over every structure element depth first in document order.
 // A stale tree yields nothing.
-func (t *StructTree) Elements() iter.Seq[*StructElem] {
-	return func(yield func(*StructElem) bool) {
-		if t.stale {
+func (t *Tree) Elements() iter.Seq[*Elem] {
+	return func(yield func(*Elem) bool) {
+		if t.IsStale() {
 			return
 		}
 		type frame struct {
-			kids []StructChild
+			kids []Node
 			i    int
 		}
 		stack := []frame{{t.Children, 0}}
@@ -387,7 +375,7 @@ func (t *StructTree) Elements() iter.Seq[*StructElem] {
 			}
 			c := f.kids[f.i]
 			f.i++
-			if c.Kind != StructElement {
+			if c.Kind != NodeElement {
 				continue
 			}
 			if !yield(c.Elem) {

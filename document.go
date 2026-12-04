@@ -33,8 +33,8 @@ type Document struct {
 	// sections are the cross-reference sections, oldest first. A hybrid
 	// section's /XRefStm entries are already merged into it.
 	sections []*xrefSection
-	merged   map[int]xrefEntry // newest view: object number to entry
-	newest   int               // index of the newest section
+	merged   *xrefMap // newest view: object number to entry
+	newest   int      // index of the newest section
 	trailer  *Dict
 
 	sec securityHandler // nil unless the document is encrypted

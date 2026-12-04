@@ -60,7 +60,7 @@ func (r Revision) Objects() iter.Seq[int] {
 		nums := make([]int, 0)
 		seen := map[int]bool{}
 		for i := r.idx; i >= 0; i-- {
-			for n := range r.doc.sections[i].entries {
+			for _, n := range r.doc.sections[i].entries.nums() {
 				if !seen[n] {
 					seen[n] = true
 					nums = append(nums, n)
@@ -88,6 +88,9 @@ func (d *Document) PageCount() int { return d.pageCountAt(d.newest) }
 
 func (d *Document) pageCountAt(rev int) int {
 	if rev == d.newest {
+		if n, ok := d.pcFast(); ok {
+			return n
+		}
 		return d.numPages()
 	}
 	d.mu.Lock()

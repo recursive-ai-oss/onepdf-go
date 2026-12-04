@@ -106,6 +106,11 @@ type pageTable struct {
 	pages []*Page
 	byObj map[int]int
 	lost  []LostPage
+
+	// fastOnce guards pcFast's answer (pagecount.go).
+	fastOnce sync.Once
+	fastN    int
+	fastOK   bool
 }
 
 // inherited carries the four inheritable entries down the page tree.

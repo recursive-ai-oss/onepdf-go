@@ -40,7 +40,8 @@ type StreamPage struct {
 	userUnit  float64
 	boxColors []boxColorInfo
 	annots    []Ref
-	spKey     int // StructParents key, or -1
+	spKey     int    // StructParents key, or -1
+	spArr     *Array // the /ParentTree array of that key
 	hasPg     bool
 	committed bool
 }

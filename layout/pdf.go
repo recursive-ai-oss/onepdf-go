@@ -207,9 +207,7 @@ type PDFTarget struct {
 	canvas *pdfCanvas
 
 	root   *onepdf.StructNode
-	nodes  map[*Tag]*onepdf.StructNode
-	opened []*onepdf.StructNode
-	ended  map[*onepdf.StructNode]bool
+	opened []openNode
 	info   bool
 	prevBM int
 	bmLvl  int
@@ -235,7 +233,7 @@ func NewPDFTarget(w *onepdf.DocumentWriter, opts ...PDFOption) *PDFTarget {
 	cfg := newPDFConfig(opts)
 	return &PDFTarget{w: w, cfg: cfg, tagged: cfg.tagged,
 		fonts: map[*FontFace]onepdf.CreatedFont{}, images: map[[32]byte]*onepdf.CreatedImage{},
-		nodes: map[*Tag]*onepdf.StructNode{}, dests: map[string]bool{}}
+		dests: map[string]bool{}}
 }
 
 func (t *PDFTarget) fail(err error) {
@@ -396,31 +394,39 @@ func (c *pdfCanvas) Deferred(key string, r Frame, paint func(cv Canvas, total in
 	c.p.Restore()
 }
 
+// openNode is a structure element begun and not yet written. A tag finds its
+// own through Tag.slot, so no map is searched per tag.
+type openNode struct {
+	n    *onepdf.StructNode
+	done bool
+}
+
 // endNode writes a finished structure element.
 func (t *PDFTarget) endNode(tag *Tag, n *onepdf.StructNode) {
-	if t.ended == nil {
-		t.ended = map[*onepdf.StructNode]bool{}
-	}
-	if t.ended[n] {
+	if tag.owner != t || tag.slot == 0 {
 		return
 	}
-	t.ended[n] = true
-	delete(t.nodes, tag)
+	o := &t.opened[tag.slot-1]
+	if o.n != n || o.done {
+		return
+	}
+	o.done = true
+	tag.slot = 0
 	t.fail(t.w.EndStructureElementFor(n))
 }
 
 // Close ends the structure elements still open. Call it after the last page
 // and before finishing the writer.
 func (t *PDFTarget) Close() error {
-	for _, n := range t.opened {
-		if t.ended[n] {
+	for i := range t.opened {
+		if t.opened[i].done {
 			continue
 		}
-		if err := t.w.EndStructureElementFor(n); err != nil {
+		if err := t.w.EndStructureElementFor(t.opened[i].n); err != nil {
 			t.fail(err)
 		}
 	}
-	t.opened, t.ended = nil, nil
+	t.opened = nil
 	if t.root != nil {
 		t.fail(t.w.EndStructureElementFor(t.root))
 		t.root = nil
@@ -488,8 +494,10 @@ func (t *PDFTarget) image(src any) (*onepdf.CreatedImage, error) {
 // structNode returns the element of a tag, creating it under the element of
 // the enclosing tag on first use.
 func (t *PDFTarget) structNode(tg *Tag, parent *onepdf.StructNode) *onepdf.StructNode {
-	if n, ok := t.nodes[tg]; ok {
-		return n
+	if tg.owner == t && tg.slot > 0 {
+		if o := &t.opened[tg.slot-1]; !o.done {
+			return o.n
+		}
 	}
 	if t.root == nil {
 		r, err := t.w.BeginStructureElement("Document", onepdf.StructureOptions{})
@@ -523,8 +531,8 @@ func (t *PDFTarget) structNode(tg *Tag, parent *onepdf.StructNode) *onepdf.Struc
 		t.fail(err)
 		return nil
 	}
-	t.nodes[tg] = n
-	t.opened = append(t.opened, n)
+	t.opened = append(t.opened, openNode{n: n})
+	tg.owner, tg.slot = t, len(t.opened)
 	return n
 }
 
@@ -618,6 +626,35 @@ func (c *pdfCanvas) GlyphRun(r *GlyphRun) {
 	}
 	c.ensure()
 	showGlyphRun(c.p.ContentBuilder, c.h, r, f)
+}
+
+// plainRun draws a line simpleText placed: ASCII text, one glyph for each byte, no offsets,
+// no standard font. It writes what GlyphRun would for the same line, without building the
+// glyph and cluster records that carry the same facts to showGlyphRun.
+func (c *pdfCanvas) plainRun(s *simpleLine, x, y float64) {
+	f, err := c.t.font(s.face)
+	if err != nil {
+		c.t.fail(err)
+		return
+	}
+	c.ensure()
+	sc := showPool.Get().(*showScratch)
+	n := len(s.glyphs)
+	if cap(sc.gl) < n {
+		sc.gl = make([]onepdf.ShapedGlyph, n, n+n/4)
+	}
+	gl := sc.gl[:n]
+	k := 1000 / s.size
+	for i := range s.glyphs {
+		g := &s.glyphs[i]
+		// The pen of a simple line is the running sum of the advances, so every offset is zero.
+		gl[i] = onepdf.ShapedGlyph{GID: int(g.id), Cluster: i, Advance: float64(g.adv) * k}
+	}
+	p := c.p.ContentBuilder
+	p.SetFont(f, s.size)
+	p.SetFillRGB(unit(s.color.R), unit(s.color.G), unit(s.color.B))
+	p.ShowGlyphRun(x, (c.h - y), gl, s.text)
+	showPool.Put(sc)
 }
 
 // showScratch holds the glyph and offset arrays a run is converted through; the writer
@@ -1036,7 +1073,7 @@ func (c *pdfCanvas) Link(r Frame, l Link) {
 			n, err := c.t.w.BeginStructureElementUnder(parent, "Link", onepdf.StructureOptions{})
 			if err == nil {
 				elem = n
-				c.t.opened = append(c.t.opened, n)
+				c.t.opened = append(c.t.opened, openNode{n: n})
 			}
 		}
 	}

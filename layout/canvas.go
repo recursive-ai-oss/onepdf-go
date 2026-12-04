@@ -275,6 +275,12 @@ type Tag struct {
 	// final is set while the element's latest layout was its last piece:
 	// no page after the one being drawn has content of this tag.
 	final bool
+
+	// owner and slot find the element this tag drew on the target that is
+	// drawing it: slot is its place in the target's open list plus one, zero
+	// when it has none or has been written.
+	owner *PDFTarget
+	slot  int
 }
 
 // Link is the target of a link annotation: a URI, or a named destination

@@ -129,6 +129,10 @@ func (t *TextBlock) simpleText(ctx *Context, c Constraint) (Result, bool) {
 // disableSimpleText turns the direct path off, for the test that compares it with the pipeline.
 var disableSimpleText bool
 
+// disablePlainPaint makes a line drawn on a PDF page take the general glyph-run path, for the
+// test that compares the two.
+var disablePlainPaint bool
+
 // negZero is what the pipeline writes as the vertical offset of a glyph the shaper did not move.
 var negZero = math.Copysign(0, -1)
 
@@ -144,6 +148,10 @@ type simpleLine struct {
 }
 
 func (s *simpleLine) paint(cv Canvas, d *DrawState, ox, oy float64) {
+	if pc, ok := cv.(*pdfCanvas); ok && !disablePlainPaint && s.face.Standard == "" && s.size > 0 && len(s.glyphs) > 0 {
+		pc.plainRun(s, ox+s.x, oy+s.baseline)
+		return
+	}
 	n := len(s.glyphs)
 	slabs := slabPool.Get().(*lineSlabs)
 	if cap(slabs.g) < n {

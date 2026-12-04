@@ -171,6 +171,8 @@ type encoder struct {
 	st   *state
 	// start is where the current block's input begins.
 	start int
+	// open leaves the last block unfinished, for a chunk that is followed by others.
+	open bool
 }
 
 func hash3(b []byte) uint32 {
@@ -198,7 +200,7 @@ func (e *encoder) run() {
 	src := e.src
 	n := len(src)
 	if n == 0 {
-		e.flushBlock(0, true)
+		e.flushBlock(0, !e.open)
 		return
 	}
 	st := e.st
@@ -280,7 +282,7 @@ func (e *encoder) run() {
 			e.flushBlock(i, false)
 		}
 	}
-	e.flushBlock(n, true)
+	e.flushBlock(n, !e.open)
 }
 
 // flushBlock writes the buffered tokens, which cover src[e.start:end], as one block.
@@ -612,4 +614,64 @@ func codesFor(lens []uint8) []code {
 		out[s] = code{uint16(r), l}
 	}
 	return out
+}
+
+// ZlibChunked is Zlib for a large input compressed in independent pieces of chunk bytes, each
+// on its own goroutine: a piece does not see the data before it, so the result is a little
+// larger than Zlib's, and the same bytes for the same input and chunk whatever the number of
+// processors. Input of two chunks or fewer is compressed by Zlib.
+func ZlibChunked(src []byte, chunk int) []byte {
+	if chunk < 4096 || len(src) <= 2*chunk {
+		return Zlib(src)
+	}
+	n := (len(src) + chunk - 1) / chunk
+	parts := make([][]byte, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		lo, hi := i*chunk, min((i+1)*chunk, len(src))
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			parts[i] = rawPiece(src[lo:hi])
+		}()
+	}
+	wg.Wait()
+	size := 2 + 5 + 4
+	for _, p := range parts {
+		size += len(p)
+	}
+	out := make([]byte, 0, size)
+	out = append(out, 0x78, 0x9c)
+	for _, p := range parts {
+		out = append(out, p...)
+	}
+	// An empty final stored block ends the stream.
+	out = append(out, 0x01, 0x00, 0x00, 0xff, 0xff)
+	sum := adler32.Checksum(src)
+	return append(out, byte(sum>>24), byte(sum>>16), byte(sum>>8), byte(sum))
+}
+
+// rawPiece compresses src as DEFLATE blocks that end on a byte boundary with the stream still open
+// (a sync flush: an empty stored block), so pieces can be joined.
+func rawPiece(src []byte) []byte {
+	st := statePool.Get().(*state)
+	w := &bitWriter{out: st.out[:0]}
+	e := &encoder{w: w, src: src, st: st, toks: st.toks[:0], open: true}
+	e.run()
+	w.bits(0, 3)
+	w.flush()
+	w.out = append(w.out, 0x00, 0x00, 0xff, 0xff)
+	res := append([]byte(nil), w.out...)
+	if cap(w.out) <= 1<<20 {
+		st.out = w.out[:0]
+	} else {
+		st.out = nil
+	}
+	if cap(e.toks) <= 1<<17 {
+		st.toks = e.toks[:0]
+	} else {
+		st.toks = nil
+	}
+	statePool.Put(st)
+	return res
 }

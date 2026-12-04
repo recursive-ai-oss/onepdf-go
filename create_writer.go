@@ -690,7 +690,7 @@ func (w *DocumentWriter) writeXRef() error {
 		pr.set("Predictor", Int(12))
 		pr.set("Columns", Int(wd[0]+wd[1]+wd[2]))
 		d.set("DecodeParms", pr)
-		st := &Stream{dict: d, data: deflate.Zlib(data)}
+		st := &Stream{dict: d, data: deflate.ZlibChunked(data, 64<<10)}
 		if err := w.writeObject(xr, st); err != nil {
 			return err
 		}
@@ -756,7 +756,7 @@ type pendingPage struct {
 }
 
 // maxPendingPages bounds the pages held back, and with them the memory they pin.
-const maxPendingPages = 4
+const maxPendingPages = 16
 
 // drain writes every pending page to the output, waiting for its compression.
 func (w *DocumentWriter) drain() {

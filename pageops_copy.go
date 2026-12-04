@@ -113,6 +113,15 @@ func (c *pageopsCopier) mapRef(r Ref) (Object, error) {
 	if c.src == c.dst && n >= c.mark {
 		return nil, nil
 	}
+	if c.src == c.dst {
+		// Within one document a group is one object: copies would toggle separately (ISO 32000-2 8.11.4).
+		if d, ok := c.src.Object(n); ok == nil {
+			if x, isDict := d.(*Dict); isDict && c.isOCG(x) {
+				c.noteOCG(n, r)
+				return r, nil
+			}
+		}
+	}
 	if nr, ok := c.pageMap[n]; ok {
 		return nr, nil
 	}
@@ -239,7 +248,7 @@ func (c *pageopsCopier) fill(it pageopsItem) error {
 			var d *Dict
 			d, err = c.dict(x, 0, nil)
 			if err == nil && c.isOCG(x) {
-				c.ocgs = append(c.ocgs, pageopsOCG{it.num, it.ref})
+				c.noteOCG(it.num, it.ref)
 			}
 			out = d
 		}
@@ -259,6 +268,16 @@ func (c *pageopsCopier) fill(it pageopsItem) error {
 		return nil
 	}
 	return c.dst.SetObject(it.ref.Number, out)
+}
+
+// noteOCG records a group the copied content uses, once.
+func (c *pageopsCopier) noteOCG(num int, ref Ref) {
+	for _, g := range c.ocgs {
+		if g.num == num {
+			return
+		}
+	}
+	c.ocgs = append(c.ocgs, pageopsOCG{num, ref})
 }
 
 func (c *pageopsCopier) isOCG(x *Dict) bool {

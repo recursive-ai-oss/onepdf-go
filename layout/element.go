@@ -142,6 +142,8 @@ type Node struct {
 	values []valueEntry
 	// tagFinal is Tag.final as it stood when the page was laid out.
 	tagFinal bool
+	// simple is a line of plain text painted directly, in place of a Paint closure.
+	simple *simpleLine
 }
 
 // words returns the text painted by the node and its descendants, in order,
@@ -348,7 +350,9 @@ func (n *Node) Draw(c Canvas, d *DrawState, ox, oy float64) {
 			ax, ay = 0, 0
 		}
 	}
-	if n.Paint != nil {
+	if n.simple != nil {
+		n.simple.paint(c, d, ax, ay)
+	} else if n.Paint != nil {
 		n.Paint(c, d, ax, ay)
 	}
 	for _, ch := range n.Children {
@@ -445,6 +449,8 @@ type Context struct {
 	// Slabs the many small, equally long-lived tags and nodes of a run are carved from.
 	tagSlab  []Tag
 	nodeSlab []Node
+	textSlab []textRec
+	plain    plainCache
 
 	path  []pathEntry
 	depth int
@@ -670,6 +676,23 @@ func (ctx *Context) allocNode(n Node) *Node {
 	}
 	ctx.nodeSlab = append(ctx.nodeSlab, n)
 	return &ctx.nodeSlab[len(ctx.nodeSlab)-1]
+}
+
+// textRec is a plain-text node with its line, so that a line costs no allocation of its own.
+type textRec struct {
+	node Node
+	line simpleLine
+}
+
+// allocText carves a node and its line from a slab.
+func (ctx *Context) allocText(n Node, s simpleLine) *Node {
+	if len(ctx.textSlab) == cap(ctx.textSlab) {
+		ctx.textSlab = make([]textRec, 0, 128)
+	}
+	ctx.textSlab = append(ctx.textSlab, textRec{node: n, line: s})
+	r := &ctx.textSlab[len(ctx.textSlab)-1]
+	r.node.simple = &r.line
+	return &r.node
 }
 
 // newTag returns a fresh tag, or nil when tagging is off.

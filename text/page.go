@@ -46,8 +46,10 @@ const (
 // hangs from its origin, one em wide and Advance tall.
 type Glyph struct {
 	// Text is the Unicode text after ligature decomposition, compatibility
-	// folding and /ActualText substitution. It may be empty: the glyphs of an
-	// /ActualText span after the first keep their geometry and lose their text.
+	// folding and /ActualText substitution. It may be empty: in a replaced
+	// /ActualText span the first glyph carries the string and a box covering the
+	// whole span (Advance, Ascent and Descent are widened to match); the later
+	// glyphs have empty text, zero Advance and the first glyph's origin.
 	Text string
 	// Font is the font's base name, "" if unknown, and FontID numbers fonts
 	// in order of first use on the page; -1 when unknown.

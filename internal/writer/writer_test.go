@@ -54,3 +54,22 @@ func TestStreamRowsUsesUpPrediction(t *testing.T) {
 		t.Errorf("plain %v, want %v", plain, want)
 	}
 }
+
+// StreamRowsOffsets builds what StreamRows builds from the entries of a file written in one pass.
+func TestStreamRowsOffsetsMatchesStreamRows(t *testing.T) {
+	for _, offs := range [][]int64{nil, {0}, {15}, {15, 0, 300, 70000, 0, 70010}, {1 << 33, 5}} {
+		entries := []StreamEntry{{Number: 0, Type: 0, A: 0, B: 65535}}
+		for i, o := range offs {
+			if o > 0 {
+				entries = append(entries, StreamEntry{Number: i + 1, Type: 1, A: o})
+			} else {
+				entries = append(entries, StreamEntry{Number: i + 1})
+			}
+		}
+		wantData, wantW, wantIdx := StreamRows(entries)
+		data, w, idx := StreamRowsOffsets(offs)
+		if !bytes.Equal(data, wantData) || w != wantW || len(idx) != len(wantIdx) || idx[0] != wantIdx[0] {
+			t.Errorf("offsets %v: got %v %v %v, want %v %v %v", offs, data, w, idx, wantData, wantW, wantIdx)
+		}
+	}
+}

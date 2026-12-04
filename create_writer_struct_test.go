@@ -2,8 +2,11 @@ package onepdf
 
 import (
 	"bytes"
+	"runtime"
 	"strconv"
 	"testing"
+
+	"recursiveai.org/go/onepdf/device"
 )
 
 // The direct encoding of a structure element must equal what the dictionary
@@ -25,7 +28,7 @@ func TestStructObjectDirectMatchesDict(t *testing.T) {
 	}
 	for _, e := range cases {
 		e.w = w
-		direct := w.appendStructObject(nil, e)
+		direct := appendStructObject(nil, &objEncoder{maxDepth: 64}, w.structW.root, e)
 		enc := objEncoder{maxDepth: 64}
 		enc.buf = append(strconv.AppendInt(nil, int64(e.ref.Number), 10), " 0 obj\n"...)
 		if err := enc.encode(w.structDict(e)); err != nil {
@@ -69,5 +72,90 @@ func TestStructEndOutOfOrder(t *testing.T) {
 	}
 	if got := w.CurrentStructureElement(); got != root {
 		t.Fatalf("current element is not the root")
+	}
+}
+
+// countingWriter counts the calls that reach the output.
+type countingWriter struct {
+	bytes.Buffer
+	calls int
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	c.calls++
+	return c.Buffer.Write(p)
+}
+
+// A tagged document with thousands of elements reaches the output in a few large writes, is the
+// same bytes for any number of processors, and reads back whole: every element ended, in order,
+// with the pages between them.
+func TestStructElementsAreWrittenInBatches(t *testing.T) {
+	const pages, perPage = 30, 400
+	build := func() ([]byte, int) {
+		out := &countingWriter{}
+		w := NewDocumentWriter(out, WithDocumentID([]byte("0123456789abcdef")))
+		root, err := w.BeginStructureElement("Document", StructureOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < pages; i++ {
+			p, err := w.BeginPage(100, 100, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for k := 0; k < perPage; k++ {
+				opts := StructureOptions{}
+				if k%97 == 0 {
+					// An element with attributes is written on its own, after the ones queued before it.
+					opts.Attributes = TableAttributes(2, 1)
+				}
+				e, err := w.BeginStructureElementUnder(root, "P", opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := p.BeginTaggedContent(e, ""); err != nil {
+					t.Fatal(err)
+				}
+				p.Rectangle(float64(k%90), float64(i%90), 1, 1)
+				p.Fill(device.NonZero)
+				p.EndMarkedContent()
+				if err := w.EndStructureElementFor(e); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := p.Commit(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := w.EndStructureElementFor(root); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Finish(); err != nil {
+			t.Fatal(err)
+		}
+		return out.Bytes(), out.calls
+	}
+	old := runtime.GOMAXPROCS(1)
+	defer runtime.GOMAXPROCS(old)
+	serial, calls := build()
+	// One write for each element, as before, would be 12000.
+	if calls > pages*perPage/10 {
+		t.Errorf("%d writes reached the output for %d elements", calls, pages*perPage)
+	}
+	for _, n := range []int{4, 8} {
+		runtime.GOMAXPROCS(n)
+		if got, _ := build(); !bytes.Equal(serial, got) {
+			t.Fatalf("GOMAXPROCS=%d: output differs (%d bytes serial, %d parallel)", n, len(serial), len(got))
+		}
+	}
+	d, err := OpenBytes(serial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.PageCount() != pages || len(d.Diagnostics()) != 0 {
+		t.Fatalf("%d pages, diagnostics %v", d.PageCount(), d.Diagnostics())
+	}
+	if d.StructTreeRoot() == nil {
+		t.Error("the file has no structure tree")
 	}
 }

@@ -91,6 +91,13 @@ func (c *layoutClass) fragWords(f *frag, arabicSpaced bool) []visWord {
 			prev = nil
 			continue
 		}
+		// A later glyph of an /ActualText span has no extent: it joins the word
+		// without moving the end the next gap is measured from.
+		if isSpanFollower(g) {
+			c.glArena = append(c.glArena, it.g)
+			cur.bounds = unionRect(cur.bounds, it.bounds)
+			continue
+		}
 		if prev != nil && len(c.glArena) > glFrom {
 			pg := &c.gs[prev.g]
 			gap := it.x0 - prev.x1
@@ -168,6 +175,9 @@ func (c *layoutClass) lineArabicSpaced(f *frag) bool {
 		it := &c.items[ix]
 		if it.space {
 			spaceSeen = true
+			continue
+		}
+		if isSpanFollower(&c.gs[it.g]) {
 			continue
 		}
 		if prev != nil {
@@ -251,4 +261,10 @@ func (c *layoutClass) blockLines(b outBlock) visBlock {
 		vb.lines = append(vb.lines, vl)
 	}
 	return vb
+}
+
+// isSpanFollower reports whether g is a glyph of a replaced /ActualText span
+// after the first: it has no text and no advance, so it takes no room.
+func isSpanFollower(g *Glyph) bool {
+	return g.Span != 0 && g.Actual == 0 && g.Text == "" && g.Advance == 0
 }

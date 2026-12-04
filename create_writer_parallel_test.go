@@ -43,13 +43,15 @@ func TestStreamWriterOutputDoesNotDependOnParallelism(t *testing.T) {
 		return out.Bytes()
 	}
 	old := runtime.GOMAXPROCS(1)
+	defer runtime.GOMAXPROCS(old)
 	serial := build()
-	runtime.GOMAXPROCS(8)
-	parallel := build()
-	runtime.GOMAXPROCS(old)
-	if !bytes.Equal(serial, parallel) {
-		t.Fatalf("output differs: %d bytes serial, %d parallel", len(serial), len(parallel))
+	for _, n := range []int{4, 8} {
+		runtime.GOMAXPROCS(n)
+		if got := build(); !bytes.Equal(serial, got) {
+			t.Fatalf("GOMAXPROCS=%d: output differs: %d bytes serial, %d parallel", n, len(serial), len(got))
+		}
 	}
+	parallel := serial
 	d, err := OpenBytes(parallel)
 	if err != nil || d.PageCount() != 40 {
 		t.Fatalf("reading it back: %v", err)

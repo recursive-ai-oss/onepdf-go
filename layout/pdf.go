@@ -561,6 +561,8 @@ type pdfCanvas struct {
 	openAK ArtifactKind
 	openN  *onepdf.StructNode
 	depth  int
+	// final is set by the node being drawn: its tag has no content on a later page.
+	final bool
 }
 
 func (c *pdfCanvas) y(v float64) float64 { return c.h - v }
@@ -1023,7 +1025,9 @@ func (c *pdfCanvas) EndTag() {
 	tag, node := c.tags[len(c.tags)-1], c.nodes[len(c.nodes)-1]
 	c.tags = c.tags[:len(c.tags)-1]
 	c.nodes = c.nodes[:len(c.nodes)-1]
-	if tag.final && node != nil {
+	final := c.final
+	c.final = false
+	if final && node != nil {
 		// No later page has content of this element: write it now, so the
 		// writer does not hold the tree of the whole document.
 		c.t.endNode(tag, node)

@@ -56,7 +56,7 @@ func isDelim(c byte) bool {
 // AppendString appends s as a PDF string (7.3.4). Printable ASCII goes out as
 // a literal string with the three characters that need it escaped; anything
 // else as a hexadecimal string, which keeps the bytes exact on any transport.
-func AppendString(dst []byte, s string) []byte {
+func AppendString[S ~string | ~[]byte](dst []byte, s S) []byte {
 	literal := true
 	for i := 0; i < len(s); i++ {
 		if c := s[i]; c < 0x20 || c >= 0x7f {

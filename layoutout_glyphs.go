@@ -94,6 +94,11 @@ func (b *ContentBuilder) ShowGlyphRun(x, y float64, glyphs []ShapedGlyph, text s
 	if !ok || b.ts.charSp != 0 || b.ts.wordSp != 0 || b.ts.size == 0 {
 		return b.DrawGlyphRun(x, y, glyphs, text)
 	}
+	if ef, ok := adv.(*embeddedFont); ok && !noPlainShow {
+		if total, done := b.showPlain(ef, x, y, glyphs, text); done {
+			return total
+		}
+	}
 	for _, g := range glyphs {
 		if g.DY != 0 {
 			return b.DrawGlyphRun(x, y, glyphs, text)
@@ -225,6 +230,81 @@ func (b *ContentBuilder) ShowGlyphRun(x, y float64, glyphs []ShapedGlyph, text s
 		total = 0
 	}
 	return total
+}
+
+// noPlainShow turns showPlain off, for the test that compares it with the general path.
+var noPlainShow bool
+
+// showPlain is ShowGlyphRun for the run a line of plain text makes: ASCII, one glyph for each
+// byte with its own cluster, no offsets, and every glyph already in the font's tables with
+// this very character. Nothing then needs a lookup, a span or a table update, and the run is
+// written in one pass with the bytes the general path writes for it. done is false, with
+// nothing written and nothing changed, for any run that is not of this kind; the general
+// path then handles it, and records what it meets, so that the next run of the same text
+// is plain.
+func (b *ContentBuilder) showPlain(f *embeddedFont, x, y float64, glyphs []ShapedGlyph, text string) (total float64, done bool) {
+	n := len(glyphs)
+	if n == 0 || n != len(text) {
+		return 0, false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	known, texts, advs, codes := f.knownSet, f.knownText, f.advances, f.codes
+	if codes == nil {
+		return 0, false
+	}
+	for i := range glyphs {
+		g := &glyphs[i]
+		c := text[i]
+		gid := g.GID
+		if c >= 0x80 || g.Cluster != i || g.DX != 0 || g.DY != 0 || !contentFinite(g.Advance) ||
+			uint(gid) >= uint(len(known)) || !known[gid] || uint(gid) >= uint(len(advs)) || advs[gid] < 0 ||
+			len(texts[gid]) != 1 || texts[gid][0] != c || 2*gid+2 > len(codes) {
+			return 0, false
+		}
+	}
+	size := b.ts.size
+	gapTol := math.Min(glyphGapTolerance, size*glyphGapEm)
+	b.w.op("BT")
+	b.w.raw("1 0 0 1 ")
+	b.w.num(x)
+	b.w.num(y)
+	b.w.op("Tm")
+	b.w.raw("[")
+	pen, cur := x, x
+	run := b.runBuf[:0]
+	for i := range glyphs {
+		g := &glyphs[i]
+		gid := g.GID
+		// DX is zero, so the glyph belongs where the pen is.
+		want := pen + float64(g.DX*size/1000)
+		if gap := want - cur; math.Abs(gap) > gapTol {
+			if len(run) > 0 {
+				b.w.str(run)
+				b.w.raw(" ")
+				run = run[:0]
+			}
+			b.w.num(math.Round(float64(-gap*1000/size)*1000) / 1000)
+			cur = want
+		}
+		run = append(run, codes[2*gid], codes[2*gid+1])
+		cur += float64(float64(advs[gid]) * size / 1000)
+		a := float64(g.Advance * size / 1000)
+		pen += a
+		total += a
+	}
+	if len(run) > 0 {
+		b.w.str(run)
+		b.w.raw(" ")
+	}
+	b.runBuf = run[:0]
+	b.w.raw("] ")
+	b.w.op("TJ")
+	b.w.op("ET")
+	if math.IsNaN(total) {
+		total = 0
+	}
+	return total, true
 }
 
 // ascendingASCIIClusters reports whether text is ASCII and the glyphs' cluster

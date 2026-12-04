@@ -453,24 +453,26 @@ func (w *DocumentWriter) commitPage(p *StreamPage) error {
 		pd.set("StructParents", Int(p.spKey))
 		pd.set("Tabs", Name("S"))
 	}
-	if compress && runtime.GOMAXPROCS(0) > 1 {
-		// Compress on another goroutine; drain writes the result in order.
+	if compress {
+		// Compress beside the page that follows; drain writes the result in order. With one
+		// processor the page is compressed here, but queued all the same: the order of the
+		// objects in the file must not depend on the number of processors.
 		ch := make(chan []byte, 1)
-		go func() {
+		if runtime.GOMAXPROCS(0) > 1 {
+			go func() {
+				ch <- deflate.Zlib(content)
+				putPageBuf(content)
+			}()
+		} else {
 			ch <- deflate.Zlib(content)
 			putPageBuf(content)
-		}()
+		}
 		w.pending = append(w.pending, &pendingPage{cref: cref, dict: cdict, data: ch, page: p.ref, pageDc: pd})
 		for len(w.pending) > maxPendingPages {
 			w.drainOne()
 		}
 	} else {
-		data := content
-		if compress {
-			data = deflate.Zlib(content)
-			defer putPageBuf(content)
-		}
-		if err := w.writeObject(cref, &Stream{dict: cdict, data: data}); err != nil {
+		if err := w.writeObject(cref, &Stream{dict: cdict, data: content}); err != nil {
 			return err
 		}
 		if err := w.writeObject(p.ref, pd); err != nil {

@@ -155,8 +155,9 @@ func (p *PageNumber) Layout(ctx *Context, c Constraint) Result {
 		}
 		ctx.totals = true
 	}
+	dir := ctx.dirForText()
 	mk := func(s string) *Paragraph {
-		return &Paragraph{Spans: []Span{{Text: s}}, Style: p.Style, Align: AlignStart, Direction: ctx.dirForText()}
+		return &Paragraph{Spans: []Span{{Text: s}}, Style: p.Style, Align: AlignStart, Direction: dir}
 	}
 	sp, err := ctx.Engine.Shape(mk(measure))
 	if err != nil {
@@ -185,7 +186,7 @@ func (p *PageNumber) Layout(ctx *Context, c Constraint) Result {
 	align := p.Align
 	paint := func(cv Canvas, d *DrawState, x, y float64) {
 		s := p.Kind.text(d)
-		sh, err := eng.Shape(mk(s))
+		sh, err := d.engine(eng).Shape(mk(s))
 		if err != nil {
 			return
 		}

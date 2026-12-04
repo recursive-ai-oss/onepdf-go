@@ -407,6 +407,7 @@ type structState struct {
 	top       []Object
 	openCount int
 	enc       objEncoder
+	slab      []StructNode // the chunk the next elements are carved from
 }
 
 func (w *DocumentWriter) structStart() error {
@@ -470,7 +471,14 @@ func (w *DocumentWriter) beginStruct(parent *StructNode, typ string, o Structure
 	if err != nil {
 		return nil, err
 	}
-	e := &StructNode{w: w, ref: ref, typ: typ, parent: parent}
+	// Elements are carved from chunks: a document has tens of thousands, and one allocation
+	// serves a few hundred of them. A chunk lives while any element of it does.
+	st := &w.structW
+	if len(st.slab) == cap(st.slab) {
+		st.slab = make([]StructNode, 0, 256)
+	}
+	st.slab = append(st.slab, StructNode{w: w, ref: ref, typ: typ, parent: parent})
+	e := &st.slab[len(st.slab)-1]
 	if o != (StructureOptions{}) {
 		kept := o // a copy: taking o's address would put every call's argument on the heap
 		e.opts = &kept

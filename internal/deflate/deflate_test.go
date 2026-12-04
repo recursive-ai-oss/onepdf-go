@@ -61,3 +61,26 @@ func FuzzZlib(f *testing.F) {
 	f.Add(bytes.Repeat([]byte{0, 1, 2, 3}, 300))
 	f.Fuzz(func(t *testing.T, in []byte) { roundTrip(t, "fuzz", in) })
 }
+
+// A stream compressed in chunks must inflate to the input, for sizes around the chunk edges.
+func TestZlibChunked(t *testing.T) {
+	r := rand.New(rand.NewSource(3))
+	for _, n := range []int{0, 1, 8191, 8192, 16384, 16385, 40000, 100000} {
+		src := make([]byte, n)
+		for i := range src {
+			src[i] = byte(r.Intn(6)) * 7
+		}
+		out := ZlibChunked(src, 8192)
+		zr, err := zlib.NewReader(bytes.NewReader(out))
+		if err != nil {
+			t.Fatalf("%d bytes: %v", n, err)
+		}
+		got, err := io.ReadAll(zr)
+		if err != nil || !bytes.Equal(got, src) {
+			t.Fatalf("%d bytes: round trip failed (%v)", n, err)
+		}
+		if again := ZlibChunked(src, 8192); !bytes.Equal(again, out) {
+			t.Fatalf("%d bytes: output differs between runs", n)
+		}
+	}
+}

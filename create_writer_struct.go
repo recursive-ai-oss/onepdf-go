@@ -2,6 +2,9 @@ package onepdf
 
 import (
 	"sort"
+	"strconv"
+
+	"recursiveai.org/go/onepdf/internal/writer"
 )
 
 // bookmark is one outline entry added with AddBookmark.
@@ -380,14 +383,22 @@ type StructNode struct {
 	ref    Ref
 	typ    string
 	parent *StructNode
-	opts   StructureOptions
+	opts   *StructureOptions // nil when every option is empty, which is most elements
 	kids   []Object
-	pg     Ref // the first page the element has content on
+	kidBuf [1]Object // room for the one child most elements have
+	pg     Ref       // the first page the element has content on
 	ended  bool
 }
 
 // Type is the element's structure type, such as "P" or "Table".
 func (e *StructNode) Type() string { return e.typ }
+
+func (e *StructNode) options() StructureOptions {
+	if e.opts == nil {
+		return StructureOptions{}
+	}
+	return *e.opts
+}
 
 type structState struct {
 	root      Ref
@@ -395,6 +406,7 @@ type structState struct {
 	stack     []*StructNode
 	top       []Object
 	openCount int
+	enc       objEncoder
 }
 
 func (w *DocumentWriter) structStart() error {
@@ -415,10 +427,7 @@ func (w *DocumentWriter) structStart() error {
 // pages with tagged content, /StructParents and /Tabs /S. End it with
 // EndStructureElement.
 func (w *DocumentWriter) BeginStructureElement(typ string, o StructureOptions) (*StructNode, error) {
-	var parent *StructNode
-	if n := len(w.structW.stack); n > 0 {
-		parent = w.structW.stack[n-1]
-	}
+	parent := w.structTop()
 	e, err := w.beginStruct(parent, typ, o)
 	if err != nil {
 		return nil, err
@@ -461,7 +470,12 @@ func (w *DocumentWriter) beginStruct(parent *StructNode, typ string, o Structure
 	if err != nil {
 		return nil, err
 	}
-	e := &StructNode{w: w, ref: ref, typ: typ, parent: parent, opts: o}
+	e := &StructNode{w: w, ref: ref, typ: typ, parent: parent}
+	if o != (StructureOptions{}) {
+		kept := o // a copy: taking o's address would put every call's argument on the heap
+		e.opts = &kept
+	}
+	e.kids = e.kidBuf[:0]
 	if parent != nil {
 		parent.kids = append(parent.kids, ref)
 	} else {
@@ -472,11 +486,41 @@ func (w *DocumentWriter) beginStruct(parent *StructNode, typ string, o Structure
 }
 
 // CurrentStructureElement is the element begun last that has not ended, or nil.
-func (w *DocumentWriter) CurrentStructureElement() *StructNode {
-	if n := len(w.structW.stack); n > 0 {
-		return w.structW.stack[n-1]
+func (w *DocumentWriter) CurrentStructureElement() *StructNode { return w.structTop() }
+
+// structTop is the innermost element still open. Elements ended out of order
+// stay in the stack, marked ended, and are dropped here when they surface, so
+// ending one costs nothing however deep the stack is.
+func (w *DocumentWriter) structTop() *StructNode {
+	st := w.structW.stack
+	for len(st) > 0 && st[len(st)-1].ended {
+		st[len(st)-1] = nil
+		st = st[:len(st)-1]
 	}
-	return nil
+	w.structW.stack = st
+	if len(st) == 0 {
+		return nil
+	}
+	return st[len(st)-1]
+}
+
+// structCompact drops the ended entries left in the middle of the stack once
+// they outnumber the open ones, so the stack stays proportional to the open
+// elements and the cost is amortised over the endings.
+func (w *DocumentWriter) structCompact() {
+	st := w.structW.stack
+	if len(st) < 64 || len(st) < 2*w.structW.openCount {
+		return
+	}
+	j := 0
+	for _, x := range st {
+		if !x.ended {
+			st[j] = x
+			j++
+		}
+	}
+	clear(st[j:])
+	w.structW.stack = st[:j]
 }
 
 // EndStructureElement ends the innermost open element and writes it. With none
@@ -485,12 +529,11 @@ func (w *DocumentWriter) EndStructureElement() error {
 	if err := w.check(); err != nil {
 		return err
 	}
-	n := len(w.structW.stack)
-	if n == 0 {
+	e := w.structTop()
+	if e == nil {
 		return builderErr("EndStructureElement without an open element")
 	}
-	e := w.structW.stack[n-1]
-	w.structW.stack = w.structW.stack[:n-1]
+	w.structW.stack = w.structW.stack[:len(w.structW.stack)-1]
 	return w.writeStruct(e)
 }
 
@@ -506,18 +549,100 @@ func (w *DocumentWriter) EndStructureElementFor(e *StructNode) error {
 	if e.ended {
 		return builderErr("the structure element has already ended")
 	}
-	for i, x := range w.structW.stack {
-		if x == e {
-			w.structW.stack = append(w.structW.stack[:i], w.structW.stack[i+1:]...)
-			break
-		}
-	}
-	return w.writeStruct(e)
+	err := w.writeStruct(e)
+	w.structCompact()
+	return err
 }
 
 func (w *DocumentWriter) writeStruct(e *StructNode) error {
 	e.ended = true
 	w.structW.openCount--
+	// An element is not written behind the pages waiting for their compression: object
+	// order in a file is free, and waiting here would hold the caller until the page
+	// before it is compressed, for every element.
+	if e.opts != nil && e.opts.Attributes != nil {
+		return w.writeObjectNow(e.ref, w.structDict(e))
+	}
+	// The common element has no attribute dictionary: its bytes are built
+	// straight into a reused buffer, the same bytes structDict would encode to.
+	if w.err != nil {
+		return w.err
+	}
+	if !w.header {
+		w.writeNow(nil)
+	}
+	enc := &w.structW.enc
+	enc.maxDepth = 64
+	enc.buf = w.appendStructObject(enc.buf[:0], e)
+	w.offs[e.ref.Number-1] = w.n
+	w.rawNow(enc.buf)
+	return w.err
+}
+
+// appendStructObject appends the whole indirect object of an element that has
+// no attribute dictionary.
+func (w *DocumentWriter) appendStructObject(b []byte, e *StructNode) []byte {
+	b = strconv.AppendInt(b, int64(e.ref.Number), 10)
+	b = append(b, " 0 obj\n<</Type /StructElem/S "...)
+	b = writer.AppendName(b, e.typ)
+	b = append(b, "/P "...)
+	parent := w.structW.root
+	if e.parent != nil {
+		parent = e.parent.ref
+	}
+	b = appendRef(b, parent)
+	if !e.pg.IsZero() {
+		b = append(b, "/Pg "...)
+		b = appendRef(b, e.pg)
+	}
+	o := e.options()
+	str := func(k, v string) {
+		if v != "" {
+			b = append(b, '/')
+			b = append(b, k...)
+			b = append(b, ' ')
+			b = writer.AppendString(b, string(TextString(v)))
+		}
+	}
+	str("ID", o.ID)
+	str("T", o.Title)
+	str("Alt", o.Alt)
+	str("ActualText", o.ActualText)
+	str("Lang", o.Lang)
+	str("E", o.Expansion)
+	if len(e.kids) > 0 {
+		enc := &w.structW.enc
+		b = append(b, "/K "...)
+		if len(e.kids) == 1 {
+			enc.buf = b
+			_ = enc.encode(e.kids[0])
+			b = enc.buf
+		} else {
+			b = append(b, '[')
+			for i, k := range e.kids {
+				if i > 0 {
+					b = append(b, ' ')
+				}
+				enc.buf = b
+				_ = enc.encode(k)
+				b = enc.buf
+			}
+			b = append(b, ']')
+		}
+	}
+	return append(b, ">>\nendobj\n"...)
+}
+
+func appendRef(b []byte, r Ref) []byte {
+	b = strconv.AppendInt(b, int64(r.Number), 10)
+	b = append(b, ' ')
+	b = strconv.AppendInt(b, int64(r.Generation), 10)
+	return append(b, " R"...)
+}
+
+// structDict is the dictionary of an element, the general form of what
+// appendStructObject writes.
+func (w *DocumentWriter) structDict(e *StructNode) *Dict {
 	d := NewDict()
 	d.set("Type", Name("StructElem"))
 	d.set("S", Name(e.typ))
@@ -529,19 +654,20 @@ func (w *DocumentWriter) writeStruct(e *StructNode) error {
 	if !e.pg.IsZero() {
 		d.set("Pg", e.pg)
 	}
+	o := e.options()
 	set := func(k, v string) {
 		if v != "" {
 			d.set(k, TextString(v))
 		}
 	}
-	set("ID", e.opts.ID)
-	set("T", e.opts.Title)
-	set("Alt", e.opts.Alt)
-	set("ActualText", e.opts.ActualText)
-	set("Lang", e.opts.Lang)
-	set("E", e.opts.Expansion)
-	if e.opts.Attributes != nil {
-		d.set("A", e.opts.Attributes)
+	set("ID", o.ID)
+	set("T", o.Title)
+	set("Alt", o.Alt)
+	set("ActualText", o.ActualText)
+	set("Lang", o.Lang)
+	set("E", o.Expansion)
+	if o.Attributes != nil {
+		d.set("A", o.Attributes)
 	}
 	switch len(e.kids) {
 	case 0:
@@ -554,7 +680,7 @@ func (w *DocumentWriter) writeStruct(e *StructNode) error {
 		}
 		d.set("K", k)
 	}
-	return w.writeObject(e.ref, d)
+	return d
 }
 
 // MapRole maps a custom structure type to a standard one (/RoleMap, ISO
@@ -595,17 +721,18 @@ func (p *StreamPage) BeginTaggedContent(e *StructNode, tag string) (int, error) 
 	}
 	if p.spKey < 0 {
 		p.spKey = p.w.nextStructParent()
-		p.w.parent[p.spKey] = NewArray()
+		p.spArr = NewArray()
+		p.w.parent[p.spKey] = p.spArr
 	}
-	arr := p.w.parent[p.spKey].(*Array)
+	arr := p.spArr
 	mcid := arr.Len()
 	arr.push(e.ref)
 	p.hasPg = true
 	if e.pg.IsZero() {
 		e.pg = p.ref
-		e.kids = append(e.kids, Int(mcid))
+		e.kids = append(e.kids, boxInt(mcid))
 	} else if e.pg == p.ref {
-		e.kids = append(e.kids, Int(mcid))
+		e.kids = append(e.kids, boxInt(mcid))
 	} else {
 		m := NewDict()
 		m.set("Type", Name("MCR"))
@@ -615,6 +742,23 @@ func (p *StreamPage) BeginTaggedContent(e *StructNode, tag string) (int, error) 
 	}
 	p.BeginMarkedContentID(tag, mcid)
 	return mcid, p.err
+}
+
+// boxedInts holds small integers already converted to Object, so that a marked-content
+// identifier added to an element's children does not allocate: Go boxes an integer above 255
+// in a new value each time.
+var boxedInts = func() (t [2048]Object) {
+	for i := range t {
+		t[i] = Int(i)
+	}
+	return
+}()
+
+func boxInt(n int) Object {
+	if uint(n) < uint(len(boxedInts)) {
+		return boxedInts[n]
+	}
+	return Int(n)
 }
 
 func (w *DocumentWriter) finishStructure(cat *Dict) error {

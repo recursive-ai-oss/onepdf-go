@@ -134,6 +134,9 @@ func NewDocumentWriter(out io.Writer, opts ...WriterOption) *DocumentWriter {
 			o.applyWriter(&w.cfg)
 		}
 	}
+	if len(w.cfg.id) > 0 {
+		w.sum = nil // the file's ID is given, so nothing needs the hash of its bytes
+	}
 	if w.cfg.limits.MaxObjects > 0 {
 		w.max = w.cfg.limits.MaxObjects
 	} else if w.cfg.limits.MaxObjects == 0 {
@@ -209,7 +212,9 @@ func (w *DocumentWriter) rawNow(p []byte) {
 	}
 	n, err := w.out.Write(p)
 	w.n += int64(n)
-	w.sum.Write(p[:n])
+	if w.sum != nil {
+		w.sum.Write(p[:n])
+	}
 	if err != nil {
 		w.err = err
 	}
@@ -690,7 +695,7 @@ func (w *DocumentWriter) writeXRef() error {
 		pr.set("Predictor", Int(12))
 		pr.set("Columns", Int(wd[0]+wd[1]+wd[2]))
 		d.set("DecodeParms", pr)
-		st := &Stream{dict: d, data: deflate.Zlib(data)}
+		st := &Stream{dict: d, data: deflate.ZlibChunked(data, 64<<10)}
 		if err := w.writeObject(xr, st); err != nil {
 			return err
 		}
@@ -756,7 +761,7 @@ type pendingPage struct {
 }
 
 // maxPendingPages bounds the pages held back, and with them the memory they pin.
-const maxPendingPages = 4
+const maxPendingPages = 16
 
 // drain writes every pending page to the output, waiting for its compression.
 func (w *DocumentWriter) drain() {

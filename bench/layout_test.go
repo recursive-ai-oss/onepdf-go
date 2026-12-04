@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/go-pdf/fpdf"
 	"github.com/johnfercher/maroto/v2"
@@ -25,7 +24,6 @@ import (
 	"github.com/signintech/gopdf"
 
 	"recursiveai.org/go/onepdf"
-	"recursiveai.org/go/onepdf/device"
 	"recursiveai.org/go/onepdf/layout"
 	onetext "recursiveai.org/go/onepdf/text"
 )
@@ -122,125 +120,7 @@ func fontBytes() ([]byte, error) {
 	return fontData, fontErr
 }
 
-// ---- onepdf: the layout engine drawing into the streaming writer ----
-
-type opTarget struct {
-	w     *onepdf.DocumentWriter
-	fonts map[*layout.FontFace]onepdf.CreatedFont
-	page  *onepdf.StreamPage
-	cv    opCanvas
-	gl    []onepdf.ShapedGlyph
-	u16   []int
-}
-
-type opCanvas struct {
-	layout.CanvasBase
-	t *opTarget
-}
-
-func (t *opTarget) BeginPage(p layout.PageInfo) layout.Canvas {
-	pg, err := t.w.BeginPage(p.Width, p.Height, 0)
-	if err != nil {
-		panic(err)
-	}
-	t.page = pg
-	t.cv = opCanvas{t: t}
-	return &t.cv
-}
-
-func (t *opTarget) EndPage() error { return t.page.Commit() }
-
-func (c *opCanvas) font(f *layout.FontFace) onepdf.CreatedFont {
-	if cf, ok := c.t.fonts[f]; ok {
-		return cf
-	}
-	ff, err := onepdf.OpenFontFile(f.Data, f.Index)
-	if err != nil {
-		panic(err)
-	}
-	cf, err := c.t.w.AddFont(ff)
-	if err != nil {
-		panic(err)
-	}
-	c.t.fonts[f] = cf
-	return cf
-}
-
-func (c *opCanvas) GlyphRun(r *layout.GlyphRun) {
-	if len(r.Glyphs) == 0 {
-		return
-	}
-	pg := c.t.page
-	pg.SetFont(c.font(r.Font), r.Size)
-	pg.SetFillRGB(float64(r.Color.R)/255, float64(r.Color.G)/255, float64(r.Color.B)/255)
-	// The writer keeps nothing of the glyph slice, so one buffer serves every run.
-	gl := c.t.gl[:0]
-	for range r.Glyphs {
-		gl = append(gl, onepdf.ShapedGlyph{})
-	}
-	c.t.gl = gl
-	pen := r.Glyphs[0].X
-	for i, g := range r.Glyphs {
-		gl[i] = onepdf.ShapedGlyph{GID: int(g.ID), DX: float64(g.X-pen) * 1000 / r.Size, DY: float64(-g.Y) * 1000 / r.Size, Advance: g.Advance * 1000 / r.Size}
-		pen = g.X + g.Advance
-	}
-	ascii := true
-	for i := 0; i < len(r.Text); i++ {
-		if r.Text[i] >= 0x80 {
-			ascii = false
-			break
-		}
-	}
-	if ascii {
-		// A byte offset in ASCII text is already a UTF-16 offset.
-		for _, cl := range r.Clusters {
-			for i := cl.GlyphStart; i < cl.GlyphEnd && i < len(gl); i++ {
-				gl[i].Cluster = cl.TextStart
-			}
-		}
-	} else {
-		// UTF-16 offset of every byte of the run's text, built once.
-		u16 := c.t.u16[:0]
-		for range len(r.Text) + 1 {
-			u16 = append(u16, 0)
-		}
-		c.t.u16 = u16
-		n := 0
-		for i, ch := range r.Text {
-			u16[i] = n
-			n++
-			if ch >= 0x10000 {
-				n++ // a surrogate pair
-			}
-			for j := i + 1; j < len(r.Text) && !utf8.RuneStart(r.Text[j]); j++ {
-				u16[j] = n
-			}
-		}
-		u16[len(r.Text)] = n
-		for _, cl := range r.Clusters {
-			for i := cl.GlyphStart; i < cl.GlyphEnd && i < len(gl); i++ {
-				gl[i].Cluster = u16[cl.TextStart]
-			}
-		}
-	}
-	pg.ShowGlyphRun(r.Glyphs[0].X, pg.Height()-r.Y, gl, r.Text)
-}
-
-func (c *opCanvas) FillRect(r layout.Frame, col layout.Color) {
-	pg := c.t.page
-	pg.SetFillRGB(float64(col.R)/255, float64(col.G)/255, float64(col.B)/255)
-	pg.Rectangle(r.X, pg.Height()-r.Y-r.H, r.W, r.H)
-	pg.Fill(device.NonZero)
-}
-
-func (c *opCanvas) Line(x0, y0, x1, y1, width float64, col layout.Color, _ layout.LineStyle) {
-	pg := c.t.page
-	pg.SetStrokeRGB(float64(col.R)/255, float64(col.G)/255, float64(col.B)/255)
-	pg.SetLineWidth(width)
-	pg.MoveTo(x0, pg.Height()-y0)
-	pg.LineTo(x1, pg.Height()-y1)
-	pg.Stroke()
-}
+// ---- onepdf: the public happy path, Document.WritePDF, tagged by default ----
 
 func opElement(bs []block) layout.Element {
 	col := &layout.Column{Spacing: 4}
@@ -292,15 +172,10 @@ func renderOnepdfWith(d layoutDoc, w io.Writer, untagged bool) (int, error) {
 	fonts.Default = "Sans"
 	doc := &layout.Document{Fonts: fonts, Options: layout.Options{Untagged: untagged}, DefaultStyle: layout.TextStyle{Size: 10, LineHeight: 1.2},
 		Sections: []*layout.Section{{Size: layout.Size{W: d.w, H: d.h}, Margin: layout.All(d.margin), Content: opElement(d.blocks)}}}
-	pw := onepdf.NewDocumentWriter(w, onepdf.WithDocumentID(fixedID))
-	t := &opTarget{w: pw, fonts: map[*layout.FontFace]onepdf.CreatedFont{}}
-	if _, err := doc.Render(t); err != nil {
+	if _, err := doc.WritePDF(w, layout.WithWriterOptions(onepdf.WithDocumentID(fixedID))); err != nil {
 		return 0, err
 	}
-	if err := pw.Finish(); err != nil {
-		return 0, err
-	}
-	return pw.PageCount(), nil
+	return 0, nil
 }
 
 // ---- fpdf ----

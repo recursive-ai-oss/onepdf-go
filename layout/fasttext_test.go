@@ -1,8 +1,10 @@
 package layout
 
 import (
+	"bytes"
 	"math"
 	"math/rand"
+	"recursiveai.org/go/onepdf"
 	"reflect"
 	"runtime"
 	"strings"
@@ -193,6 +195,50 @@ func TestPlainDrawMatchesGeneral(t *testing.T) {
 					t.Fatalf("case %d run %d cluster %d: %+v vs %+v", n, i, k, g.Clusters[k], w.Clusters[k])
 				}
 			}
+		}
+	}
+}
+
+// A page drawn through the direct line painter must be the same bytes as one drawn through the
+// general glyph-run path, tagged and not, with text that kerns, repeats and is not ASCII.
+func TestPlainPaintMatchesGeneralPDF(t *testing.T) {
+	f := NewFonts()
+	if _, err := f.Add(fontData(t, "kit-serif.ttf"), FontSpec{Family: "Serif", Weight: 400}); err != nil {
+		t.Fatal(err)
+	}
+	f.Default = "Serif"
+	r := rand.New(rand.NewSource(5))
+	const alphabet = "abcdefghijklmnop AVTo.,-/0123456789"
+	make1 := func() string {
+		b := make([]byte, 1+r.Intn(30))
+		for i := range b {
+			b[i] = alphabet[r.Intn(len(alphabet))]
+		}
+		return strings.Trim(string(b), " ")
+	}
+	for _, untagged := range []bool{false, true} {
+		col := &Column{Spacing: 3}
+		for i := 0; i < 60; i++ {
+			t := &Table{Columns: []TableColumn{{Kind: WidthConstant, Width: 60}, {Kind: WidthRelative}}, CellPadding: All(2), CellBorder: AllBorders(0.5, Black)}
+			for k := 0; k < 8; k++ {
+				t.Rows = append(t.Rows, &TableRow{Cells: []*TableCell{{Content: Text(make1())}, {Content: Text(make1() + " caf\u00e9")}}})
+			}
+			col.Items = append(col.Items, t, Text(make1()))
+		}
+		render := func(off bool) []byte {
+			disablePlainPaint = off
+			defer func() { disablePlainPaint = false }()
+			doc := &Document{Fonts: f, Options: Options{Untagged: untagged}, DefaultStyle: TextStyle{Size: 10},
+				Sections: []*Section{{Size: Size{W: 300, H: 400}, Margin: All(20), Content: col}}}
+			var buf bytes.Buffer
+			if _, err := doc.WritePDF(&buf, WithWriterOptions(onepdf.WithDocumentID([]byte("0123456789abcdef")))); err != nil {
+				t.Fatal(err)
+			}
+			return buf.Bytes()
+		}
+		want, got := render(true), render(false)
+		if !bytes.Equal(got, want) {
+			t.Fatalf("untagged=%v: the direct painter wrote different bytes (%d against %d)", untagged, len(got), len(want))
 		}
 	}
 }

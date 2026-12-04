@@ -2,6 +2,7 @@ package onepdf
 
 import (
 	"sync"
+	"sync/atomic"
 
 	"recursiveai.org/go/onepdf/device"
 	"recursiveai.org/go/onepdf/internal/cmap"
@@ -27,6 +28,7 @@ type simpleFont struct {
 	prog  *fontProgram
 	subst bool // prog is a provider's stand-in
 	cache glyphCache
+	fast  [256]atomic.Pointer[cachedGlyph] // lock-free reads of what cache holds for the one-byte codes
 
 	revCache map[int]uint32
 	revDone  bool
@@ -219,7 +221,16 @@ func (f *simpleFont) glyph(code uint32) device.Glyph {
 }
 
 func (f *simpleFont) entry(code uint32) *cachedGlyph {
-	return f.cache.get(code, func() *cachedGlyph { return f.build(code) })
+	if code < 256 {
+		if g := f.fast[code].Load(); g != nil {
+			return g
+		}
+	}
+	g := f.cache.get(code, func() *cachedGlyph { return f.build(code) })
+	if code < 256 {
+		f.fast[code].Store(g)
+	}
+	return g
 }
 
 // reverseUnicode returns the code point the program's cmap read backwards

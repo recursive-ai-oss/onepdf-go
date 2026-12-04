@@ -49,6 +49,21 @@ type bidiBracket struct {
 // does not list are L.
 func bidiClassOf(r rune) bidiClass {
 	c := uint32(r)
+	if c < 128 {
+		return bidiASCII[c]
+	}
+	return bidiClassSearch(c)
+}
+
+// bidiASCII is the class of each ASCII character, read from the table once.
+var bidiASCII = func() (t [128]bidiClass) {
+	for c := range t {
+		t[c] = bidiClassSearch(uint32(c))
+	}
+	return
+}()
+
+func bidiClassSearch(c uint32) bidiClass {
 	lo, hi := 0, len(bidiRanges)
 	for lo < hi {
 		m := int(uint(lo+hi) >> 1)

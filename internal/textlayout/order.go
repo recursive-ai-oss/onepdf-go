@@ -2,6 +2,7 @@ package textlayout
 
 import (
 	"strings"
+	"unicode/utf8"
 )
 
 // directionalControls are the formatting characters RemoveBidiControls drops.
@@ -120,9 +121,74 @@ func needsBidi(rs []rune) bool {
 	return false
 }
 
+// lineNeedsBidi reports whether the text of a line could be reordered at all in
+// a left-to-right line (see needsBidi); text that is not valid UTF-8 says yes,
+// so that the general path decides.
+func lineNeedsBidi(vl *visLine) bool {
+	for wi := range vl.words {
+		s := vl.words[wi].text
+		ascii := true
+		for i := 0; i < len(s); i++ {
+			if s[i] >= 0x80 {
+				ascii = false
+				break
+			}
+		}
+		if ascii {
+			continue
+		}
+		if !utf8.ValidString(s) {
+			return true
+		}
+		for _, r := range s {
+			if r < 0x590 {
+				continue
+			}
+			switch bidiClassOf(r) {
+			case bcR, bcAL, bcAN, bcLRE, bcLRO, bcRLE, bcRLO, bcLRI, bcRLI, bcFSI, bcPDI, bcPDF:
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// orderLineLTR is orderLine for a line that needs no reordering: the words
+// stay in visual order, a tab separates a word that starts a cell, and a word
+// with no text is left out.
+func orderLineLTR(vl *visLine) Line {
+	line := Line{Vertical: vl.vertical, Bounds: emptyRect}
+	line.Words = make([]Word, 0, len(vl.words))
+	pending := true // the next word starts a cell
+	for wi := range vl.words {
+		w := &vl.words[wi]
+		if wi > 0 && w.newCell {
+			pending = true
+		}
+		if w.text == "" {
+			continue
+		}
+		if len(line.Words) == 0 || pending {
+			if len(line.Words) == 0 || line.Cells[len(line.Cells)-1] != len(line.Words) {
+				line.Cells = append(line.Cells, len(line.Words))
+			}
+		}
+		pending = false
+		line.Words = append(line.Words, Word{Text: w.text, Bounds: w.bounds, Visible: w.visible, Glyphs: w.gl})
+		line.Bounds = unionRect(line.Bounds, w.bounds)
+	}
+	if len(line.Words) == 0 {
+		line.Words = nil
+	}
+	return line
+}
+
 // orderLine puts a visual line into logical order with UAX #9 and returns the
 // words in logical order, with the cell starts.
 func orderLine(vl *visLine, rtl, removeCtl bool, gs []Glyph) Line {
+	if !rtl && !removeCtl && !lineNeedsBidi(vl) {
+		return orderLineLTR(vl)
+	}
 	var rs []rune
 	var own []int32
 	for wi := range vl.words {
@@ -207,11 +273,11 @@ func orderLine(vl *visLine, rtl, removeCtl bool, gs []Glyph) Line {
 // finishBlocks decides directions, puts lines into logical order and builds
 // the public blocks.
 func finishBlocks(vbs []visBlock, gs []Glyph, pageRTL bool, o *Options) []Block {
-	var out []Block
+	out := make([]Block, 0, len(vbs))
 	for bi := range vbs {
 		vb := &vbs[bi]
 		dirs := blockDirections(vb, pageRTL)
-		blk := Block{Table: vb.table, Bounds: emptyRect}
+		blk := Block{Table: vb.table, Bounds: emptyRect, Lines: make([]Line, 0, len(vb.lines))}
 		for li := range vb.lines {
 			ln := orderLine(&vb.lines[li], dirs[li], o.RemoveBidiControls, gs)
 			if len(ln.Words) == 0 {

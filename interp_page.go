@@ -160,6 +160,7 @@ func (p *Page) InterpretContext(ctx context.Context, dev device.Device, opts ...
 	}
 	cfg := newInterpConfig(opts)
 	in := newInterp(p.doc, ctx, dev, cfg)
+	defer in.releaseGlyphBuffer()
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("%w: interpreter fault: %v", ErrFormat, r)

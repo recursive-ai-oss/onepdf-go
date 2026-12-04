@@ -106,3 +106,16 @@ func benchDoc(b testing.TB) *Document {
 	}
 	return d
 }
+
+// TestEditRemoveCatalogThroughChain: /Root names an object that is itself a reference to the
+// dictionary; removing the dictionary's object must be refused, or the saved file has no catalog.
+func TestEditRemoveCatalogThroughChain(t *testing.T) {
+	data := []byte("0000000001 0 obj 2 0 R 2 0 obj %0trailer\n<</Root 1 0 R")
+	d, err := OpenBytes(data, WithEditing())
+	if err != nil {
+		t.Skip("file does not open")
+	}
+	if err := d.RemoveObject(d.Catalog().Ref().Number); err == nil {
+		t.Fatal("removed the catalog object")
+	}
+}

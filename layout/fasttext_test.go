@@ -5,8 +5,6 @@ import (
 	"math"
 	"math/rand"
 	"recursiveai.org/go/onepdf"
-	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -55,7 +53,7 @@ func TestSimpleTextMatchesPipeline(t *testing.T) {
 		}
 		want, wrec := run(true)
 		got, grec := run(false)
-		if got.Node != nil && got.Node.Paint != nil && strings.Contains(runtime.FuncForPC(reflect.ValueOf(got.Node.Paint).Pointer()).Name(), "simpleLine") {
+		if got.Node != nil && got.Node.simple != nil {
 			taken++
 		}
 		same := func(a, b float64) bool { return math.Abs(a-b) <= 1e-9*(1+math.Abs(a)) }

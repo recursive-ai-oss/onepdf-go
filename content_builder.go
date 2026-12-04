@@ -92,6 +92,9 @@ type textState struct {
 	fill, stroke knownColour
 	// width and cap are the line width and cap last set.
 	width, cap knownNumber
+	// solid is set when the last dash pattern written was the empty one and an ExtGState
+	// has not been used since, so setting it again writes nothing.
+	solid bool
 }
 
 // knownNumber is a graphics-state number the stream has set and not replaced since.
@@ -381,7 +384,7 @@ func (b *ContentBuilder) SetMiterLimit(limit float64) {
 // phase units in. No lengths gives a solid line. Lengths cannot be negative
 // and cannot all be zero.
 func (b *ContentBuilder) SetDash(lengths []float64, phase float64) {
-	if !b.okNums(append(append([]float64(nil), lengths...), phase)...) {
+	if !b.okNums(lengths...) || !b.okNums(phase) {
 		return
 	}
 	var sum float64
@@ -395,6 +398,14 @@ func (b *ContentBuilder) SetDash(lengths []float64, phase float64) {
 	if len(lengths) > 0 && sum == 0 {
 		b.fail(argErr("a dash pattern cannot be all zeros"))
 		return
+	}
+	if len(lengths) == 0 && phase == 0 {
+		if b.ts.solid {
+			return
+		}
+		b.ts.solid = true
+	} else {
+		b.ts.solid = false
 	}
 	b.w.raw("[")
 	for i, l := range lengths {
@@ -653,6 +664,7 @@ func (b *ContentBuilder) useGState(key string, d *Dict) {
 	name := b.resource("ExtGState", d, key)
 	b.w.name(name)
 	b.w.op("gs")
+	b.ts.solid = false
 }
 
 // ---- marked content -----------------------------------------------------------------------------------

@@ -1,8 +1,10 @@
 package onepdf
 
 import (
+	"runtime"
 	"sort"
 	"strconv"
+	"sync"
 
 	"recursiveai.org/go/onepdf/internal/writer"
 )
@@ -381,6 +383,7 @@ func spans(d *Dict, col, row int) {
 type StructNode struct {
 	w      *DocumentWriter
 	ref    Ref
+	refObj Object // ref as an Object, converted once: the parent's children and the parent tree hold it
 	typ    string
 	parent *StructNode
 	opts   *StructureOptions // nil when every option is empty, which is most elements
@@ -406,8 +409,9 @@ type structState struct {
 	stack     []*StructNode
 	top       []Object
 	openCount int
-	enc       objEncoder
+	queue     structQueue
 	slab      []StructNode // the chunk the next elements are carved from
+	kidSlab   []Object     // the chunk the next child lists are carved from
 }
 
 func (w *DocumentWriter) structStart() error {
@@ -472,12 +476,12 @@ func (w *DocumentWriter) beginStruct(parent *StructNode, typ string, o Structure
 		return nil, err
 	}
 	// Elements are carved from chunks: a document has tens of thousands, and one allocation
-	// serves a few hundred of them. A chunk lives while any element of it does.
+	// serves a hundred or so of them. A chunk lives while any element of it does.
 	st := &w.structW
 	if len(st.slab) == cap(st.slab) {
-		st.slab = make([]StructNode, 0, 256)
+		st.slab = make([]StructNode, 0, 128)
 	}
-	st.slab = append(st.slab, StructNode{w: w, ref: ref, typ: typ, parent: parent})
+	st.slab = append(st.slab, StructNode{w: w, ref: ref, refObj: ref, typ: typ, parent: parent})
 	e := &st.slab[len(st.slab)-1]
 	if o != (StructureOptions{}) {
 		kept := o // a copy: taking o's address would put every call's argument on the heap
@@ -485,7 +489,19 @@ func (w *DocumentWriter) beginStruct(parent *StructNode, typ string, o Structure
 	}
 	e.kids = e.kidBuf[:0]
 	if parent != nil {
-		parent.kids = append(parent.kids, ref)
+		if len(parent.kids) == 1 && cap(parent.kids) == 1 {
+			// Leaving the inline slot: a second child usually means a row of cells. Room for
+			// four comes from a chunk, in place of one allocation at two and another at four.
+			if len(st.kidSlab)+4 > cap(st.kidSlab) {
+				st.kidSlab = make([]Object, 0, 1024)
+			}
+			n := len(st.kidSlab)
+			st.kidSlab = st.kidSlab[:n+4]
+			k := st.kidSlab[n : n+1 : n+4]
+			k[0] = parent.kids[0]
+			parent.kids = k
+		}
+		parent.kids = append(parent.kids, e.refObj)
 	} else {
 		w.structW.top = append(w.structW.top, ref)
 	}
@@ -571,30 +587,116 @@ func (w *DocumentWriter) writeStruct(e *StructNode) error {
 	if e.opts != nil && e.opts.Attributes != nil {
 		return w.writeObjectNow(e.ref, w.structDict(e))
 	}
-	// The common element has no attribute dictionary: its bytes are built
-	// straight into a reused buffer, the same bytes structDict would encode to.
 	if w.err != nil {
 		return w.err
 	}
 	if !w.header {
 		w.writeNow(nil)
 	}
-	enc := &w.structW.enc
-	enc.maxDepth = 64
-	enc.buf = w.appendStructObject(enc.buf[:0], e)
-	w.offs[e.ref.Number-1] = w.n
-	w.rawNow(enc.buf)
+	// The common element has no attribute dictionary. It is queued, encoded in batches beside
+	// the caller and written at the next write of anything else, in the order the elements
+	// ended, so the file is the same as if each had been written when it ended.
+	sq := &w.structW.queue
+	sq.items = append(sq.items, e)
+	if len(sq.items) >= structBatchSize && runtime.GOMAXPROCS(0) > 1 {
+		sq.dispatch(w.structW.root)
+		if len(sq.batches) >= structMaxBatches {
+			w.flushStruct()
+		}
+	}
 	return w.err
+}
+
+// structBatchSize is how many ended elements go to one encoding goroutine.
+const structBatchSize = 256
+
+// structMaxBatches bounds the encoded elements waiting for the output.
+const structMaxBatches = 64
+
+// structBatch is a run of ended elements being encoded to bytes.
+type structBatch struct {
+	elems []*StructNode
+	done  chan struct{}
+	buf   []byte
+	start []int // where each element's object begins in buf
+}
+
+// structQueue holds the ended elements that are not written yet: batches handed to
+// encoders, in order, then the items after them.
+type structQueue struct {
+	batches []*structBatch
+	items   []*StructNode
+}
+
+var structBufPool sync.Pool
+
+func (b *structBatch) encode(root Ref) {
+	var buf []byte
+	if v, ok := structBufPool.Get().(*[]byte); ok {
+		buf = (*v)[:0]
+	}
+	enc := objEncoder{maxDepth: 64}
+	b.start = make([]int, len(b.elems))
+	for i, e := range b.elems {
+		b.start[i] = len(buf)
+		buf = appendStructObject(buf, &enc, root, e)
+	}
+	b.buf = buf
+}
+
+// dispatch hands the queued items to a goroutine that encodes them.
+func (q *structQueue) dispatch(root Ref) {
+	b := &structBatch{elems: q.items, done: make(chan struct{})}
+	q.items = make([]*StructNode, 0, structBatchSize)
+	q.batches = append(q.batches, b)
+	go func() {
+		b.encode(root)
+		close(b.done)
+	}()
+}
+
+// flushStruct writes every queued element to the output, in order. Every write of
+// something else comes through here first, because the offsets of the elements and of what
+// follows them depend on it.
+func (w *DocumentWriter) flushStruct() {
+	sq := &w.structW.queue
+	if len(sq.batches) == 0 && len(sq.items) == 0 {
+		return
+	}
+	for _, b := range sq.batches {
+		<-b.done
+		w.writeStructBatch(b)
+	}
+	clear(sq.batches)
+	sq.batches = sq.batches[:0]
+	if len(sq.items) > 0 {
+		b := &structBatch{elems: sq.items}
+		b.encode(w.structW.root)
+		w.writeStructBatch(b)
+		clear(sq.items)
+		sq.items = sq.items[:0]
+	}
+}
+
+func (w *DocumentWriter) writeStructBatch(b *structBatch) {
+	base := w.n
+	for i, e := range b.elems {
+		w.offs[e.ref.Number-1] = base + int64(b.start[i])
+	}
+	w.rawOut(b.buf)
+	buf := b.buf[:0]
+	structBufPool.Put(&buf)
+	b.buf, b.elems = nil, nil
 }
 
 // appendStructObject appends the whole indirect object of an element that has
 // no attribute dictionary.
-func (w *DocumentWriter) appendStructObject(b []byte, e *StructNode) []byte {
+func appendStructObject(b []byte, enc *objEncoder, root Ref, e *StructNode) []byte {
 	b = strconv.AppendInt(b, int64(e.ref.Number), 10)
 	b = append(b, " 0 obj\n<</Type /StructElem/S "...)
 	b = writer.AppendName(b, e.typ)
 	b = append(b, "/P "...)
-	parent := w.structW.root
+	parent := root
 	if e.parent != nil {
 		parent = e.parent.ref
 	}
@@ -619,7 +721,6 @@ func (w *DocumentWriter) appendStructObject(b []byte, e *StructNode) []byte {
 	str("Lang", o.Lang)
 	str("E", o.Expansion)
 	if len(e.kids) > 0 {
-		enc := &w.structW.enc
 		b = append(b, "/K "...)
 		if len(e.kids) == 1 {
 			enc.buf = b
@@ -734,7 +835,7 @@ func (p *StreamPage) BeginTaggedContent(e *StructNode, tag string) (int, error) 
 	}
 	arr := p.spArr
 	mcid := arr.Len()
-	arr.push(e.ref)
+	arr.push(e.refObj)
 	p.hasPg = true
 	if e.pg.IsZero() {
 		e.pg = p.ref

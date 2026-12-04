@@ -460,11 +460,11 @@ func (w *DocumentWriter) commitPage(p *StreamPage) error {
 		ch := make(chan []byte, 1)
 		if runtime.GOMAXPROCS(0) > 1 {
 			go func() {
-				ch <- deflate.Zlib(content)
+				ch <- deflate.ZlibFast(content)
 				putPageBuf(content)
 			}()
 		} else {
-			ch <- deflate.Zlib(content)
+			ch <- deflate.ZlibFast(content)
 			putPageBuf(content)
 		}
 		w.pending = append(w.pending, &pendingPage{cref: cref, dict: cdict, data: ch, page: p.ref, pageDc: pd})

@@ -188,6 +188,7 @@ func (w *DocumentWriter) write(p []byte) {
 }
 
 func (w *DocumentWriter) writeNow(p []byte) {
+	w.flushStruct()
 	if w.err != nil {
 		return
 	}
@@ -207,6 +208,12 @@ func (w *DocumentWriter) raw(p []byte) {
 // rawNow writes to the output with no regard to pages still being compressed; drain
 // is the one caller that must not wait for them.
 func (w *DocumentWriter) rawNow(p []byte) {
+	w.flushStruct()
+	w.rawOut(p)
+}
+
+// rawOut is rawNow for the caller that has flushed the queued elements already.
+func (w *DocumentWriter) rawOut(p []byte) {
 	if w.err != nil || len(p) == 0 {
 		return
 	}
@@ -228,6 +235,7 @@ func (w *DocumentWriter) writeObject(ref Ref, o Object) error {
 }
 
 func (w *DocumentWriter) writeObjectNow(ref Ref, o Object) error {
+	w.flushStruct()
 	if w.err != nil {
 		return w.err
 	}
@@ -667,16 +675,7 @@ func (w *DocumentWriter) writeXRef() error {
 		size = w.next
 		start := w.n
 		w.offs[xr.Number-1] = start
-		entries := make([]writer.StreamEntry, 0, size)
-		entries = append(entries, writer.StreamEntry{Number: 0, Type: 0, A: 0, B: 65535})
-		for num := 1; num < size; num++ {
-			if off := w.offs[num-1]; off > 0 {
-				entries = append(entries, writer.StreamEntry{Number: num, Type: 1, A: off})
-			} else {
-				entries = append(entries, writer.StreamEntry{Number: num, Type: 0, A: 0, B: 0})
-			}
-		}
-		data, wd, idx := writer.StreamRows(entries)
+		data, wd, idx := writer.StreamRowsOffsets(w.offs[:size-1])
 		d := NewDict()
 		d.set("Type", Name("XRef"))
 		d.set("Size", Int(size))
@@ -695,7 +694,7 @@ func (w *DocumentWriter) writeXRef() error {
 		pr.set("Predictor", Int(12))
 		pr.set("Columns", Int(wd[0]+wd[1]+wd[2]))
 		d.set("DecodeParms", pr)
-		st := &Stream{dict: d, data: deflate.ZlibChunked(data, 64<<10)}
+		st := &Stream{dict: d, data: deflate.ZlibLiterals(data, 16<<10)}
 		if err := w.writeObject(xr, st); err != nil {
 			return err
 		}
@@ -765,6 +764,7 @@ const maxPendingPages = 16
 
 // drain writes every pending page to the output, waiting for its compression.
 func (w *DocumentWriter) drain() {
+	w.flushStruct()
 	for len(w.pending) > 0 {
 		w.drainOne()
 	}
@@ -773,6 +773,7 @@ func (w *DocumentWriter) drain() {
 
 // drainOne writes the oldest pending page.
 func (w *DocumentWriter) drainOne() {
+	w.flushStruct()
 	p := w.pending[0]
 	w.pending = w.pending[1:]
 	data := <-p.data

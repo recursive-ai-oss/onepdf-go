@@ -71,6 +71,9 @@ func (t *TextBlock) shaped(ctx *Context) (*Shaped, bool) {
 
 // MinMax implements [MinMaxer].
 func (t *TextBlock) MinMax(ctx *Context) (float64, float64) {
+	if mn, mx, ok := t.simpleMinMax(ctx); ok {
+		return mn, mx
+	}
 	sp, ok := t.shaped(ctx)
 	if !ok {
 		return 0, 0

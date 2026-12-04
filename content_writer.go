@@ -107,7 +107,8 @@ func (w *contentWriter) raw(s string) { w.buf = append(w.buf, s...) }
 // finite reports whether every value is a finite number.
 func contentFinite(v ...float64) bool {
 	for _, x := range v {
-		if math.IsNaN(x) || math.IsInf(x, 0) {
+		// x-x is zero for every finite x and NaN for NaN and both infinities.
+		if x-x != 0 {
 			return false
 		}
 	}

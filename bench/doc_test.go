@@ -230,8 +230,8 @@ func BenchmarkSign(b *testing.B) {
 		must(b, p.onepdfSign(data, &buf))
 		d, err := onepdf.OpenBytes(buf.Bytes())
 		must(b, err)
-		rep := sign.Verify(d, sign.WithTrustAnchors(p.cert))
-		if !rep.AllValid() || d.NumPages() != 300 {
+		rep := verifySigned(d, p.cert)
+		if !rep.AllValid() || d.PageCount() != 300 {
 			b.Fatalf("signed output does not verify: %s", rep.Summary())
 		}
 		b.ReportAllocs()
@@ -249,7 +249,7 @@ func BenchmarkSign(b *testing.B) {
 		// The signature of the competitor must be one onepdf accepts.
 		d, err := onepdf.OpenBytes(buf.Bytes())
 		must(b, err)
-		if rep := sign.Verify(d, sign.WithTrustAnchors(p.cert)); !rep.HasSignatures() || d.NumPages() != 300 {
+		if rep := verifySigned(d, p.cert); !rep.HasSignatures() || d.PageCount() != 300 {
 			b.Fatalf("pdfsign output has no signature onepdf can read: %s", rep.Summary())
 		}
 		b.ReportAllocs()
@@ -271,7 +271,7 @@ func BenchmarkVerify(b *testing.B) {
 	b.Run("text300/onepdf", func(b *testing.B) {
 		d, err := onepdf.OpenBytes(signed.Bytes())
 		must(b, err)
-		if rep := sign.Verify(d, sign.WithTrustAnchors(p.cert)); !rep.AllValid() {
+		if rep := verifySigned(d, p.cert); !rep.AllValid() {
 			b.Fatalf("not valid: %s", rep.Summary())
 		}
 		b.ReportAllocs()
@@ -280,7 +280,7 @@ func BenchmarkVerify(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			if !sign.Verify(d, sign.WithTrustAnchors(p.cert)).AllValid() {
+			if !verifySigned(d, p.cert).AllValid() {
 				b.Fatal("not valid")
 			}
 		}
@@ -325,7 +325,7 @@ func BenchmarkConvertPDFA(b *testing.B) {
 	data := input(b, "small.pdf")
 	b.Run("small/onepdf", func(b *testing.B) {
 		conv := func(w io.Writer) error {
-			_, err := onepdf.ConvertPDFA(w, data, onepdf.ConvertDocumentID(fixedID), onepdf.ConvertFontProvider(fonts.Provider()))
+			_, err := onepdf.ConvertPDFA(w, data, onepdf.WithConvertDocumentID(fixedID), onepdf.WithConvertFontProvider(fonts.Provider()))
 			return err
 		}
 		var buf bytes.Buffer
@@ -344,4 +344,13 @@ func BenchmarkConvertPDFA(b *testing.B) {
 	b.Run("small/none", func(b *testing.B) {
 		na(b, "no pure-Go library converts to PDF/A; the floor is the C# library")
 	})
+}
+
+// verifySigned verifies d against one trusted root; an error is a failed run.
+func verifySigned(d *onepdf.Document, root *x509.Certificate) *sign.Report {
+	rep, err := sign.Verify(d, sign.WithTrustAnchors(root))
+	if err != nil {
+		panic(err)
+	}
+	return rep
 }

@@ -35,7 +35,7 @@ func BenchmarkOpen(b *testing.B) {
 			for b.Loop() {
 				d, err := onepdf.OpenBytes(data)
 				must(b, err)
-				if n := d.NumPages(); n != c.pages {
+				if n := d.PageCount(); n != c.pages {
 					b.Fatalf("%d pages, want %d", n, c.pages)
 				}
 			}

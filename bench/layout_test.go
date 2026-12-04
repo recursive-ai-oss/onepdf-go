@@ -17,11 +17,14 @@ import (
 	"github.com/johnfercher/maroto/v2/pkg/config"
 	"github.com/johnfercher/maroto/v2/pkg/consts/align"
 	"github.com/johnfercher/maroto/v2/pkg/consts/border"
+	"github.com/johnfercher/maroto/v2/pkg/consts/fontstyle"
 	"github.com/johnfercher/maroto/v2/pkg/consts/pagesize"
+	"github.com/johnfercher/maroto/v2/pkg/core/entity"
 	"github.com/johnfercher/maroto/v2/pkg/props"
 	"github.com/signintech/gopdf"
 
 	"recursiveai.org/go/onepdf"
+	"recursiveai.org/go/onepdf/device"
 	"recursiveai.org/go/onepdf/layout"
 )
 
@@ -98,8 +101,23 @@ func layoutDocs() []layoutDoc {
 	}
 }
 
+// fontPath is the one font every layout row embeds: Liberation Sans Regular,
+// the face onepdf's layout uses by default (SIL OFL 1.1, from the fonts module).
 func fontPath() string {
-	return envOr("BENCH_FONT", "../layout/testdata/fonts/kit-serif.ttf")
+	return envOr("BENCH_FONT", "../fonts/data/LiberationSans-Regular.ttf")
+}
+
+var (
+	fontOnce sync.Once
+	fontData []byte
+	fontErr  error
+)
+
+// fontBytes reads the font once per process; every engine then parses, subsets
+// and embeds it on each render, which is the work being timed.
+func fontBytes() ([]byte, error) {
+	fontOnce.Do(func() { fontData, fontErr = os.ReadFile(fontPath()) })
+	return fontData, fontErr
 }
 
 // ---- onepdf: the layout engine drawing into the streaming writer ----
@@ -176,7 +194,7 @@ func (c *opCanvas) FillRect(r layout.Rect, col layout.Color) {
 	pg := c.t.page
 	pg.SetFillRGB(float64(col.R)/255, float64(col.G)/255, float64(col.B)/255)
 	pg.Rectangle(r.X, pg.Height()-r.Y-r.H, r.W, r.H)
-	pg.Fill()
+	pg.Fill(device.NonZero)
 }
 
 func (c *opCanvas) Line(x0, y0, x1, y1, width float64, col layout.Color, _ layout.LineStyle) {
@@ -221,18 +239,18 @@ func opElement(bs []block) layout.Element {
 }
 
 func renderOnepdf(d layoutDoc, w io.Writer) (int, error) {
-	data, err := os.ReadFile(fontPath())
+	data, err := fontBytes()
 	if err != nil {
 		return 0, err
 	}
 	fonts := layout.NewFonts()
-	if _, err := fonts.Add(data, layout.FontSpec{Family: "Serif"}); err != nil {
+	if _, err := fonts.Add(data, layout.FontSpec{Family: "Sans"}); err != nil {
 		return 0, err
 	}
-	fonts.Default = "Serif"
+	fonts.Default = "Sans"
 	doc := &layout.Document{Fonts: fonts, DefaultStyle: layout.TextStyle{Size: 10, LineHeight: 1.2},
 		Sections: []*layout.Section{{Size: layout.Size{W: d.w, H: d.h}, Margin: layout.All(d.margin), Content: opElement(d.blocks)}}}
-	pw := onepdf.NewDocumentWriter(w, onepdf.WithWriterDocumentID(fixedID))
+	pw := onepdf.NewDocumentWriter(w, onepdf.WithDocumentID(fixedID))
 	t := &opTarget{w: pw, fonts: map[*layout.FontFace]onepdf.CreatedFont{}}
 	if _, err := doc.Render(t); err != nil {
 		return 0, err
@@ -249,16 +267,21 @@ func renderFpdf(d layoutDoc, w io.Writer) (int, error) {
 	p := fpdf.NewCustom(&fpdf.InitType{UnitStr: "pt", Size: fpdf.SizeType{Wd: d.w, Ht: d.h}})
 	p.SetMargins(d.margin, d.margin, d.margin)
 	p.SetAutoPageBreak(true, d.margin)
+	data, err := fontBytes()
+	if err != nil {
+		return 0, err
+	}
+	p.AddUTF8FontFromBytes("lib", "", data)
 	p.AddPage()
-	p.SetFont("Helvetica", "", 10)
+	p.SetFont("lib", "", 10)
 	cw := d.w - 2*d.margin
 	widths := []float64{50, (cw - 110) / 2, (cw - 110) / 2, 60}
 	for _, b := range d.blocks {
 		switch b.kind {
 		case 0:
-			p.SetFont("Helvetica", "B", 14)
+			p.SetFont("lib", "", 14)
 			p.CellFormat(0, 18, b.text, "", 1, "L", false, 0, "")
-			p.SetFont("Helvetica", "", 10)
+			p.SetFont("lib", "", 10)
 		case 1:
 			p.MultiCell(0, 12, b.text, "", "J", false)
 			p.Ln(4)
@@ -287,7 +310,11 @@ func renderFpdf(d layoutDoc, w io.Writer) (int, error) {
 func renderGopdf(d layoutDoc, w io.Writer) (int, error) {
 	var p gopdf.GoPdf
 	p.Start(gopdf.Config{Unit: gopdf.UnitPT, PageSize: gopdf.Rect{W: d.w, H: d.h}})
-	if err := p.AddTTFFont("serif", fontPath()); err != nil {
+	data, err := fontBytes()
+	if err != nil {
+		return 0, err
+	}
+	if err := p.AddTTFFontData("serif", data); err != nil {
 		return 0, err
 	}
 	if err := p.SetFont("serif", "", 10); err != nil {
@@ -346,11 +373,19 @@ func renderGopdf(d layoutDoc, w io.Writer) (int, error) {
 			p.SetXY(d.margin, p.GetY()+4)
 		}
 	}
-	_, err := p.WriteTo(w)
+	_, err = p.WriteTo(w)
 	return pages, err
 }
 
 // ---- maroto ----
+
+// marotoFont is maroto's documented entity.CustomFont for the shared font.
+type marotoFont struct{ data []byte }
+
+func (marotoFont) GetFamily() string        { return "lib" }
+func (marotoFont) GetStyle() fontstyle.Type { return fontstyle.Normal }
+func (marotoFont) GetFile() string          { return "" }
+func (f marotoFont) GetBytes() []byte       { return f.data }
 
 func pageSizeFor(d layoutDoc) pagesize.Type {
 	if d.w < 500 {
@@ -360,17 +395,23 @@ func pageSizeFor(d layoutDoc) pagesize.Type {
 }
 
 func renderMaroto(d layoutDoc, w io.Writer) (int, error) {
+	data, err := fontBytes()
+	if err != nil {
+		return 0, err
+	}
+	custom := []entity.CustomFont{marotoFont{data}}
 	mm := d.margin * 25.4 / 72
 	cfg := config.NewBuilder().
+		WithCustomFonts(custom).
 		WithPageSize(pageSizeFor(d)).
 		WithLeftMargin(mm).WithRightMargin(mm).WithTopMargin(mm).WithBottomMargin(mm).
-		WithDefaultFont(&props.Font{Size: 10}).
+		WithDefaultFont(&props.Font{Family: "lib", Size: 10}).
 		Build()
 	m := maroto.New(cfg)
 	for _, b := range d.blocks {
 		switch b.kind {
 		case 0:
-			m.AddRows(row.New(7).Add(col.New(12).Add(text.New(b.text, props.Text{Size: 14, Style: "b"}))))
+			m.AddRows(row.New(7).Add(col.New(12).Add(text.New(b.text, props.Text{Size: 14}))))
 		case 1:
 			m.AddAutoRow(col.New(12).Add(text.New(b.text, props.Text{Align: align.Justify})))
 		case 2:
@@ -406,7 +447,7 @@ func checkLayoutOutput(out []byte, d layoutDoc, refPages int) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	n := doc.NumPages()
+	n := doc.PageCount()
 	pg, err := doc.Page(n - 1)
 	if err != nil {
 		return n, err

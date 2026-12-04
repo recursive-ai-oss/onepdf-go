@@ -34,7 +34,7 @@ Numbers from a run on a shared machine are indicative. Publishable rows need an 
 | `part000.pdf` … `part099.pdf` | 100 three-page documents to merge |
 | `signed.pdf`, `signer.der` | `text300.pdf` signed under a throwaway root, and that root, for the C# verify row |
 
-The layout rows build the same documents (an invoice, a 50-page report, a 10,000-row table, a 500-page book, and 32 invoices at once) with onepdf's layout engine drawing into its streaming writer, and with fpdf, gopdf and maroto. Fonts differ by what each library does: onepdf and gopdf embed the same TrueType font, fpdf and maroto use their built-in Helvetica. The onepdf row shapes text and embeds a font subset; the others do not shape.
+The layout rows build the same documents (an invoice, a 50-page report, a 10,000-row table, a 500-page book, and 32 invoices at once) with onepdf's layout engine drawing into its streaming writer, and with fpdf, gopdf and maroto. Every engine embeds the same font, Liberation Sans Regular (SIL OFL 1.1, `../fonts/data/LiberationSans-Regular.ttf`, the face onepdf's layout uses by default), and uses regular weight throughout, headings included, so no engine needs a second face. The font file is read once per process; each render then parses and embeds it, which is part of the timed work. Each engine goes through its own TrueType route: onepdf's font registry, fpdf's UTF-8 route (`AddUTF8FontFromBytes`), gopdf's `AddTTFFontData` and maroto's custom-font route (`WithCustomFonts` with an `entity.CustomFont` of the same bytes). `BENCH_FONT` points all four at another file. The onepdf row shapes text and embeds a font subset; the others do not shape.
 
 ## What a row checks before it is timed
 

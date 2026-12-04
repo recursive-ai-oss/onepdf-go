@@ -22,7 +22,7 @@ func pagesOf(out []byte) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	return d.NumPages(), nil
+	return d.PageCount(), nil
 }
 
 func checkPages(b *testing.B, out []byte, want int) {
@@ -91,8 +91,8 @@ func BenchmarkSaveIncremental(b *testing.B) {
 		}
 		d, err := onepdf.OpenBytes(buf.Bytes())
 		must(b, err)
-		if d.RevisionCount() != 2 || d.NumPages() != 300 {
-			b.Fatalf("revisions %d pages %d", d.RevisionCount(), d.NumPages())
+		if len(d.Revisions()) != 2 || d.PageCount() != 300 {
+			b.Fatalf("revisions %d pages %d", len(d.Revisions()), d.PageCount())
 		}
 		b.ReportAllocs()
 		for b.Loop() {
@@ -120,8 +120,8 @@ func BenchmarkEncrypt(b *testing.B) {
 		must(b, save(&buf))
 		d, err := onepdf.OpenBytes(buf.Bytes(), onepdf.WithPassword("user"))
 		must(b, err)
-		if !d.Encrypted() || d.NumPages() != 300 {
-			b.Fatalf("encrypted %v pages %d", d.Encrypted(), d.NumPages())
+		if !d.Encrypted() || d.PageCount() != 300 {
+			b.Fatalf("encrypted %v pages %d", d.Encrypted(), d.PageCount())
 		}
 		b.ReportAllocs()
 		for b.Loop() {
@@ -139,7 +139,7 @@ func BenchmarkEncrypt(b *testing.B) {
 			na(b, "pdfcpu encrypt fails: "+err.Error())
 		}
 		d, err := onepdf.OpenBytes(buf.Bytes(), onepdf.WithPassword("user"))
-		if err != nil || !d.Encrypted() || d.NumPages() != 300 {
+		if err != nil || !d.Encrypted() || d.PageCount() != 300 {
 			b.Fatalf("pdfcpu output does not read back encrypted: %v", err)
 		}
 		b.ReportAllocs()
@@ -270,7 +270,7 @@ func BenchmarkRotate(b *testing.B) {
 			if err != nil {
 				return err
 			}
-			for i := 0; i < d.NumPages(); i++ {
+			for i := 0; i < d.PageCount(); i++ {
 				if err := d.RotatePage(i, 90); err != nil {
 					return err
 				}
@@ -282,8 +282,8 @@ func BenchmarkRotate(b *testing.B) {
 		d, err := onepdf.OpenBytes(buf.Bytes())
 		must(b, err)
 		p, _ := d.Page(299)
-		if d.NumPages() != 300 || p.Rotate() != 90 {
-			b.Fatalf("pages %d rotate %d", d.NumPages(), p.Rotate())
+		if d.PageCount() != 300 || p.Rotate() != 90 {
+			b.Fatalf("pages %d rotate %d", d.PageCount(), p.Rotate())
 		}
 		b.ReportAllocs()
 		for b.Loop() {
@@ -301,8 +301,8 @@ func BenchmarkRotate(b *testing.B) {
 		d, err := onepdf.OpenBytes(buf.Bytes())
 		must(b, err)
 		p, _ := d.Page(299)
-		if d.NumPages() != 300 || p.Rotate() != 90 {
-			b.Fatalf("pdfcpu output: pages %d rotate %d", d.NumPages(), p.Rotate())
+		if d.PageCount() != 300 || p.Rotate() != 90 {
+			b.Fatalf("pdfcpu output: pages %d rotate %d", d.PageCount(), p.Rotate())
 		}
 		b.ReportAllocs()
 		for b.Loop() {

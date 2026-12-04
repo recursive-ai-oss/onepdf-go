@@ -127,8 +127,8 @@ func signed(doc []byte) ([]byte, []byte) {
 	if err != nil {
 		panic(err)
 	}
-	if rep := sign.Verify(d2, sign.WithTrustAnchors(root)); !rep.AllValid() {
-		panic("generated signature does not verify: " + rep.Summary())
+	if rep, err := sign.Verify(d2, sign.WithTrustAnchors(root)); err != nil || !rep.AllValid() {
+		panic(fmt.Sprint("generated signature does not verify: ", err))
 	}
 	return out.Bytes(), rootDER
 }

@@ -32,7 +32,7 @@ require (
 	golang.org/x/crypto v0.58.0 // indirect
 	golang.org/x/image v0.47.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
-	recursiveai.org/go/onefont v1.1.1 // indirect
+	recursiveai.org/go/onefont v1.2.0 // indirect
 )
 
 replace recursiveai.org/go/onepdf => ../

@@ -14,6 +14,7 @@
 !/layout/
 !/go.sum
 !/sign/
+!/text/
 !/tools/
 !/THIRD-PARTY-NOTICES.md
 !/.github/

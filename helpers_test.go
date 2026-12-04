@@ -3,6 +3,7 @@ package onepdf
 import (
 	"bytes"
 	"compress/zlib"
+	"context"
 	"fmt"
 	"strings"
 )
@@ -132,3 +133,7 @@ func objStmPDF(members []string, nums []int, compress bool) []byte {
 	fmt.Fprintf(&b.buf, "startxref\n%d\n%%%%EOF\n", off5)
 	return b.bytes()
 }
+
+// rootText extracts a page's text through the shared engine, glyphs kept and
+// no structure tree, for tests of code that works on extracted text.
+func rootText(p *Page) (*pageTextData, error) { return extractPageText(context.Background(), p) }

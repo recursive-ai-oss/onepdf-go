@@ -199,7 +199,7 @@ const (
 // value names nothing.
 type TagContent struct {
 	kind                      tagKind
-	pt                        *PageText
+	pt                        *pageTextData
 	page                      int
 	block, line, first, count int
 	cell                      int
@@ -214,7 +214,7 @@ func tagBad(format string, a ...any) TagContent {
 
 // TagBlock names every glyph of block b of an extraction. The extraction must have kept
 // its glyphs (WithRetainGlyphs, the default) and come from the document being tagged.
-func TagBlock(pt *PageText, b int) TagContent {
+func TagBlock(pt *pageTextData, b int) TagContent {
 	if pt == nil || b < 0 || b >= len(pt.Blocks) {
 		return tagBad("the block does not exist")
 	}
@@ -222,7 +222,7 @@ func TagBlock(pt *PageText, b int) TagContent {
 }
 
 // TagBlockOf is TagBlock for a block taken from pt.Blocks.
-func TagBlockOf(pt *PageText, b *TextBlock) TagContent {
+func TagBlockOf(pt *pageTextData, b *textBlock) TagContent {
 	if pt != nil {
 		for i := range pt.Blocks {
 			if &pt.Blocks[i] == b {
@@ -235,7 +235,7 @@ func TagBlockOf(pt *PageText, b *TextBlock) TagContent {
 
 // TagLines names a run of lines of a block, for example one list item of a block that
 // holds a whole list.
-func TagLines(pt *PageText, block, first, count int) TagContent {
+func TagLines(pt *pageTextData, block, first, count int) TagContent {
 	if pt == nil || block < 0 || block >= len(pt.Blocks) || first < 0 || count < 0 || first+count > len(pt.Blocks[block].Lines) {
 		return tagBad("the lines do not exist")
 	}
@@ -243,7 +243,7 @@ func TagLines(pt *PageText, block, first, count int) TagContent {
 }
 
 // TagWords names a run of words in one line, for example a bullet or a link's text.
-func TagWords(pt *PageText, block, line, first, count int) TagContent {
+func TagWords(pt *pageTextData, block, line, first, count int) TagContent {
 	if pt == nil || block < 0 || block >= len(pt.Blocks) || line < 0 || line >= len(pt.Blocks[block].Lines) {
 		return tagBad("the line does not exist")
 	}
@@ -254,8 +254,8 @@ func TagWords(pt *PageText, block, line, first, count int) TagContent {
 	return TagContent{kind: tagKWords, pt: pt, block: block, line: line, first: first, count: count}
 }
 
-// TagCell names the words of one table cell of a line (TextLine.CellStarts).
-func TagCell(pt *PageText, block, line, cell int) TagContent {
+// TagCell names the words of one table cell of a line (Line.CellStarts).
+func TagCell(pt *pageTextData, block, line, cell int) TagContent {
 	if pt == nil || block < 0 || block >= len(pt.Blocks) || line < 0 || line >= len(pt.Blocks[block].Lines) {
 		return tagBad("the line does not exist")
 	}
@@ -276,7 +276,7 @@ func TagGraphics(page int, area Rect) TagContent {
 }
 
 // TagGraphicsOn is TagGraphics for the page of an extraction.
-func TagGraphicsOn(pt *PageText, area Rect) TagContent {
+func TagGraphicsOn(pt *pageTextData, area Rect) TagContent {
 	if pt == nil {
 		return tagBad("no page text")
 	}

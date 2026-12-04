@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"recursiveai.org/go/onepdf"
+	"recursiveai.org/go/onepdf/text"
 )
 
 // BenchmarkTag tags a page of 60 lines, each its own block, and reports what it costs.
@@ -24,7 +25,7 @@ func BenchmarkTag(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		pages, err := doc.Text(onepdf.WithRetainGlyphs(true))
+		pages, err := text.Extract(doc, text.WithRetainGlyphs(true))
 		if err != nil {
 			b.Fatal(err)
 		}

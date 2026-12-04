@@ -5,6 +5,7 @@ import (
 	"sort"
 
 	"recursiveai.org/go/onepdf/device"
+	"recursiveai.org/go/onepdf/internal/pagetext"
 )
 
 // ApplyTags writes the plan into the document: marked content in the page streams,
@@ -163,7 +164,7 @@ func (d *Document) tagResolve(plan *TagPlan) (map[int]*tagPageClaims, []string, 
 		page := c.page
 		if c.pt != nil {
 			page = c.pt.Index
-			if c.pt.doc != d || !c.pt.retained {
+			if owner, retained, _ := pagetext.State(c.pt); owner != any(d) || !retained {
 				return tagErr(TagForeignContent, page, "the extraction is from another document or kept no glyphs")
 			}
 		}
@@ -187,12 +188,12 @@ func (d *Document) tagResolve(plan *TagPlan) (map[int]*tagPageClaims, []string, 
 			}
 			pc.annots[c.annot.Dict] = cl.owner
 		default:
-			pc.slotsN = c.pt.slots
+			_, _, pc.slotsN = pagetext.State(c.pt)
 			for _, gi := range c.glyphIndices() {
-				if gi < 0 || gi >= len(c.pt.glyphs) {
+				if gi < 0 || gi >= len(c.pt.Glyphs()) {
 					return tagErr(TagForeignContent, page, "the extraction does not match its own glyphs")
 				}
-				slot := c.pt.glyphs[gi].SourceIndex
+				slot := c.pt.Glyphs()[gi].SourceIndex
 				old, held := pc.slots[slot]
 				switch {
 				case !held:
@@ -244,7 +245,7 @@ func (d *Document) tagResolve(plan *TagPlan) (map[int]*tagPageClaims, []string, 
 func (c TagContent) glyphIndices() []int {
 	pt := c.pt
 	var out []int
-	words := func(ws []TextWord) {
+	words := func(ws []textWord) {
 		for _, w := range ws {
 			out = append(out, w.Glyphs...)
 		}
@@ -285,7 +286,7 @@ func (c TagContent) text() string {
 	if pt == nil {
 		return ""
 	}
-	var ws []TextWord
+	var ws []textWord
 	switch c.kind {
 	case tagKBlock:
 		for _, l := range pt.Blocks[c.block].Lines {

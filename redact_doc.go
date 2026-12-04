@@ -1,6 +1,7 @@
 package onepdf
 
 import (
+	"recursiveai.org/go/onepdf/internal/hook"
 	"strings"
 	"unicode"
 )
@@ -23,7 +24,7 @@ func redTermHit(s string, terms []string) bool {
 }
 
 // redactDocument does the parts of a redaction that are not about one page. It reports whether it changed anything.
-func (d *Document) redactDocument(cfg *redCfg, res *RedactResult) (bool, error) {
+func (d *Document) redactDocument(cfg *redCfg, res *hook.RedactResult) (bool, error) {
 	changed := false
 	cat := d.Catalog()
 	if cat == nil {
@@ -203,7 +204,7 @@ func (d *Document) redactMetadata(cat *Dict, terms []string) (int, error) {
 	if md := cat.Stream("Metadata"); md != nil {
 		data, err := md.Decode()
 		if err != nil {
-			return n, &RedactError{Page: -1, Reason: RedactMetadataUnreadable, Message: "the XMP metadata could not be decoded"}
+			return n, &hook.RedactError{Page: -1, Reason: hook.RedactMetadataUnreadable, Message: "the XMP metadata could not be decoded"}
 		}
 		out, k := redCleanXMP(data, terms)
 		if k > 0 {

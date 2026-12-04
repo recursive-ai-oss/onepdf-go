@@ -54,6 +54,24 @@ type spanState struct {
 	text    string
 }
 
+// Result returns what the device recorded: the glyphs in content order, the page size in
+// points, and whether the page showed more glyphs than MaxGlyphs.
+func (d *Device) Result() (glyphs []textlayout.Glyph, width, height float64, overflow bool) {
+	return d.glyphs, d.width, d.height, d.overflow
+}
+
+// UseBuffer makes the device record into buf's storage, from its start, so that
+// a caller extracting page after page does not allocate the glyphs each time.
+func (d *Device) UseBuffer(buf []textlayout.Glyph) { d.glyphs = buf[:0] }
+
+// TakeBuffer returns the storage the device recorded into (grown as needed)
+// and detaches it; the device records nothing after that.
+func (d *Device) TakeBuffer() []textlayout.Glyph {
+	buf := d.glyphs
+	d.glyphs = nil
+	return buf
+}
+
 func NewDevice() *Device {
 	return &Device{MaxGlyphs: DefaultMaxGlyphs, fontIDs: map[*device.Font]int{}, span: spanState{next: 1}}
 }

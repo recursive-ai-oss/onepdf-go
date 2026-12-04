@@ -1,62 +1,28 @@
 package onepdf
 
-import "context"
+import (
+	"context"
 
-// UntaggedGraphicsResult says what ArtifactUntaggedGraphics did.
-type UntaggedGraphicsResult struct {
-	// Wrapped counts the painting operations wrapped as artifacts.
-	Wrapped int
-	// StreamsChanged counts the page contents rewritten.
-	StreamsChanged int
-	// UntaggedTextOperators counts text-showing operators outside any marked content: whether
-	// text is decoration is the caller's decision, so they are left.
-	UntaggedTextOperators int
-	// FormsLeft counts forms drawn outside marked content that were left alone because they
-	// show text of their own, tag content of their own or cannot be read.
-	FormsLeft int
-	// Pages says it page by page, for the pages where anything was found.
-	Pages []UntaggedGraphicsPage
-	// Warnings name the pages whose content could not be decoded.
-	Warnings []string
+	"recursiveai.org/go/onepdf/internal/hook"
+)
+
+func init() {
+	hook.TagArtifactGraphics = func(ctx context.Context, doc any) (*hook.UntaggedGraphicsResult, error) {
+		d, ok := doc.(*Document)
+		if !ok || d == nil {
+			return nil, argErr("wrapping graphics needs an open document")
+		}
+		return d.artifactUntagged(ctx)
+	}
 }
 
-// UntaggedGraphicsPage is the result for one page.
-type UntaggedGraphicsPage struct {
-	PageIndex             int
-	Wrapped               int
-	UntaggedTextOperators int
-	FormsLeft             int
-}
-
-// ArtifactUntaggedGraphics wraps the graphics a tagged file paints outside any marked
-// content in /Artifact sequences, because ISO 14289-1 7.1 wants every piece of content to
-// be real content or an artifact. A path is wrapped with its construction operators (re, m,
-// l and the rest, up to f, S, B and the other painting operators); Do, sh and an inline image
-// are wrapped alone; a clipping path that is never painted is left alone. Nothing else
-// changes, so the page paints, extracts and interprets as before.
-//
-// The scan follows the rules of the PDF/UA check: a sequence with an /MCID is tagged, an
-// /Artifact sequence is an artifact, and any other sequence (a /Span) is neither, so a
-// graphic inside it is wrapped inside it. A form drawn outside marked content is wrapped
-// where it is drawn, never inside. Text is never wrapped; untagged text is counted. A form
-// that shows text outside marked content, tags content of its own or cannot be read is
-// left alone and counted in FormsLeft. Annotation appearances and content reached only
-// from patterns or from inside other forms are not edited. Running it again wraps nothing.
-//
-// The document needs WithEditing. A full save invalidates signatures; an incremental save
-// keeps the signed revision.
-func (d *Document) ArtifactUntaggedGraphics() (*UntaggedGraphicsResult, error) {
-	return d.ArtifactUntaggedGraphicsContext(context.Background())
-}
-
-// ArtifactUntaggedGraphicsContext is ArtifactUntaggedGraphics that stops when
-// ctx is done, between pages, and returns ctx's error with the result so far.
-// Pages already done keep their change; running it again does the rest.
-func (d *Document) ArtifactUntaggedGraphicsContext(ctx context.Context) (*UntaggedGraphicsResult, error) {
+// artifactUntagged wraps the graphics a tagged file paints outside any marked content in /Artifact
+// sequences (ISO 14289-1 7.1). Pages already done keep their change when ctx ends the walk.
+func (d *Document) artifactUntagged(ctx context.Context) (*hook.UntaggedGraphicsResult, error) {
 	if err := d.editCheck(d.newest); err != nil {
 		return nil, err
 	}
-	res := &UntaggedGraphicsResult{}
+	res := &hook.UntaggedGraphicsResult{}
 	for i := 0; i < d.numPages(); i++ {
 		if err := ctx.Err(); err != nil {
 			return res, err
@@ -97,8 +63,8 @@ const (
 )
 
 // artifactScan wraps the uncovered graphics of one content stream and returns the new bytes, or nil when nothing changed.
-func (d *Document) artifactScan(data []byte, res *Dict) ([]byte, UntaggedGraphicsPage) {
-	var pr UntaggedGraphicsPage
+func (d *Document) artifactScan(data []byte, res *Dict) ([]byte, hook.UntaggedGraphicsPage) {
+	var pr hook.UntaggedGraphicsPage
 	rw := newContentRewrite(data)
 	var stack []artMC
 	covered := 0

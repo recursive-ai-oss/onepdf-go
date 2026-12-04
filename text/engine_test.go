@@ -1,4 +1,4 @@
-package pagetext
+package text
 
 import (
 	"context"
@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"recursiveai.org/go/onepdf"
 	"recursiveai.org/go/onepdf/device"
+	"recursiveai.org/go/onepdf/internal/pagetext"
 	"recursiveai.org/go/onepdf/internal/textlayout"
 )
 
@@ -16,11 +18,12 @@ var errLimit = errors.New("glyph limit")
 // fakeSource shows the lines of pages[i] on page i, a running head first and
 // body text well below it.
 type fakeSource struct {
+	doc   *onepdf.Document
 	pages [][]string
 	run   func(ctx context.Context, i int, dev device.Device) error
 }
 
-func (f *fakeSource) Owner() any                { return f }
+func (f *fakeSource) Owner() *onepdf.Document   { return f.doc }
 func (f *fakeSource) NumPages() int             { return len(f.pages) }
 func (f *fakeSource) Page(i int) (any, error)   { return i, nil }
 func (f *fakeSource) GlyphLimit() int           { return 0 }
@@ -43,8 +46,6 @@ func (f *fakeSource) Run(ctx context.Context, page any, dev device.Device) error
 	return nil
 }
 
-func note(m string) string { return m }
-
 func threePages() *fakeSource {
 	return &fakeSource{pages: [][]string{
 		{"Report 1", "first page text"},
@@ -53,12 +54,12 @@ func threePages() *fakeSource {
 	}}
 }
 
-func newTestExtractor(src Source, mod func(*Config), tree map[int]*textlayout.TreeInfo) *Extractor[string] {
-	cfg := NewConfig()
+func newTestExtractor(src pageSource, mod func(*config), tree map[int]*textlayout.TreeInfo) *engine {
+	cfg := defaultConfig()
 	if mod != nil {
 		mod(&cfg)
 	}
-	return NewExtractor(src, cfg, tree, note)
+	return newEngine(src, cfg, tree)
 }
 
 func TestPageAndDocumentText(t *testing.T) {
@@ -92,7 +93,7 @@ func TestPageAndDocumentText(t *testing.T) {
 		}
 	}
 	yes := true
-	kept, err := newTestExtractor(threePages(), func(c *Config) {
+	kept, err := newTestExtractor(threePages(), func(c *config) {
 		c.Retain, c.Parallelism, c.Opts.DetectHeadersAndFooters = &yes, 1, false
 	}, nil).All(context.Background())
 	if err != nil || kept[0].Glyphs() == nil || kept[0].Blocks[0].Role != Body {
@@ -101,7 +102,7 @@ func TestPageAndDocumentText(t *testing.T) {
 	// The same result at every degree.
 	var got [2]string
 	for k, n := range []int{1, 4} {
-		pages, err := newTestExtractor(threePages(), func(c *Config) { c.Parallelism = n }, nil).All(context.Background())
+		pages, err := newTestExtractor(threePages(), func(c *config) { c.Parallelism = n }, nil).All(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -124,7 +125,7 @@ func TestDocumentTextErrors(t *testing.T) {
 	src := threePages()
 	src.run = func(ctx context.Context, i int, dev device.Device) error {
 		dev.BeginPage(&device.Page{Width: 10, Height: 10})
-		big := &device.GlyphRun{Size: 1, HScale: 1, Matrix: device.Identity, Glyphs: make([]device.Glyph, DefaultMaxGlyphs+1)}
+		big := &device.GlyphRun{Size: 1, HScale: 1, Matrix: device.Identity, Glyphs: make([]device.Glyph, pagetext.DefaultMaxGlyphs+1)}
 		for i := range big.Glyphs {
 			big.Glyphs[i] = device.Glyph{Unicode: "a", Width: 0.5}
 		}
@@ -136,7 +137,7 @@ func TestDocumentTextErrors(t *testing.T) {
 	}
 }
 
-func TestTaggedPageReadsInTreeOrder(t *testing.T) {
+func TestEngineTaggedPageReadsInTreeOrder(t *testing.T) {
 	src := &fakeSource{pages: [][]string{nil}}
 	src.run = func(ctx context.Context, i int, dev device.Device) error {
 		dev.BeginPage(&device.Page{Width: 300, Height: 400})
@@ -170,21 +171,44 @@ func TestTaggedPageReadsInTreeOrder(t *testing.T) {
 	}
 }
 
-func TestStateReportsOwnerAndSlots(t *testing.T) {
+func TestPageReportsOwnerAndSlots(t *testing.T) {
+	doc := &onepdf.Document{}
 	src := threePages()
+	src.doc = doc
 	pt, err := newTestExtractor(src, nil, nil).Page(context.Background(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	owner, retained, slots := State(pt)
-	if owner != any(src) || !retained || slots != len("Report 1")+len("first page text") {
-		t.Fatalf("%v %v %d", owner, retained, slots)
+	if pt.Document() != doc || !pt.GlyphsKept() || pt.GlyphSlots() != len("Report 1")+len("first page text") {
+		t.Fatalf("%v %v %d", pt.Document(), pt.GlyphsKept(), pt.GlyphSlots())
 	}
 }
 
-func TestPageDiagnosticsUseTheCallersType(t *testing.T) {
-	p := newPage(&textlayout.Page{Diagnostics: []string{"the tree covers too little"}}, NewConfig(), false, note)
-	if len(p.Diagnostics) != 1 || p.Diagnostics[0] != "the tree covers too little" {
+func TestPageDiagnosticsAreInfoNotes(t *testing.T) {
+	p := newPage(&textlayout.Page{Diagnostics: []string{"the tree covers too little"}}, defaultConfig(), false)
+	if len(p.Diagnostics) != 1 || p.Diagnostics[0].Message != "the tree covers too little" || p.Diagnostics[0].Severity != onepdf.DiagInfo {
 		t.Errorf("%v", p.Diagnostics)
 	}
+}
+
+// fakeRun is a string of glyphs of width 0.5 em with its origin at (x, y) in
+// user space, the way the interpreter hands them over.
+func fakeRun(font *device.Font, text string, x, y, size float64) *device.GlyphRun {
+	r := &device.GlyphRun{Font: font, Size: size, HScale: 1, Matrix: device.Matrix{A: 1, D: 1, E: x, F: y}}
+	px := 0.0
+	for _, c := range text {
+		w := 0.5
+		r.Glyphs = append(r.Glyphs, device.Glyph{Unicode: string(c), HasGID: true, X: px, Width: w})
+		px += w * size
+	}
+	r.AdvX = px
+	return r
+}
+
+// fakeState maps user space to a y-down output space of the given height,
+// as the interpreter's base matrix does.
+func fakeState(h float64) *device.State {
+	st := device.NewState()
+	st.CTM = device.Matrix{A: 1, D: -1, F: h}
+	return &st
 }

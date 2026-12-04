@@ -328,6 +328,13 @@ func buildUpdate(ctx context.Context, doc *onepdf.Document, kind sigKind, cfg *s
 	}
 
 	var buf bytes.Buffer
+	// The update is written after a copy of the whole original file; sizing the buffer once avoids
+	// growing it by doubling through every power of two on the way up.
+	if sz, ok := doc.Source().(interface{ Size() int64 }); ok {
+		if n := sz.Size(); n > 0 && n < 1<<30 {
+			buf.Grow(int(n) + reserve*2 + 16<<10)
+		}
+	}
 	if err := doc.SaveIncrementalContext(ctx, &buf); err != nil {
 		return nil, err
 	}

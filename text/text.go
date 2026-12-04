@@ -7,76 +7,8 @@ import (
 
 	"recursiveai.org/go/onepdf"
 	"recursiveai.org/go/onepdf/device"
-	"recursiveai.org/go/onepdf/internal/pagetext"
 	"recursiveai.org/go/onepdf/internal/textlayout"
 )
-
-// Mode selects one of the plain-text forms of a page: [ReadingOrder] (the
-// default), [ContentOrder] or [Layout]. It has a String method.
-type Mode = pagetext.Mode
-
-// The plain-text forms.
-const (
-	// ReadingOrder is the default: blocks in reading order, separated by a
-	// blank line, lines by a line feed and table cells by a tab.
-	ReadingOrder = pagetext.ReadingOrder
-	// ContentOrder is the text in the order the producer drew it.
-	ContentOrder = pagetext.ContentOrder
-	// Layout is a monospace spatial form like `pdftotext -layout`: words sit
-	// on a grid whose cell is half the median glyph size.
-	Layout = pagetext.Layout
-)
-
-// Role says what a [Block] is on its page: [Body], [Header] or [Footer]. Only
-// whole-document extraction (or [FlagHeadersAndFooters]) flags headers and
-// footers, because it takes the same text on several pages. It has a String
-// method.
-type Role = pagetext.Role
-
-// Block roles.
-const (
-	Body   = pagetext.Body
-	Header = pagetext.Header
-	Footer = pagetext.Footer
-)
-
-// Glyph is one shown character with its geometry: Text (after ligature
-// decomposition, compatibility folding and /ActualText substitution), Font
-// and FontID, Matrix (the glyph's em space, y up, to upright page space in
-// points with the page's /Rotate and box applied), Advance, Ascent and Descent
-// in em, Vertical, RenderMode, Invisible, Clipped, Color (0xRRGGBB or -1),
-// MCID (-1 for none), Span, ActualText, HasActualText and SourceIndex. Its
-// methods are Size, Origin, Quad, Bounds and WithText.
-type Glyph = pagetext.Glyph
-
-// Word is a run of glyphs set without a space: Text in logical order, Bounds,
-// Visible (false when every glyph is invisible) and Glyphs, indices into the
-// page's glyphs in visual order.
-type Word = pagetext.Word
-
-// Line is one line of a block (a row in a table block): RTL, Vertical, Bounds,
-// CellStarts (indices into Words where a cell starts), Words in logical order,
-// and Text, which joins the words with a space and the cells with a tab.
-type Line = pagetext.Line
-
-// Block is a run of lines that belong together (a paragraph, a column, a
-// heading, a table): Role, Table, Bounds and Lines.
-type Block = pagetext.Block
-
-// PageText is the text of one page: Index, Width and Height (points, as a
-// viewer shows the page), UsedStructureTree, Diagnostics (each a
-// [onepdf.DiagInfo] note about the page), Blocks in reading order, and the
-// methods Text, TextIn, Glyphs, ReadGlyphs and Words. It is immutable except
-// for the roles [FlagHeadersAndFooters] sets, and safe for concurrent use.
-type PageText = pagetext.Page[onepdf.Diagnostic]
-
-// GlyphPage is a page of glyphs supplied by the caller, for [AnalyzeGlyphs]:
-// Index, Width, Height and Glyphs in content order in upright page space.
-type GlyphPage = pagetext.GlyphPage
-
-func note(m string) onepdf.Diagnostic {
-	return onepdf.Diagnostic{Severity: onepdf.DiagInfo, Object: -1, Offset: -1, Message: m}
-}
 
 var errNilDocument = errors.New("text: nil document")
 
@@ -121,9 +53,9 @@ func PageContext(ctx context.Context, page *onepdf.Page, opts ...Option) (*PageT
 	doc := page.Document()
 	var tree *textlayout.TreeInfo
 	if cfg.Opts.UseStructureTree {
-		tree = treeFor(doc.Structure(), page.Index())
+		tree = treeFor(doc, page.Index())
 	}
-	return pagetext.ExtractPage(ctx, source{doc}, page, page.Index(), cfg, retain, tree, note)
+	return extractPage(ctx, new(workspace), source{doc}, page, page.Index(), cfg, retain, tree)
 }
 
 // Plain returns the plain text of the whole document: the text of each page
@@ -158,23 +90,15 @@ func PlainContext(ctx context.Context, doc *onepdf.Document, opts ...Option) (st
 // same cleaning, words, lines, blocks and reading order as extraction from a
 // page, without a document. The page's glyphs are kept in the result.
 func AnalyzeGlyphs(page GlyphPage, opts ...Option) *PageText {
-	return pagetext.Analyze(page, newConfig(opts), note)
+	return analyze(page, newConfig(opts))
 }
-
-// FlagHeadersAndFooters marks blocks as headers or footers across pages that
-// were extracted one by one: a block that lies entirely in the top (bottom)
-// 12% of its page and whose text (digits replaced, lower-cased, white space
-// collapsed) appears in that band on at least half of the pages, and at least
-// two, gets the role [Header] ([Footer]). It keeps its place in the reading
-// order. [Extract] does this itself.
-func FlagHeadersAndFooters(pages []*PageText) { pagetext.FlagHeadersAndFooters(pages) }
 
 // Extractor extracts the text of one document's pages, one at a time or all
 // together, with one set of options. It reads the structure tree once. Its
 // methods are safe for concurrent use.
 type Extractor struct {
 	doc *onepdf.Document
-	x   *pagetext.Extractor[onepdf.Diagnostic]
+	x   *engine
 }
 
 // NewExtractor prepares extraction of doc with the given options.
@@ -185,9 +109,9 @@ func NewExtractor(doc *onepdf.Document, opts ...Option) (*Extractor, error) {
 	cfg := newConfig(opts)
 	var tree map[int]*textlayout.TreeInfo
 	if cfg.Opts.UseStructureTree {
-		tree = treesByPage(doc.Structure(), doc.PageCount())
+		tree = treesByPage(doc, doc.PageCount())
 	}
-	return &Extractor{doc: doc, x: pagetext.NewExtractor(source{doc}, cfg, tree, note)}, nil
+	return &Extractor{doc: doc, x: newEngine(source{doc}, cfg, tree)}, nil
 }
 
 // PageCount is the number of pages.
@@ -213,8 +137,8 @@ func (x *Extractor) AllContext(ctx context.Context) ([]*PageText, error) {
 // source runs pages of a document for the extraction engine.
 type source struct{ doc *onepdf.Document }
 
-func (s source) Owner() any    { return s.doc }
-func (s source) NumPages() int { return s.doc.PageCount() }
+func (s source) Owner() *onepdf.Document { return s.doc }
+func (s source) NumPages() int           { return s.doc.PageCount() }
 func (s source) Page(i int) (any, error) {
 	return s.doc.Page(i)
 }

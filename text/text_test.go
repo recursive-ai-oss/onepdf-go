@@ -124,7 +124,7 @@ func taggedDoc(t *testing.T) *onepdf.Document {
 
 func TestTreeRanksGroupInlineElements(t *testing.T) {
 	d := taggedDoc(t)
-	ti := treesByPage(d.Structure(), 1)[0]
+	ti := treesByPage(d, 1)[0]
 	// MCIDs 0, 1 (inside a Span) and 2 share the first paragraph's group; 3 is the second.
 	if ti.Group[0] != ti.Group[1] || ti.Group[1] != ti.Group[2] || ti.Group[3] != ti.Group[0]+1 {
 		t.Fatalf("groups %v", ti.Group)

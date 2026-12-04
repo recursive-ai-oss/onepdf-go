@@ -20,7 +20,7 @@ func TestStructObjectDirectMatchesDict(t *testing.T) {
 		{ref: Ref{Number: 11}, typ: "P"},
 		{ref: Ref{Number: 12}, typ: "TD", parent: parent, pg: Ref{Number: 4}, kids: []Object{Int(0)}},
 		{ref: Ref{Number: 13}, typ: "Figure", parent: parent, pg: Ref{Number: 4}, kids: []Object{Int(0), m, Ref{Number: 20}},
-			opts: StructureOptions{ID: "i1", Title: "T (x)", Alt: "caf\u00e9 \u4e2d", ActualText: "a\\b", Lang: "en-US", Expansion: "Doctor"}},
+			opts: &StructureOptions{ID: "i1", Title: "T (x)", Alt: "caf\u00e9 \u4e2d", ActualText: "a\\b", Lang: "en-US", Expansion: "Doctor"}},
 		{ref: Ref{Number: 14}, typ: "Weird Name#", kids: []Object{Ref{Number: 21}, Ref{Number: 22}}},
 	}
 	for _, e := range cases {

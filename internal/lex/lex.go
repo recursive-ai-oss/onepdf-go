@@ -151,9 +151,20 @@ func (l *Lexer) Next() Token {
 // hot loops: the token is written once, where it is used, instead of being
 // copied out through each call.
 func (l *Lexer) NextInto(t *Token) {
-	l.SkipSpace()
 	b := l.buf
 	p := l.pos
+	// Most tokens follow one plain separator; step over it here and leave
+	// anything else (runs, comments, the end) to SkipSpace.
+	if p < len(b) && (b[p] == ' ' || b[p] == '\n') {
+		p++
+	}
+	if p >= len(b) || !(b[p] > ' ' && b[p] != '%') {
+		l.pos = p
+		l.SkipSpace()
+		p = l.pos
+	} else {
+		l.pos = p
+	}
 	if p >= len(b) {
 		*t = Token{Kind: EOF, Start: len(b), End: len(b)}
 		return
@@ -200,6 +211,15 @@ func (l *Lexer) NextInto(t *Token) {
 		*t = Token{Kind: Error, Start: p, End: p + 1}
 	case '/':
 		*t = l.name(p)
+	case '-', '+', '.', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+		if end, ok := fastNumber(b, p, t); ok {
+			l.pos = end
+			if end >= len(b) {
+				l.ranOff = true
+			}
+			return
+		}
+		l.regular(p, t)
 	default:
 		l.regular(p, t)
 	}
@@ -413,28 +433,29 @@ func fastNumber(b []byte, start int, t *Token) (int, bool) {
 		neg = c == '-'
 		q++
 	}
+	// Two plain digit loops, one per side of the point. An accumulator that
+	// wraps on a long run is harmless: such a run is refused below by its
+	// digit count before the value is used.
 	var m uint64
-	digits, frac := 0, 0
-	isReal := false
-	for q < len(b) {
-		c := b[q]
-		if c >= '0' && c <= '9' {
-			m = m*10 + uint64(c-'0')
-			digits++
-			if isReal {
-				frac++
-			}
-		} else if c == '.' && !isReal {
-			isReal = true
-		} else {
-			break
-		}
+	i0 := q
+	for q < len(b) && b[q]-'0' <= 9 {
+		m = m*10 + uint64(b[q]-'0')
 		q++
-		if digits > 18 {
-			return 0, false
-		}
 	}
-	if digits == 0 || (q < len(b) && regularTable[b[q]]) {
+	digits, frac := q-i0, 0
+	isReal := false
+	if q < len(b) && b[q] == '.' {
+		isReal = true
+		q++
+		f0 := q
+		for q < len(b) && b[q]-'0' <= 9 {
+			m = m*10 + uint64(b[q]-'0')
+			q++
+		}
+		frac = q - f0
+		digits += frac
+	}
+	if digits == 0 || digits > 18 || (q < len(b) && regularTable[b[q]]) {
 		return 0, false
 	}
 	if !isReal {

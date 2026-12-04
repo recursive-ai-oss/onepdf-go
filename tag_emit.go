@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"recursiveai.org/go/onepdf/device"
+	"recursiveai.org/go/onepdf/internal/hook"
 	"recursiveai.org/go/onepdf/internal/pagetext"
 )
 
@@ -50,16 +51,16 @@ func (ro *tagObserver) tagBDC(u *tagUnit, p tagPiece) (text string, mcid int) {
 		w.name(ro.claims.roleOf(p.owner)).raw("<</MCID " + strconv.Itoa(mcid) + ">>").op("BDC")
 		return string(w.b), mcid
 	}
-	switch TagArtifactKind(-p.owner) {
-	case TagArtifactHeader:
+	switch -p.owner {
+	case tagArtHeader:
 		return "/Artifact <</Type /Pagination /Subtype /Header>> BDC", -1
-	case TagArtifactFooter:
+	case tagArtFooter:
 		return "/Artifact <</Type /Pagination /Subtype /Footer>> BDC", -1
-	case TagArtifactWatermark:
+	case tagArtWatermark:
 		return "/Artifact <</Type /Pagination /Subtype /Watermark>> BDC", -1
-	case TagArtifactLayout:
+	case tagArtLayout:
 		return "/Artifact <</Type /Layout>> BDC", -1
-	case TagArtifactPage:
+	case tagArtPage:
 		return "/Artifact <</Type /Page>> BDC", -1
 	}
 	return "/Artifact BMC", -1
@@ -146,10 +147,10 @@ func (c *tagPageClaims) roleOf(id int) string {
 // tagPlanPage reads one page and plans its rewrite. slotsWant is the number of glyph
 // slots the extractions saw (-1 when no extraction named the page).
 func (d *Document) tagPlanPage(ctx context.Context, p *Page, claims *tagPageClaims) (*tagUnit, error) {
-	fail := func(r TagReason, why string) error { return tagErr(r, p.index, "%s", why) }
+	fail := func(r uint8, why string) error { return tagErr(r, p.index, "%s", why) }
 	for _, s := range p.Contents() {
 		if _, derr := s.Decode(); derr != nil {
-			return nil, fail(TagContentUnreadable, "the page content could not be decoded")
+			return nil, fail(hook.TagContentUnreadable, "the page content could not be decoded")
 		}
 	}
 	td := pagetext.NewDevice()
@@ -182,16 +183,16 @@ func (d *Document) tagPlanPage(ctx context.Context, p *Page, claims *tagPageClai
 		}
 	}
 	if ro.problems != "" {
-		return nil, fail(TagContentUnreadable, ro.problems)
+		return nil, fail(hook.TagContentUnreadable, ro.problems)
 	}
 	if ro.dupe != "" {
-		return nil, fail(TagDuplicateContent, ro.dupe)
+		return nil, fail(hook.TagDuplicateContent, ro.dupe)
 	}
 	if ro.root == nil {
-		return nil, fail(TagContentUnreadable, "the page content could not be read")
+		return nil, fail(hook.TagContentUnreadable, "the page content could not be read")
 	}
 	if claims.slotsN >= 0 && td.Slot != claims.slotsN {
-		return nil, fail(TagContentChanged, "the page shows a different number of glyphs than the extraction saw")
+		return nil, fail(hook.TagContentChanged, "the page shows a different number of glyphs than the extraction saw")
 	}
 	return ro.root, nil
 }

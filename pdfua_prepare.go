@@ -17,7 +17,7 @@ func (d *Document) uaPrepare(ctx context.Context, o uaConfig) error {
 	}
 	p2 := o.Part == uaPart2
 	c := newUAChecker(d, o.Part, ctx)
-	c.tree = d.Structure()
+	c.tree = d.structure()
 	c.readTree()
 
 	if o.EmbedSubstituteFonts {
@@ -260,7 +260,7 @@ func (c *uaChecker) prepareTables() error {
 		if c.stdType(e) != "Table" {
 			continue
 		}
-		var rows [][]*StructElem
+		var rows [][]*structElem
 		for _, k := range uaElemKids(e) {
 			switch c.stdType(k) {
 			case "TR":
@@ -485,20 +485,20 @@ func cloneArrayForPut(a *Array) *Array {
 
 // tociTarget finds the first link annotation below a TOCI element and returns the structure element its
 // destination names, or nil.
-func (c *uaChecker) tociTarget(e *StructElem) *Dict {
-	stack := []*StructElem{e}
+func (c *uaChecker) tociTarget(e *structElem) *Dict {
+	stack := []*structElem{e}
 	for len(stack) > 0 {
 		cur := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		for _, k := range cur.Children {
 			switch k.Kind {
-			case StructObject:
+			case structKindObject:
 				if k.Object != nil {
 					if t := c.linkStructTarget(k.Object); t != nil {
 						return t
 					}
 				}
-			case StructElement:
+			case structKindElement:
 				if k.Elem != nil {
 					stack = append(stack, k.Elem)
 				}

@@ -213,39 +213,6 @@ func TestContextTwinsStopWhenDone(t *testing.T) {
 	is("AddTextStampContext", d.AddTextStampContext(ctx, "DRAFT", font, 20))
 	img, _ := d.AddRawImage(1, 1, ImageGray, []byte{0}, nil)
 	is("AddImageStampContext", d.AddImageStampContext(ctx, img, 10, 10))
-	_, err = d.ArtifactUntaggedGraphicsContext(ctx)
-	is("ArtifactUntaggedGraphicsContext", err)
-
-	var pages []*pageTextData
-	for p := range d.Pages() {
-		pt, err := rootText(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		pages = append(pages, pt)
-	}
-	para := func(TagBlockInfo) BlockRole { return BlockParagraph() }
-	_, err = d.PlanTagsContext(ctx, pages, para)
-	is("PlanTagsContext", err)
-	if _, err := d.Tag(pages, para); err != nil {
-		t.Fatal(err)
-	}
-	tree := d.Structure()
-	if tree == nil {
-		t.Fatal("no structure tree after tagging")
-	}
-	_, err = tree.FindMissingContentContext(ctx)
-	is("FindMissingContentContext", err)
-	elem := firstElem(tree.Children)
-	if elem == nil {
-		t.Fatal("no element")
-	}
-	_, err = elem.TextContext(ctx)
-	is("TextContext", err)
-	if s, err := elem.TextContext(context.Background()); err != nil || s != elem.Text() || s == "" {
-		t.Errorf("TextContext with a live context: %q %v", s, err)
-	}
-
 	form := edit(annotPDF()).Form()
 	if form == nil {
 		t.Fatal("no form")
@@ -258,20 +225,6 @@ func TestContextTwinsStopWhenDone(t *testing.T) {
 	if n, err := form.GenerateMissingAppearancesContext(context.Background()); err != nil || n != 1 {
 		t.Errorf("GenerateMissingAppearancesContext: %d %v", n, err)
 	}
-}
-
-func firstElem(kids []StructChild) *StructElem {
-	for _, c := range kids {
-		if c.Kind == StructElement {
-			if c.Elem.Text() != "" {
-				return c.Elem
-			}
-			if e := firstElem(c.Elem.Children); e != nil {
-				return e
-			}
-		}
-	}
-	return nil
 }
 
 // lazyProvider offers a face through Load and counts the loads.

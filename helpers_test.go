@@ -5,6 +5,9 @@ import (
 	"compress/zlib"
 	"context"
 	"fmt"
+	"recursiveai.org/go/onepdf/device"
+	"recursiveai.org/go/onepdf/internal/pagetext"
+	"recursiveai.org/go/onepdf/internal/textlayout"
 	"strings"
 )
 
@@ -134,6 +137,31 @@ func objStmPDF(members []string, nums []int, compress bool) []byte {
 	return b.bytes()
 }
 
-// rootText extracts a page's text through the shared engine, glyphs kept and
-// no structure tree, for tests of code that works on extracted text.
-func rootText(p *Page) (*pageTextData, error) { return extractPageText(context.Background(), p) }
+// rootPage is the text of a page read through the shared extraction device.
+type rootPage struct{ text string }
+
+func (r *rootPage) Text() string { return r.text }
+
+// rootText extracts a page's text through the extraction device and layout engine, which the
+// text package wraps (this package cannot import it).
+func rootText(p *Page) (*rootPage, error) {
+	dev := pagetext.NewDevice()
+	if lim := p.doc.limits.MaxGlyphs; lim < 0 {
+		dev.MaxGlyphs = 0
+	} else if lim > 0 {
+		dev.MaxGlyphs = lim
+	}
+	err := p.InterpretContext(context.Background(), dev, WithBox(device.CropBox), WithRotation(true), WithUserUnit(false), WithScale(1),
+		WithAnnotations(AnnotationsNone), WithGlyphOutlines(false))
+	if err != nil {
+		return nil, err
+	}
+	glyphs, w, h, overflow := dev.Result()
+	if overflow {
+		return nil, limitErr("glyphs per page", int64(dev.MaxGlyphs))
+	}
+	o := textlayout.DefaultOptions()
+	o.UseStructureTree, o.DetectHeadersAndFooters = false, false
+	res := textlayout.Analyze(textlayout.Input{Index: p.index, Width: w, Height: h, Glyphs: glyphs}, o)
+	return &rootPage{text: textlayout.ReadingText(res.Blocks, &o)}, nil
+}

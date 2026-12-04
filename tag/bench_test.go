@@ -1,10 +1,11 @@
-package onepdf_test
+package tag_test
 
 import (
 	"strings"
 	"testing"
 
 	"recursiveai.org/go/onepdf"
+	"recursiveai.org/go/onepdf/tag"
 	"recursiveai.org/go/onepdf/text"
 )
 
@@ -18,7 +19,7 @@ func BenchmarkTag(b *testing.B) {
 		sb.WriteString(" Tm (line of words in a paragraph) Tj ")
 	}
 	sb.WriteString("ET")
-	data := drawingPDF(sb.String(), "/Resources <</Font <</F1 5 0 R>>>>", tagFont)
+	data := pdfWith(sb.String(), "/Resources <</Font <</F1 5 0 R>>>>", tagFont)
 	b.ReportAllocs()
 	for b.Loop() {
 		doc, err := onepdf.OpenBytes(data, onepdf.WithEditing())
@@ -29,7 +30,7 @@ func BenchmarkTag(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		if _, err := doc.Tag(pages, func(onepdf.TagBlockInfo) onepdf.BlockRole { return onepdf.BlockParagraph() }); err != nil {
+		if _, err := tag.Tag(doc, pages, func(tag.BlockInfo) tag.BlockRole { return tag.BlockParagraph() }); err != nil {
 			b.Fatal(err)
 		}
 	}

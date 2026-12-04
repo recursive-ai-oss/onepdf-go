@@ -1,4 +1,4 @@
-package pagetext
+package text
 
 import (
 	"context"
@@ -8,9 +8,9 @@ import (
 	"recursiveai.org/go/onepdf/device"
 )
 
-// BenchmarkExtract times whole-document extraction of 100 text-heavy pages
+// BenchmarkEngine times whole-document extraction of 100 text-heavy pages
 // through the extraction device, with a stand-in page source.
-func BenchmarkExtract(b *testing.B) {
+func BenchmarkEngine(b *testing.B) {
 	f := &device.Font{Name: "F1", BaseFont: "Helvetica"}
 	src := &fakeSource{pages: make([][]string, 100)}
 	src.run = func(ctx context.Context, i int, dev device.Device) error {
@@ -25,7 +25,7 @@ func BenchmarkExtract(b *testing.B) {
 	}
 	for _, par := range []int{1, 4} {
 		b.Run(fmt.Sprintf("parallel=%d", par), func(b *testing.B) {
-			x := newTestExtractor(src, func(c *Config) { c.Parallelism = par }, nil)
+			x := newTestExtractor(src, func(c *config) { c.Parallelism = par }, nil)
 			b.ReportAllocs()
 			for b.Loop() {
 				out, err := x.All(context.Background())

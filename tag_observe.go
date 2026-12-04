@@ -24,7 +24,7 @@ type tagClaim struct {
 }
 
 // tagArtOwner is the owner id of an artifact kind: 0 for plain, then -1 and down.
-func tagArtOwner(k TagArtifactKind) int { return -int(k) }
+func tagArtOwner(k int) int { return -k }
 
 type tagArea struct {
 	r device.Rect

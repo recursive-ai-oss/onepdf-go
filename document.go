@@ -40,21 +40,23 @@ type Document struct {
 	sec securityHandler // nil unless the document is encrypted
 	ed  *editState      // nil unless the document was opened with WithEditing
 
-	mu         sync.Mutex
-	cache      objCache     // loaded objects, object streams and decoded stream data, within the cache budget
-	latinNames map[int]bool // objects that held a name read as Latin-1 (guarded by mu)
-	diags      []Diagnostic
-	version    string
-	verOnce    sync.Once
-	pages      map[int]int // page count per revision
-	rep        repairState
-	closed     bool
-	strictErr  error
-	pageTab    pageTable    // the page tree, flattened on first use
-	model      modelCache   // lazily read catalog data (labels, names, outlines)
-	create     *createState // content creation: shared streams and work to finish before a save
-	redacted   bool         // Redact or ApplyRedactAnnotations changed the document
-	structTree *StructTree  // the structure tree as last read, until the catalog's root changes or it is made stale
+	mu          sync.Mutex
+	cache       objCache     // loaded objects, object streams and decoded stream data, within the cache budget
+	latinNames  map[int]bool // objects that held a name read as Latin-1 (guarded by mu)
+	diags       []Diagnostic
+	version     string
+	verOnce     sync.Once
+	pages       map[int]int // page count per revision
+	rep         repairState
+	closed      bool
+	strictErr   error
+	pageTab     pageTable    // the page tree, flattened on first use
+	model       modelCache   // lazily read catalog data (labels, names, outlines)
+	create      *createState // content creation: shared streams and work to finish before a save
+	redacted    bool         // Redact or ApplyRedactAnnotations changed the document
+	structTree  *structTree  // the structure tree as last read, until the catalog's root changes or it is made stale
+	structEpoch uint64       // bumped whenever the document's tree is replaced or edited
+	structExt   any          // the tag package's reading of the tree
 }
 
 // Diagnostic records something unusual the reader worked around.

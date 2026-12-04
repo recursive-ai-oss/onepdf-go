@@ -576,11 +576,18 @@ func TestStructureTree(t *testing.T) {
 	if !d.IsTagged() {
 		t.Error("tagged")
 	}
-	st := d.Structure()
+	st := d.structure()
 	var types []string
-	for e := range st.Elements() {
-		types = append(types, e.Type+"/"+e.StandardType)
+	var walk func(kids []structChild)
+	walk = func(kids []structChild) {
+		for _, c := range kids {
+			if c.Kind == structKindElement {
+				types = append(types, c.Elem.Type+"/"+c.Elem.StandardType)
+				walk(c.Elem.Children)
+			}
+		}
 	}
+	walk(st.Children)
 	if strings.Join(types, ",") != "Heading/H1,Loop/,Span/Span" {
 		t.Errorf("elements: %v", types)
 	}
@@ -590,7 +597,7 @@ func TestStructureTree(t *testing.T) {
 	if (*Document)(nil) != nil {
 		t.Fatal()
 	}
-	if untagged := pagesDoc(t, "", map[int]string{2: "<</Type /Pages/Kids []/Count 0>>"}); untagged.Structure() != nil {
+	if untagged := pagesDoc(t, "", map[int]string{2: "<</Type /Pages/Kids []/Count 0>>"}); untagged.structure() != nil {
 		t.Error("untagged has no tree")
 	}
 }

@@ -92,8 +92,8 @@ func TestContextTwins(t *testing.T) {
 		"Document.MatchEmbeddedFontWidths", "Document.FindNotdefText", "Document.RemoveNotdefText",
 		"Document.AddTextStamp", "Document.AddImageStamp", "Document.AddMissingToUnicode",
 		"AcroForm.GenerateMissingAppearances", "AcroForm.ResetAll", "AcroForm.Fill",
-		"Page.Interpret", "Page.Text", "Document.Text", "Stream.Decode", "Stream.DecodePartial", "Stream.DecodeImage",
-		"DocumentWriter.Finish", "TextExtractor.All", "TextExtractor.Page", "StructTree.FindMissingContent",
+		"Page.Interpret", "Stream.Decode", "Stream.DecodePartial", "Stream.DecodeImage",
+		"DocumentWriter.Finish", "StructTree.FindMissingContent",
 		"Open", "OpenBytes", "OpenFile", "OpenReader", "Merge", "Split", "SplitEvery", "ConvertPDFA", "ConvertPDFAFile", "ConvertPDFAReader",
 	}
 	have := map[string]*ast.FuncDecl{}

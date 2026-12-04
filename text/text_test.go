@@ -5,6 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
 	"strings"
 	"testing"
 
@@ -287,6 +291,45 @@ func BenchmarkExtractInterpreted(b *testing.B) {
 	for b.Loop() {
 		if _, err := Extract(d); err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+// Every call that loops over pages has a Context twin that takes ctx first.
+func TestContextTwins(t *testing.T) {
+	fset := token.NewFileSet()
+	pkgs, err := parser.ParseDir(fset, ".", func(fi fs.FileInfo) bool { return !strings.HasSuffix(fi.Name(), "_test.go") }, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	have := map[string]*ast.FuncDecl{}
+	for _, f := range pkgs["text"].Files {
+		for _, d := range f.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok || !fd.Name.IsExported() {
+				continue
+			}
+			key := fd.Name.Name
+			if fd.Recv != nil {
+				rt := fd.Recv.List[0].Type
+				if st, ok := rt.(*ast.StarExpr); ok {
+					rt = st.X
+				}
+				if id, ok := rt.(*ast.Ident); ok {
+					key = id.Name + "." + key
+				}
+			}
+			have[key] = fd
+		}
+	}
+	for _, name := range []string{"Extract", "Page", "Plain", "Extractor.Page", "Extractor.All"} {
+		tw := have[name+"Context"]
+		if have[name] == nil || tw == nil {
+			t.Errorf("%s or its Context twin is missing", name)
+			continue
+		}
+		if ps := tw.Type.Params.List; len(ps) == 0 || len(ps[0].Names) == 0 || ps[0].Names[0].Name != "ctx" {
+			t.Errorf("%sContext does not take ctx first", name)
 		}
 	}
 }

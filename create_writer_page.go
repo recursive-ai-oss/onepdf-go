@@ -2,6 +2,9 @@ package onepdf
 
 import (
 	"math"
+	"runtime"
+
+	"recursiveai.org/go/onepdf/internal/deflate"
 )
 
 // leafSize is how many pages one node of the page tree holds.
@@ -383,11 +386,18 @@ func (p *StreamPage) Commit() error {
 
 func (w *DocumentWriter) commitPage(p *StreamPage) error {
 	res := p.resourceDict()
-	var cref Ref
-	body := p.w.contentStream(NewDict(), p.ContentBuilder.w.buf)
-	cref, err := w.emit(body)
+	if err := w.check(); err != nil {
+		return err
+	}
+	cref, err := w.alloc()
 	if err != nil {
 		return err
+	}
+	cdict := NewDict()
+	content := p.ContentBuilder.w.buf
+	compress := w.cfg.compress && len(content) > 0
+	if compress {
+		cdict.set("Filter", Name("FlateDecode"))
 	}
 	pd := NewDict()
 	pd.set("Type", Name("Page"))
@@ -424,8 +434,25 @@ func (w *DocumentWriter) commitPage(p *StreamPage) error {
 		pd.set("StructParents", Int(p.spKey))
 		pd.set("Tabs", Name("S"))
 	}
-	if err := w.writeObject(p.ref, pd); err != nil {
-		return err
+	if compress && runtime.GOMAXPROCS(0) > 1 {
+		// Compress on another goroutine; drain writes the result in order.
+		ch := make(chan []byte, 1)
+		go func() { ch <- deflate.Zlib(content) }()
+		w.pending = append(w.pending, &pendingPage{cref: cref, dict: cdict, data: ch, page: p.ref, pageDc: pd})
+		for len(w.pending) > maxPendingPages {
+			w.drainOne()
+		}
+	} else {
+		data := content
+		if compress {
+			data = deflate.Zlib(content)
+		}
+		if err := w.writeObject(cref, &Stream{dict: cdict, data: data}); err != nil {
+			return err
+		}
+		if err := w.writeObject(p.ref, pd); err != nil {
+			return err
+		}
 	}
 	p.committed = true
 	if w.open == p {

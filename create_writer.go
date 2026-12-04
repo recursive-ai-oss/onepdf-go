@@ -105,6 +105,9 @@ type DocumentWriter struct {
 	open      *StreamPage
 	last      *StreamPage
 
+	// pending are committed pages whose content is still being compressed, oldest first.
+	pending []*pendingPage
+
 	reserved map[int]bool // reserved forms not yet filled
 
 	fontFinishers []func() error // embedded fonts, written at Finish once their glyphs are known
@@ -177,18 +180,30 @@ func (w *DocumentWriter) check() error {
 }
 
 func (w *DocumentWriter) write(p []byte) {
+	w.drain()
+	w.writeNow(p)
+}
+
+func (w *DocumentWriter) writeNow(p []byte) {
 	if w.err != nil {
 		return
 	}
 	if !w.header {
 		w.header = true
 		h := writer.Header(w.cfg.version)
-		w.raw(h)
+		w.rawNow(h)
 	}
-	w.raw(p)
+	w.rawNow(p)
 }
 
 func (w *DocumentWriter) raw(p []byte) {
+	w.drain()
+	w.rawNow(p)
+}
+
+// rawNow writes to the output with no regard to pages still being compressed; drain
+// is the one caller that must not wait for them.
+func (w *DocumentWriter) rawNow(p []byte) {
 	if w.err != nil || len(p) == 0 {
 		return
 	}
@@ -203,11 +218,16 @@ func (w *DocumentWriter) raw(p []byte) {
 // writeObject writes object num: "n 0 obj ... endobj". A stream is written
 // with its dictionary's /Length set to the stored bytes.
 func (w *DocumentWriter) writeObject(ref Ref, o Object) error {
+	w.drain()
+	return w.writeObjectNow(ref, o)
+}
+
+func (w *DocumentWriter) writeObjectNow(ref Ref, o Object) error {
 	if w.err != nil {
 		return w.err
 	}
 	if !w.header {
-		w.write(nil)
+		w.writeNow(nil)
 	}
 	e := objEncoder{maxDepth: 64}
 	e.buf = strconv.AppendInt(e.buf, int64(ref.Number), 10)
@@ -228,12 +248,12 @@ func (w *DocumentWriter) writeObject(ref Ref, o Object) error {
 		}
 	}
 	w.offs[ref.Number-1] = w.n
-	w.raw(e.buf)
+	w.rawNow(e.buf)
 	if body != nil || isStream(o) {
-		w.raw(body)
-		w.raw([]byte("\nendstream\nendobj\n"))
+		w.rawNow(body)
+		w.rawNow([]byte("\nendstream\nendobj\n"))
 	} else {
-		w.raw([]byte("\nendobj\n"))
+		w.rawNow([]byte("\nendobj\n"))
 	}
 	return w.err
 }
@@ -283,7 +303,10 @@ func (h writerHost) hostTaken(string, string) bool { return false }
 func (w *DocumentWriter) Diagnostics() []Diagnostic { return slices.Clone(w.diags) }
 
 // BytesWritten is the number of bytes handed to the output so far.
-func (w *DocumentWriter) BytesWritten() int64 { return w.n }
+func (w *DocumentWriter) BytesWritten() int64 {
+	w.drain()
+	return w.n
+}
 
 // PageCount is the number of pages begun so far.
 func (w *DocumentWriter) PageCount() int { return len(w.pageRefs) }
@@ -624,6 +647,7 @@ func (p ViewerPreferences) dict(displayTitle bool) *Dict {
 
 // writeXRef writes the cross-reference table or stream and the trailer.
 func (w *DocumentWriter) writeXRef() error {
+	w.drain()
 	id := w.cfg.id
 	if len(id) == 0 {
 		id = w.sum.Sum(nil)[:16]
@@ -717,4 +741,36 @@ func (w *DocumentWriter) writeXRef() error {
 	buf = append(buf, "\n%%EOF\n"...)
 	w.raw(buf)
 	return w.err
+}
+
+// A page's content is compressed on another goroutine while the next page is laid out.
+// The page is written, content stream first and then its dictionary, exactly where a
+// writer that compressed in place would have written it: every other write waits for the
+// pending pages (see drain), so the output does not depend on timing.
+type pendingPage struct {
+	cref   Ref
+	dict   *Dict
+	data   chan []byte
+	page   Ref
+	pageDc *Dict
+}
+
+// maxPendingPages bounds the pages held back, and with them the memory they pin.
+const maxPendingPages = 4
+
+// drain writes every pending page to the output, waiting for its compression.
+func (w *DocumentWriter) drain() {
+	for len(w.pending) > 0 {
+		w.drainOne()
+	}
+	w.pending = nil
+}
+
+// drainOne writes the oldest pending page.
+func (w *DocumentWriter) drainOne() {
+	p := w.pending[0]
+	w.pending = w.pending[1:]
+	data := <-p.data
+	_ = w.writeObjectNow(p.cref, &Stream{dict: p.dict, data: data})
+	_ = w.writeObjectNow(p.page, p.pageDc)
 }

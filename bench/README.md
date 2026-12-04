@@ -27,6 +27,7 @@ Numbers from a run on a shared machine are indicative. Publishable rows need an 
 | File | Content |
 |---|---|
 | `small.pdf`, `pages1000.pdf`, `broken.pdf` | one page; 1,000 short pages; three pages with a wrong `startxref`, which a reader has to repair by scanning |
+| `metadata.pdf` | `text300.pdf` with an Info dictionary (title, author, subject, keywords, creator, producer, dates) and an XMP packet that repeats the title and the author |
 | `text300.pdf`, `aes256.pdf` | 300 born-digital pages of 40 lines; the same document encrypted with AES-256 (empty user password) |
 | `cjk.pdf` | 100 pages of Han text in a Type 0 font with a predefined CMap and `/ToUnicode` |
 | `vector.pdf`, `textpage.pdf` | a map-like page of 5,000 paths; a dense page of 70 kerned lines |
@@ -43,6 +44,7 @@ Each benchmark runs once with the check before the timer starts, and a library w
 - Page counts equal the generator's.
 - Extracted text equals the generator's words after all white space is removed (a competitor needs at least 99 % of the characters).
 - Words with positions: the count equals the generator's.
+- Metadata: the page count, and the Info and XMP title and author, equal the generator's.
 - Every writer's output (save, merge, rotate, import, encrypt, fill, flatten, sign, convert, layout) is opened again with onepdf and checked: page count, rotation, encryption, field values, signature validity, or the text on the last page.
 - Layout outputs must have a page count within a factor of two of onepdf's, since engines flow text differently.
 

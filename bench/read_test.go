@@ -9,6 +9,7 @@ import (
 	ledo "github.com/dslipak/pdf"
 	"github.com/ledongthuc/pdf"
 	"github.com/pdfcpu/pdfcpu/pkg/api"
+	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu"
 
 	"recursiveai.org/go/onepdf"
 	"recursiveai.org/go/onepdf/bench/internal/gen"
@@ -383,4 +384,95 @@ func BenchmarkInterpret(b *testing.B) {
 			}
 		})
 	}
+}
+
+// ---- metadata: Info, XMP and the page count ----
+
+// metaRead is what a caller does to show a document's properties: the page
+// count, the Info title and author, and the XMP title and first creator.
+type metaRead struct {
+	pages                         int
+	title, author, xmpTitle, xmpC string
+}
+
+func onepdfMeta(data []byte) (metaRead, error) {
+	d, err := onepdf.OpenBytes(data)
+	if err != nil {
+		return metaRead{}, err
+	}
+	m := metaRead{pages: d.PageCount()}
+	info := d.Info()
+	m.title, m.author = info.Title(), info.Author()
+	if x := d.XMP(); x != nil {
+		m.xmpTitle = x.Title
+		if len(x.Creators) > 0 {
+			m.xmpC = x.Creators[0]
+		}
+	}
+	return m, nil
+}
+
+// pdfcpuMeta uses pdfcpu's documented information API (PDFInfo: Info
+// dictionary and page count) and its metadata extraction, which hands each XMP
+// packet to a callback. pdfcpu does not parse the packet, so the title and
+// creator are cut out of the XML text.
+func pdfcpuMeta(data []byte) (metaRead, error) {
+	info, err := api.PDFInfo(ctx(), rd(data), "metadata.pdf", nil, false, pdfcpuConf())
+	if err != nil {
+		return metaRead{}, err
+	}
+	m := metaRead{pages: info.PageCount, title: info.Title, author: info.Author}
+	err = api.ExtractMetadata(ctx(), rd(data), func(md pdfcpu.Metadata) error {
+		bs, err := io.ReadAll(md)
+		if err != nil {
+			return err
+		}
+		x := string(bs)
+		m.xmpTitle = between(x, `xml:lang="x-default">`, "</rdf:li>")
+		m.xmpC = between(x, "<dc:creator><rdf:Seq><rdf:li>", "</rdf:li>")
+		return nil
+	}, pdfcpuConf())
+	return m, err
+}
+
+func between(s, a, z string) string {
+	i := strings.Index(s, a)
+	if i < 0 {
+		return ""
+	}
+	s = s[i+len(a):]
+	if j := strings.Index(s, z); j >= 0 {
+		return s[:j]
+	}
+	return ""
+}
+
+func BenchmarkMetadata(b *testing.B) {
+	data := input(b, "metadata.pdf")
+	want := metaRead{300, gen.MetaTitle, gen.MetaAuthor, gen.MetaTitle, gen.MetaAuthor}
+	b.Run("text300/onepdf", func(b *testing.B) {
+		got, err := onepdfMeta(data)
+		must(b, err)
+		if got != want {
+			b.Fatalf("metadata differs: %+v", got)
+		}
+		b.ReportAllocs()
+		for b.Loop() {
+			if _, err := onepdfMeta(data); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("text300/pdfcpu", func(b *testing.B) {
+		got, err := pdfcpuMeta(data)
+		if err != nil || got != want {
+			na(b, fmt.Sprintf("pdfcpu reads %+v (%v)", got, err))
+		}
+		b.ReportAllocs()
+		for b.Loop() {
+			if _, err := pdfcpuMeta(data); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }

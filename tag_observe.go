@@ -667,7 +667,9 @@ func (ro *tagObserver) textRec(fr *tagFrame, idx int, hidden bool) {
 	endPiece()
 	if c.name == "'" || c.name == "\"" {
 		pre := &editWriter{}
-		if c.name == "\"" && len(ops) >= 3 {
+		// Like the interpreter, take aw and ac only when both are numbers: otherwise the operator
+		// sets nothing, and writing them out would change the spacing of the text.
+		if c.name == "\"" && len(ops) >= 3 && ops[len(ops)-3].kind == opNum && ops[len(ops)-2].kind == opNum {
 			pre.num(ops[len(ops)-3].f).op("Tw").num(ops[len(ops)-2].f).op("Tc")
 		}
 		pre.op("T*").line()

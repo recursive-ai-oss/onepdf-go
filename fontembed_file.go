@@ -151,19 +151,26 @@ func (f *FontFile) FsType() int {
 	return f.tt.FsType()
 }
 
-// EmbeddingRights returns the permission fsType gives. Restricted wins over
-// every other bit; bit 9 alone is [RightsBitmapOnly].
+// EmbeddingRights returns the permission fsType gives. Bits 1 to 3 of the
+// OS/2 table are meant to be exclusive, and the OpenType specification
+// says Restricted License embedding takes effect only when bit 1 is the one
+// bit set there. When several are set, the least restrictive permission
+// wins (the rule OS/2 versions 0 to 2 state, and what the specification says
+// applications may assume): 0x0006 is [RightsPreviewAndPrint], 0x000C and
+// 0x000E are [RightsEditable]. Bit 0 is reserved and ignored. Bit 9 (bitmaps
+// only) gives [RightsBitmapOnly] unless bit 1 stands alone.
 func (f *FontFile) EmbeddingRights() EmbeddingRights {
 	v := f.FsType()
+	use := v & 0x000E
 	switch {
-	case v&0x0002 != 0:
+	case use == 0x0002:
 		return RightsRestricted
 	case v&0x0200 != 0:
 		return RightsBitmapOnly
-	case v&0x0004 != 0:
-		return RightsPreviewAndPrint
-	case v&0x0008 != 0:
+	case use&0x0008 != 0:
 		return RightsEditable
+	case use&0x0004 != 0:
+		return RightsPreviewAndPrint
 	}
 	return RightsInstallable
 }

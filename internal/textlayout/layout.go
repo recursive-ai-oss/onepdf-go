@@ -571,7 +571,8 @@ func (c *layoutClass) buildFragments() {
 		its := c.lines[li].items
 		start := -1 // position in its of the fragment's first glyph
 		lastNon := -1
-		flush := func(end int) {
+		end := -1 // last position the fragment keeps: lastNon, or a span follower after it
+		flush := func() {
 			if start < 0 {
 				return
 			}
@@ -583,22 +584,30 @@ func (c *layoutClass) buildFragments() {
 			if it.space {
 				continue
 			}
+			// A later glyph of an /ActualText span has no extent: it stays with
+			// its fragment and never opens or closes a gap.
+			if lastNon >= 0 && isSpanFollower(&c.gs[it.g]) {
+				end = pos
+				continue
+			}
 			if lastNon < 0 {
 				start = pos
 				lastNon = pos
+				end = pos
 				continue
 			}
 			p := &c.items[its[lastNon]]
 			gap := it.x0 - p.x1
 			em := (p.size + it.size) / 2
 			if gap > fragmentGap*em && !c.spaceBridge(its[lastNon+1:pos], p.x1, it.x0, em) {
-				flush(lastNon)
+				flush()
 				start = pos
 			}
 			lastNon = pos
+			end = pos
 		}
 		if lastNon >= 0 {
-			flush(lastNon)
+			flush()
 		}
 	}
 }

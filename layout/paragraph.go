@@ -42,6 +42,8 @@ type Engine struct {
 	// The arenas hand out the backing arrays of paragraphs shaped one after another, which
 	// are many and small in a table: one allocation serves a few dozen of them. A chunk
 	// stays alive while any paragraph carved from it does.
+	oppArena   []opp
+	bruns      []brun
 	itemArena  []item
 	glyphArena []glyphRec
 	styleArena []TextStyle
@@ -55,6 +57,12 @@ type Engine struct {
 }
 
 type grp struct{ a, b int }
+
+// brun is a run of one bidi level in a hard line.
+type brun struct {
+	s, e  int
+	level uint8
+}
 
 // carve returns a slice of length n and capacity c cut from the arena, starting a new chunk
 // of chunk elements when it is used up. The capacity is exact, so appending past it copies
@@ -197,8 +205,9 @@ type Shaped struct {
 	glyphs   []glyphRec
 	opps     []opp
 	hls      []hardLine
-	cum      []float64 // prefix advance sums, one per item boundary of a hard line (indexed i - hardline offset)
-	trim     []int32   // for each item boundary, the index after dropping trailing hanging items
+	hlBuf    [1]hardLine // the usual single hard line, with no allocation of its own
+	cum      []float64   // prefix advance sums, one per item boundary of a hard line (indexed i - hardline offset)
+	trim     []int32     // for each item boundary, the index after dropping trailing hanging items
 	hyph     map[hyphKey]hyphGlyph
 	// Warnings lists characters no font of their style had; they are drawn
 	// as the first font's missing-glyph box.
@@ -359,6 +368,8 @@ func (e *Engine) Shape(p *Paragraph) (*Shaped, error) {
 	base := e.Defaults.merge(&p.Style)
 	// Items are words, spaces and the like: about one in four characters is a good first guess.
 	sp.items = carve(&e.itemArena, 0, min(len(sp.text)/4+4, 1<<20), 512)
+	sp.opps = carve(&e.oppArena, 0, min(len(sp.text)/4+4, 1<<20), 1024)
+	sp.hls = sp.hlBuf[:0]
 	sp.glyphs = carve(&e.glyphArena, 0, min(len(sp.text)+4, 1<<20), 1024)
 	sp.styles = carve(&e.styleArena, len(p.Spans), len(p.Spans), 64)
 	var gidBuf [4]int
@@ -455,12 +466,7 @@ func (e *Engine) shapeLine(sp *Shaped, hs, he int, gids []int, shy []int) error 
 		return nil
 	}
 	line := text[hs:he]
-	type brun struct {
-		s, e  int
-		level uint8
-	}
-	var brunBuf [1]brun
-	bruns := brunBuf[:0]
+	bruns := e.bruns[:0]
 	if sp.dir != RTL && isPlainASCII(line) {
 		// Without a right-to-left paragraph or any strong right-to-left character
 		// the algorithm gives every character level 0: one run, no resolution.
@@ -517,6 +523,7 @@ func (e *Engine) shapeLine(sp *Shaped, hs, he int, gids []int, shy []int) error 
 		}
 	}
 	e.bhs = hs
+	e.bruns = bruns
 	for _, br := range bruns {
 		// Split at group changes of the spans.
 		a := br.s

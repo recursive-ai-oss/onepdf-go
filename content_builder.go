@@ -73,6 +73,8 @@ type ContentBuilder struct {
 
 	gsKeys map[string]string // graphics-state parameters seen, by key, to the resource name
 
+	runBuf []byte // the codes of the run ShowGlyphRun is writing, kept between calls
+
 	fontSeen CreatedFont // the font SetFont looked up last, and its resource name
 	fontName string
 }

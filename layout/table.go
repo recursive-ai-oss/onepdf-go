@@ -682,6 +682,12 @@ type cellRes struct {
 	need float64
 }
 
+// cellNode is a cell's node with room for its one child, so that both are one allocation.
+type cellNode struct {
+	Node
+	kid [1]*Node
+}
+
 // layoutRows lays out global rows r0..r1 (one unit) with unlimited height,
 // or, for one row with conts, with the content given. It returns the row
 // boxes and false when something failed.
@@ -801,7 +807,10 @@ func (st *tableState) layoutRows(ctx *Context, r0, r1 int, H float64, conts []El
 		if st.rtl {
 			start = g.insE
 		}
-		cn := &Node{X: x0 + start, Y: dy, W: cr.r.W, H: cr.r.H, Tag: g.tag, Children: []*Node{cr.r.Node}, Name: "Cell"}
+		cc := &cellNode{}
+		cc.kid[0] = cr.r.Node
+		cc.Node = Node{X: x0 + start, Y: dy, W: cr.r.W, H: cr.r.H, Tag: g.tag, Children: cc.kid[:], Name: "Cell"}
+		cn := &cc.Node
 		boxes[g.row-r0].node.Children = append(boxes[g.row-r0].node.Children, cn)
 	}
 	return boxes, partial, nextConts, anyFit

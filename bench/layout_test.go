@@ -258,7 +258,13 @@ func opElement(bs []block) layout.Element {
 	return col
 }
 
-func renderOnepdf(d layoutDoc, w io.Writer) (int, error) {
+func renderOnepdf(d layoutDoc, w io.Writer) (int, error) { return renderOnepdfWith(d, w, false) }
+
+// renderOnepdfUntagged is the information row: the same document with the structure tree
+// turned off.
+func renderOnepdfUntagged(d layoutDoc, w io.Writer) (int, error) { return renderOnepdfWith(d, w, true) }
+
+func renderOnepdfWith(d layoutDoc, w io.Writer, untagged bool) (int, error) {
 	data, err := fontBytes()
 	if err != nil {
 		return 0, err
@@ -268,7 +274,7 @@ func renderOnepdf(d layoutDoc, w io.Writer) (int, error) {
 		return 0, err
 	}
 	fonts.Default = "Sans"
-	doc := &layout.Document{Fonts: fonts, DefaultStyle: layout.TextStyle{Size: 10, LineHeight: 1.2},
+	doc := &layout.Document{Fonts: fonts, Options: layout.Options{Untagged: untagged}, DefaultStyle: layout.TextStyle{Size: 10, LineHeight: 1.2},
 		Sections: []*layout.Section{{Size: layout.Size{W: d.w, H: d.h}, Margin: layout.All(d.margin), Content: opElement(d.blocks)}}}
 	pw := onepdf.NewDocumentWriter(w, onepdf.WithDocumentID(fixedID))
 	t := &opTarget{w: pw, fonts: map[*layout.FontFace]onepdf.CreatedFont{}}
@@ -456,7 +462,7 @@ var layoutEngines = []struct {
 	name   string
 	render func(layoutDoc, io.Writer) (int, error)
 }{
-	{"onepdf", renderOnepdf}, {"fpdf", renderFpdf}, {"gopdf", renderGopdf}, {"maroto", renderMaroto},
+	{"onepdf", renderOnepdf}, {"onepdf-untagged", renderOnepdfUntagged}, {"fpdf", renderFpdf}, {"gopdf", renderGopdf}, {"maroto", renderMaroto},
 }
 
 // checkLayoutOutput reads a rendered document back with onepdf: it must open,

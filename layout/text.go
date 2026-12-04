@@ -31,6 +31,9 @@ func Text(s string) *TextBlock { return &TextBlock{Paragraph: NewParagraph(s)} }
 type textCache struct {
 	sp *Shaped
 	pl *ParagraphLayout
+	// p is the paragraph as shaped: a copy of the block's, with the defaults filled in. The
+	// Shaped keeps pointing at it, so it lives as long as the cache entry does.
+	p Paragraph
 }
 
 // DefaultLineHeight is the line height, in ems, of a [TextBlock] whose style
@@ -43,7 +46,8 @@ func (t *TextBlock) shaped(ctx *Context) (*Shaped, bool) {
 	if tc := ctx.texts[t]; tc != nil {
 		return tc.sp, true
 	}
-	p := t.Paragraph
+	tc := &textCache{p: t.Paragraph}
+	p := &tc.p
 	if p.Style.LineHeight == 0 && ctx.Engine.Defaults.LineHeight == 0 {
 		p.Style.LineHeight = DefaultLineHeight
 	}
@@ -53,7 +57,7 @@ func (t *TextBlock) shaped(ctx *Context) (*Shaped, bool) {
 	if p.Direction == Auto {
 		p.Direction = ctx.Direction()
 	}
-	sp, err := ctx.Engine.Shape(&p)
+	sp, err := ctx.Engine.Shape(p)
 	if err != nil {
 		ctx.Fail(err)
 		return nil, false
@@ -66,7 +70,8 @@ func (t *TextBlock) shaped(ctx *Context) (*Shaped, bool) {
 	for _, n := range sp.Notes {
 		ctx.Note("%s", n)
 	}
-	ctx.texts[t] = &textCache{sp: sp}
+	tc.sp = sp
+	ctx.texts[t] = tc
 	return sp, true
 }
 

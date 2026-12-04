@@ -3,9 +3,24 @@ package onepdf
 import (
 	"math"
 	"runtime"
+	"sync"
 
 	"recursiveai.org/go/onepdf/internal/deflate"
 )
+
+// pageBufPool holds the content buffers of committed pages. A page's content is written
+// into a buffer that is free again once it has been compressed, and the next page is
+// about as long, so it starts with room for it.
+var pageBufPool = sync.Pool{New: func() any { return new([]byte) }}
+
+// putPageBuf returns a page's content buffer after its last use. Buffers that grew very
+// large are left to the collector.
+func putPageBuf(b []byte) {
+	if cap(b) > 0 && cap(b) <= 4<<20 {
+		b = b[:0]
+		pageBufPool.Put(&b)
+	}
+}
 
 // leafSize is how many pages one node of the page tree holds.
 const leafSize = 64
@@ -149,6 +164,9 @@ func (w *DocumentWriter) openPage(width, height float64, rotate int) (*StreamPag
 	}
 	p := &StreamPage{w: w, index: len(w.pageRefs), ref: ref, width: width, height: height, rotate: rotate, boxes: map[string]Rect{}, spKey: -1}
 	p.ContentBuilder = newContentBuilder(writerHost{w})
+	if bp := pageBufPool.Get().(*[]byte); cap(*bp) > 0 {
+		p.ContentBuilder.w.buf = (*bp)[:0]
+	}
 	w.pageRefs = append(w.pageRefs, ref)
 	w.pageObjs = append(w.pageObjs, height)
 	w.leafKids.push(ref)
@@ -437,7 +455,10 @@ func (w *DocumentWriter) commitPage(p *StreamPage) error {
 	if compress && runtime.GOMAXPROCS(0) > 1 {
 		// Compress on another goroutine; drain writes the result in order.
 		ch := make(chan []byte, 1)
-		go func() { ch <- deflate.Zlib(content) }()
+		go func() {
+			ch <- deflate.Zlib(content)
+			putPageBuf(content)
+		}()
 		w.pending = append(w.pending, &pendingPage{cref: cref, dict: cdict, data: ch, page: p.ref, pageDc: pd})
 		for len(w.pending) > maxPendingPages {
 			w.drainOne()
@@ -446,6 +467,7 @@ func (w *DocumentWriter) commitPage(p *StreamPage) error {
 		data := content
 		if compress {
 			data = deflate.Zlib(content)
+			defer putPageBuf(content)
 		}
 		if err := w.writeObject(cref, &Stream{dict: cdict, data: data}); err != nil {
 			return err

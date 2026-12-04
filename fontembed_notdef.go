@@ -15,31 +15,71 @@ import (
 // ISO 19005 6.2.11.8 forbids it in PDF/A.
 
 // ocGroupNames names the optional content group or membership dictionary an
-// /OC marked-content property list points at.
+// /OC marked-content property list points at. A membership dictionary lists
+// the names of its groups; one that lists another membership dictionary (or
+// itself) is followed with an explicit stack and a visited set, so a loop in
+// the file ends the walk instead of the stack.
 func ocGroupNames(pd Object) string {
 	d, _ := pd.(*Dict)
 	if d == nil {
 		return ""
 	}
-	if ty, _ := d.Name("Type"); ty == "OCMD" {
-		var names []string
+	if ty, _ := d.Name("Type"); ty != "OCMD" {
+		if s, ok := d.Text("Name"); ok {
+			return decodeTextString(s)
+		}
+		return ""
+	}
+	// Each frame is a membership dictionary and the next entry of its /OCGs to read.
+	type frame struct {
+		members []Object
+		next    int
+	}
+	members := func(d *Dict) []Object {
 		switch g := d.Get("OCGs").(type) {
 		case *Dict:
-			names = append(names, ocGroupNames(g))
+			return []Object{g}
 		case *Array:
+			var out []Object
 			for i := 0; i < g.Len() && i < 64; i++ {
-				if gd, ok := g.Get(i).(*Dict); ok {
-					names = append(names, ocGroupNames(gd))
-				}
+				out = append(out, g.Get(i))
 			}
+			return out
 		}
-		return strings.Join(names, ", ")
+		return nil
 	}
-	if s, ok := d.Text("Name"); ok {
-		return decodeTextString(s)
+	var names []string
+	seen := map[*Dict]bool{d: true}
+	stack := []frame{{members: members(d)}}
+	for len(stack) > 0 && len(names) < ocNameCap {
+		top := &stack[len(stack)-1]
+		if top.next >= len(top.members) {
+			stack = stack[:len(stack)-1]
+			continue
+		}
+		gd, _ := top.members[top.next].(*Dict)
+		top.next++
+		if gd == nil || seen[gd] {
+			continue
+		}
+		if ty, _ := gd.Name("Type"); ty == "OCMD" {
+			if len(stack) < maxOCDepth {
+				seen[gd] = true
+				stack = append(stack, frame{members: members(gd)})
+			}
+			continue
+		}
+		n := ""
+		if s, ok := gd.Text("Name"); ok {
+			n = decodeTextString(s)
+		}
+		names = append(names, n)
 	}
-	return ""
+	return strings.Join(names, ", ")
 }
+
+// ocNameCap bounds the names collected from one membership dictionary.
+const ocNameCap = 4096
 
 // NotdefSource says where a text operator was found.
 type NotdefSource int

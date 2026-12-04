@@ -112,13 +112,13 @@ func FuzzCheckPDFUA(f *testing.F) {
 		if err != nil {
 			return
 		}
-		a := d.CheckPDFUA(PDFUA1)
-		if again := d.CheckPDFUA(PDFUA1); len(a) != len(again) {
+		a := d.checkPDFUA(uaPart1)
+		if again := d.checkPDFUA(uaPart1); len(a) != len(again) {
 			t.Fatalf("not deterministic: %d then %d findings", len(a), len(again))
 		}
-		d.CheckPDFUA(PDFUA2)
-		d.PreparePDFUA(WithPDFUAPart(PDFUA2), WithPDFUALanguage("en"))
+		d.checkPDFUA(uaPart2)
+		d.preparePDFUA(testUAPart(uaPart2), testUALanguage("en"))
 		var out bytes.Buffer
-		d.Save(&out, WithPDFUA(WithPDFUALanguage("en")))
+		d.Save(&out, withPDFUATest(testUALanguage("en")))
 	})
 }

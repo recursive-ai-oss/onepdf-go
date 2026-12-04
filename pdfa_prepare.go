@@ -7,8 +7,8 @@ import (
 	"recursiveai.org/go/onepdf/internal/fontdata"
 )
 
-// pdfaRun is PreparePDFA (prep set) and CheckPDFA: prepare, when asked, then check.
-func (d *Document) pdfaRun(ctx context.Context, o pdfaConfig, prep, dropEnc, saving bool) ([]PDFAViolation, error) {
+// pdfaRun is the PDF/A preparation (prep set) and check: prepare, when asked, then check.
+func (d *Document) pdfaRun(ctx context.Context, o pdfaConfig, prep, dropEnc, saving bool) ([]pdfaViolation, error) {
 	if prep {
 		if err := d.pdfaPrepare(ctx, o); err != nil {
 			return nil, err
@@ -33,7 +33,7 @@ func (d *Document) pdfaPrepare(ctx context.Context, o pdfaConfig) error {
 	if err := d.pdfaMetadata(o); err != nil {
 		return err
 	}
-	if o.Conformance == PDFAConformanceA {
+	if o.Conformance == pdfaConformanceA {
 		cat := d.Catalog()
 		if cat != nil && !cat.Has("Lang") && o.Language != "" {
 			if err := cat.Set("Lang", TextString(o.Language)); err != nil {

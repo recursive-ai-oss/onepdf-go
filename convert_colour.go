@@ -51,7 +51,7 @@ func (cv *converter) colour(o pdfaConfig) error {
 			}
 			intent = "RGB"
 		}
-		cv.change(ChangeOutputIntentAdded, 1, "an output intent with a generated "+intent+" profile was added")
+		cv.change(changeOutputIntentAdded, 1, "an output intent with a generated "+intent+" profile was added")
 	}
 	needRGB := hasRGB && intent != "RGB"
 	needCMYK := hasCMYK && intent != "CMYK"
@@ -126,7 +126,7 @@ func (cv *converter) colour(o pdfaConfig) error {
 			n++
 		}
 	}
-	cv.change(ChangeColourSpacesAdded, n, "DefaultRGB and DefaultCMYK colour spaces were added to the resource dictionaries")
+	cv.change(changeColourSpacesAdded, n, "DefaultRGB and DefaultCMYK colour spaces were added to the resource dictionaries")
 	return nil
 }
 
@@ -169,6 +169,6 @@ func (cv *converter) metadata(o pdfaConfig) error {
 	if err := d.SetXMP(d.pdfaXMP(o)); err != nil {
 		return err
 	}
-	cv.change(ChangeMetadataWritten, 1, "the XMP metadata was written from the information dictionary")
+	cv.change(changeMetadataWritten, 1, "the XMP metadata was written from the information dictionary")
 	return nil
 }

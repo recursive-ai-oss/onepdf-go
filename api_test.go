@@ -87,14 +87,13 @@ func TestContextTwins(t *testing.T) {
 	want := []string{
 		"Document.Save", "Document.SaveIncremental", "Document.SaveFile", "Document.Flatten", "Document.ImportPages",
 		"Document.Tag", "Document.ApplyTags", "Document.PlanTags",
-		"Document.RemoveTags", "Document.CheckPDFA", "Document.PreparePDFA", "Document.CheckPDFUA", "Document.PreparePDFUA",
-		"Document.ConvertToPDFA", "Document.ConvertToPDFAFile", "Document.EmbedSubstituteFonts",
+		"Document.RemoveTags", "Document.EmbedSubstituteFonts",
 		"Document.MatchEmbeddedFontWidths", "Document.FindNotdefText", "Document.RemoveNotdefText",
 		"Document.AddTextStamp", "Document.AddImageStamp", "Document.AddMissingToUnicode",
 		"AcroForm.GenerateMissingAppearances", "AcroForm.ResetAll", "AcroForm.Fill",
 		"Page.Interpret", "Stream.Decode", "Stream.DecodePartial", "Stream.DecodeImage",
 		"DocumentWriter.Finish", "StructTree.FindMissingContent",
-		"Open", "OpenBytes", "OpenFile", "OpenReader", "Merge", "Split", "SplitEvery", "ConvertPDFA", "ConvertPDFAFile", "ConvertPDFAReader",
+		"Open", "OpenBytes", "OpenFile", "OpenReader", "Merge", "Split", "SplitEvery",
 	}
 	have := map[string]*ast.FuncDecl{}
 	for _, f := range parseRoot(t) {

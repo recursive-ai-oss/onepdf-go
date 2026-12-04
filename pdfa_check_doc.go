@@ -65,7 +65,7 @@ func (c *pdfaCheck) catalog() {
 	c.metadata(cat)
 	c.optionalContent(cat)
 	c.embeddedFiles()
-	if c.o.Conformance == PDFAConformanceA {
+	if c.o.Conformance == pdfaConformanceA {
 		c.levelA(cat, cnum)
 	}
 }

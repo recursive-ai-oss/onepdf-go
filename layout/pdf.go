@@ -68,7 +68,7 @@ func WithViewerPreferences(p onepdf.ViewerPreferences) PDFOption {
 
 // WithSaveOptions writes the document through the core library's save, so
 // the options of [onepdf.Document.Save] apply to layout output: a PDF/UA
-// conformance save ([onepdf.WithPDFUA]), encryption, object streams, the
+// conformance save ([pdfua.WithPDFUA]), encryption, object streams, the
 // version. The pages are laid out into memory first, opened as an editable
 // [onepdf.Document] and saved with the options; the whole file is in memory
 // while that happens, where a plain [Document.WritePDF] streams. A save that

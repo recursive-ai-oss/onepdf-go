@@ -9,6 +9,7 @@ import (
 
 	"recursiveai.org/go/onepdf"
 	"recursiveai.org/go/onepdf/device"
+	"recursiveai.org/go/onepdf/pdfua"
 	"recursiveai.org/go/onepdf/text"
 )
 
@@ -281,7 +282,7 @@ func TestStructureStaleAfterPreparePDFUA(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := doc.Structure()
-	_, _ = doc.PreparePDFUA()
+	_, _ = pdfua.Prepare(doc)
 	if !old.IsStale() {
 		t.Fatal("the tree read before PreparePDFUA is not stale")
 	}

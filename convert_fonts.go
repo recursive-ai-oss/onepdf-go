@@ -72,7 +72,7 @@ func (cv *converter) fonts(o pdfaConfig) error {
 		if err != nil {
 			return pdfaFontErr(err)
 		}
-		cv.change(ChangeFontsEmbedded, rep.EmbeddedCount, "fonts without a program got a subset of a substitute face")
+		cv.change(changeFontsEmbedded, rep.EmbeddedCount, "fonts without a program got a subset of a substitute face")
 	}
 	repaired += cv.fixWidthsAndEncodings(o)
 	if rep, err := d.MatchEmbeddedFontWidthsContext(cv.ctx); err == nil && rep != nil {
@@ -84,7 +84,7 @@ func (cv *converter) fonts(o pdfaConfig) error {
 		}
 		repaired += n
 	}
-	cv.change(ChangeFontsRepaired, repaired, "font dictionaries, descriptors and widths were repaired")
+	cv.change(changeFontsRepaired, repaired, "font dictionaries, descriptors and widths were repaired")
 	return nil
 }
 
@@ -267,7 +267,7 @@ func (cv *converter) fixWidthsAndEncodings(o pdfaConfig) int {
 		if st == "TrueType" {
 			n += cv.fixTrueTypeEncoding(f)
 		}
-		if o.Conformance == PDFAConformanceU && !f.Has("ToUnicode") && !pdfaToUnicodeExemptFont(f) {
+		if o.Conformance == pdfaConformanceU && !f.Has("ToUnicode") && !pdfaToUnicodeExemptFont(f) {
 			n += cv.makeToUnicode(f)
 		}
 	}

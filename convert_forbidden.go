@@ -226,7 +226,7 @@ func (cv *converter) forbidden(o pdfaConfig) error {
 		}
 	}
 	if sigs > 0 {
-		cv.change(ChangeForbiddenEntriesRemoved, sigs, "signature values were removed; the rewritten file cannot carry them")
+		cv.change(changeForbiddenEntriesRemoved, sigs, "signature values were removed; the rewritten file cannot carry them")
 		cv.warn("%d signature value(s) were removed: a rewritten file cannot carry a signature; the signature field stays, empty", sigs)
 	}
 	if names := cat.Dict("Names"); names != nil && names.Has("JavaScript") {
@@ -237,15 +237,15 @@ func (cv *converter) forbidden(o pdfaConfig) error {
 	if err != nil {
 		return err
 	}
-	cv.change(ChangeAnnotationsRemoved, annots, "annotations PDF/A forbids (sound, movie, 3D, hidden) were removed")
-	cv.change(ChangeActionsRemoved, actions, "actions and additional actions PDF/A forbids were removed")
-	cv.change(ChangeExternalReferencesRemoved, ext, "external stream references were dropped")
-	cv.change(ChangeMetadataRemoved, meta, "metadata streams on objects other than the catalog were removed")
+	cv.change(changeAnnotationsRemoved, annots, "annotations PDF/A forbids (sound, movie, 3D, hidden) were removed")
+	cv.change(changeActionsRemoved, actions, "actions and additional actions PDF/A forbids were removed")
+	cv.change(changeExternalReferencesRemoved, ext, "external stream references were dropped")
+	cv.change(changeMetadataRemoved, meta, "metadata streams on objects other than the catalog were removed")
 	nfiles, err := cv.embeddedFiles(o, specs)
 	if err != nil {
 		return err
 	}
-	cv.change(ChangeForbiddenEntriesRemoved, entries, "entries PDF/A forbids were removed")
+	cv.change(changeForbiddenEntriesRemoved, entries, "entries PDF/A forbids were removed")
 	_ = nfiles
 	_ = files
 	_ = recomp
@@ -377,6 +377,6 @@ func (cv *converter) recompress(s *Stream) error {
 	if err := s.SetStoredBytes(deflate.Zlib(data)); err != nil {
 		return err
 	}
-	cv.change(ChangeStreamsRecompressed, 1, "LZW streams were stored again with Flate")
+	cv.change(changeStreamsRecompressed, 1, "LZW streams were stored again with Flate")
 	return nil
 }

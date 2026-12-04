@@ -40,9 +40,8 @@ func TestDuplicatePossibleIsConservative(t *testing.T) {
 
 func TestFakeBoldIsCollapsed(t *testing.T) {
 	gs := run("Bold", 20, 300, 10)
-	for _, g := range run("Bold", 20.4, 300, 10) { // a tenth of an em to the right: the same glyphs again
-		gs = append(gs, g)
-	}
+	// A tenth of an em to the right: the same glyphs again.
+	gs = append(gs, run("Bold", 20.4, 300, 10)...)
 	p := analyze(gs, defaults())
 	if len(p.Glyphs) != 4 {
 		t.Fatalf("%d glyphs kept, want 4", len(p.Glyphs))

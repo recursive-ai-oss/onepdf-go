@@ -149,12 +149,27 @@ func (in *interp) showString(s *stream, b []byte) {
 		b, cut = b[:room], true
 	}
 	in.glyphs += len(b)
-	run := &device.GlyphRun{
+	// A run is valid only for the ShowText call (see device.Device), so one run
+	// and one glyph buffer serve every string of the page. Clipping modes keep
+	// their runs until the text object ends, and Type 3 glyph procedures run
+	// nested strings while the run is still being read; both get their own.
+	var run *device.GlyphRun
+	var buf []device.Glyph
+	if g.mode.Clips() || fe.type3 {
+		run = &device.GlyphRun{}
+		buf = make([]device.Glyph, 0, len(b))
+	} else {
+		run = &in.runBuf
+		if cap(in.glyphBuf) < len(b) {
+			in.glyphBuf = make([]device.Glyph, 0, len(b))
+		}
+		buf = in.glyphBuf[:0]
+	}
+	*run = device.GlyphRun{
 		Font: fe.dev, Size: g.size, Mode: g.mode,
 		CharSpacing: g.tc, WordSpacing: g.tw, HScale: g.th, Rise: g.rise,
-		Matrix: s.tm, Vertical: vert, Codes: b,
+		Matrix: s.tm, Vertical: vert, Codes: b, Glyphs: buf,
 	}
-	run.Glyphs = make([]device.Glyph, 0, len(b))
 	var x, y float64
 	for i := 0; i < len(b); {
 		code, n := tf.nextCode(b[i:])
@@ -194,6 +209,9 @@ func (in *interp) showString(s *stream, b []byte) {
 		run.Glyphs = append(run.Glyphs, gl)
 	}
 	run.AdvX, run.AdvY = x, y
+	if run == &in.runBuf {
+		in.glyphBuf = run.Glyphs[:0]
+	}
 	if in.hidden == 0 && in.spendCall() {
 		in.dev.ShowText(run, &g.st)
 	}

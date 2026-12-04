@@ -3,6 +3,7 @@ package layout
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"sync"
 
@@ -84,6 +85,31 @@ type FontFace struct {
 
 	metricsOnce sync.Once
 	metricsVal  onefont.Metrics
+
+	minAdvOnce sync.Once
+	minAdvEm   float64
+}
+
+// minASCIIAdvance is the narrowest advance of the printable ASCII characters, in ems; 0 when the
+// face lacks one of them. A line of n such characters is at least n times this wide before kerning.
+func (f *FontFace) minASCIIAdvance() float64 {
+	f.minAdvOnce.Do(func() {
+		upem := float64(f.Font.UnitsPerEm())
+		lo := math.Inf(1)
+		for r := rune(0x20); r < 0x7f; r++ {
+			g := f.Font.GlyphIndex(r)
+			if g == 0 {
+				lo = 0
+				break
+			}
+			lo = min(lo, float64(f.Font.Advance(g))/upem)
+		}
+		if math.IsInf(lo, 1) || upem <= 0 {
+			lo = 0
+		}
+		f.minAdvEm = lo
+	})
+	return f.minAdvEm
 }
 
 // metrics returns the face's metrics, read from the font tables once.

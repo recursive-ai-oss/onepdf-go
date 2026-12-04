@@ -40,6 +40,14 @@ func (f *embeddedFont) glyphAdvance(gid int) float64 {
 }
 
 func (f *embeddedFont) encodeGlyphAdvance(gid int, text string) ([]byte, bool, float64, error) {
+	// A glyph shown before, with its text and advance already in the tables, is answered
+	// from them: this is nearly every glyph of a long document.
+	if uint(gid) < uint(len(f.knownSet)) && f.knownSet[gid] && uint(gid) < uint(len(f.advances)) && f.codes != nil {
+		old, adv := f.knownText[gid], f.advances[gid]
+		if adv >= 0 && (old != "" || text == "") {
+			return f.codes[2*gid : 2*gid+2 : 2*gid+2], text != "" && old == text, float64(adv), nil
+		}
+	}
 	if gid < 0 || gid >= f.file.GlyphCount() {
 		return nil, false, 0, argErr("glyph %d is not in the font (it has %d)", gid, f.file.GlyphCount())
 	}
@@ -114,7 +122,9 @@ func (b *ContentBuilder) ShowGlyphRun(x, y float64, glyphs []ShapedGlyph, text s
 	// A quarter of a thousandth of an em, and never more than glyphGapTolerance.
 	gapTol := math.Min(glyphGapTolerance, size*glyphGapEm)
 	b.w.op("BT")
-	b.w.nums(1, 0, 0, 1, x, y)
+	b.w.raw("1 0 0 1 ")
+	b.w.num(x)
+	b.w.num(y)
 	b.w.op("Tm")
 	pen, cur, total := x, x, 0.0
 	open := false

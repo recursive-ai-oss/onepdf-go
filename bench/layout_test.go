@@ -184,27 +184,43 @@ func (c *opCanvas) GlyphRun(r *layout.GlyphRun) {
 		gl[i] = onepdf.ShapedGlyph{GID: int(g.ID), DX: float64(g.X-pen) * 1000 / r.Size, DY: float64(-g.Y) * 1000 / r.Size, Advance: g.Advance * 1000 / r.Size}
 		pen = g.X + g.Advance
 	}
-	// UTF-16 offset of every byte of the run's text, built once.
-	u16 := c.t.u16[:0]
-	for range len(r.Text) + 1 {
-		u16 = append(u16, 0)
-	}
-	c.t.u16 = u16
-	n := 0
-	for i, ch := range r.Text {
-		u16[i] = n
-		n++
-		if ch >= 0x10000 {
-			n++ // a surrogate pair
-		}
-		for j := i + 1; j < len(r.Text) && !utf8.RuneStart(r.Text[j]); j++ {
-			u16[j] = n
+	ascii := true
+	for i := 0; i < len(r.Text); i++ {
+		if r.Text[i] >= 0x80 {
+			ascii = false
+			break
 		}
 	}
-	u16[len(r.Text)] = n
-	for _, cl := range r.Clusters {
-		for i := cl.GlyphStart; i < cl.GlyphEnd && i < len(gl); i++ {
-			gl[i].Cluster = u16[cl.TextStart]
+	if ascii {
+		// A byte offset in ASCII text is already a UTF-16 offset.
+		for _, cl := range r.Clusters {
+			for i := cl.GlyphStart; i < cl.GlyphEnd && i < len(gl); i++ {
+				gl[i].Cluster = cl.TextStart
+			}
+		}
+	} else {
+		// UTF-16 offset of every byte of the run's text, built once.
+		u16 := c.t.u16[:0]
+		for range len(r.Text) + 1 {
+			u16 = append(u16, 0)
+		}
+		c.t.u16 = u16
+		n := 0
+		for i, ch := range r.Text {
+			u16[i] = n
+			n++
+			if ch >= 0x10000 {
+				n++ // a surrogate pair
+			}
+			for j := i + 1; j < len(r.Text) && !utf8.RuneStart(r.Text[j]); j++ {
+				u16[j] = n
+			}
+		}
+		u16[len(r.Text)] = n
+		for _, cl := range r.Clusters {
+			for i := cl.GlyphStart; i < cl.GlyphEnd && i < len(gl); i++ {
+				gl[i].Cluster = u16[cl.TextStart]
+			}
 		}
 	}
 	pg.ShowGlyphRun(r.Glyphs[0].X, pg.Height()-r.Y, gl, r.Text)

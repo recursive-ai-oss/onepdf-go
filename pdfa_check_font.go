@@ -271,7 +271,7 @@ func (c *pdfaCheck) type3(f *Dict, num int) {
 
 // toUnicode applies 6.2.11.7 at levels U and A: every font maps its codes to Unicode, unless the encoding already does.
 func (c *pdfaCheck) toUnicode(f *Dict, num int, st Name, name string, cidFont *Dict) {
-	if c.o.Conformance == PDFAConformanceB {
+	if c.o.Conformance == pdfaConformanceB {
 		return
 	}
 	if f.Has("ToUnicode") {
@@ -425,7 +425,7 @@ func (c *pdfaCheck) notdef() {
 // toUnicodeValues applies the last part of 6.2.11.7: a /ToUnicode map must not give a shown code the value
 // U+0000, U+FEFF or U+FFFE.
 func (c *pdfaCheck) toUnicodeValues() {
-	if c.o.Conformance == PDFAConformanceB {
+	if c.o.Conformance == pdfaConformanceB {
 		return
 	}
 	for _, f := range c.fonts {

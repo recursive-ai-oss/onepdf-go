@@ -5,13 +5,13 @@ import "testing"
 func BenchmarkCheckPDFUA(b *testing.B) {
 	for _, name := range []string{"ok-rich", "every-finding"} {
 		d := uaOpen(b, name, false)
-		if want := len(d.CheckPDFUA(PDFUA1)); name == "ok-rich" && want != 0 {
+		if want := len(d.checkPDFUA(uaPart1)); name == "ok-rich" && want != 0 {
 			b.Fatalf("%s: %d findings", name, want)
 		}
 		b.Run(name, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				d.CheckPDFUA(PDFUA1)
+				d.checkPDFUA(uaPart1)
 			}
 		})
 	}
@@ -19,7 +19,7 @@ func BenchmarkCheckPDFUA(b *testing.B) {
 	b.Run("part2", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			d.CheckPDFUA(PDFUA2)
+			d.checkPDFUA(uaPart2)
 		}
 	})
 }

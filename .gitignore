@@ -15,6 +15,8 @@
 !/go.sum
 !/redact/
 !/sign/
+!/pdfa/
+!/pdfua/
 !/tools/
 !/THIRD-PARTY-NOTICES.md
 !/.github/

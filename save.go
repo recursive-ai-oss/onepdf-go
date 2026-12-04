@@ -44,10 +44,12 @@ type saveConfig struct {
 	id          []byte
 	encAction   encAction
 	encSettings encryptSettings
-	// ua is set by WithPDFUA; capVersion lowers the header of a conformance save (ISO 14289-1 6.1).
+	// ua is set by pdfua.WithPDFUA; capVersion lowers the header of a conformance save (ISO 14289-1 6.1).
 	ua         *uaConfig
+	uaErr      func([]uaViolation) error // builds the error of a refused PDF/UA save
 	capVersion string
-	pdfa       *pdfaConfig // set by WithPDFA; combines with ua in one conformance save
+	pdfa       *pdfaConfig // set by pdfa.WithPDFA; combines with ua in one conformance save
+	pdfaErr    func([]pdfaViolation) error
 }
 
 // WithXRefFormat sets the cross-reference format. The default is XRefAuto.

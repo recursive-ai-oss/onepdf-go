@@ -2,6 +2,7 @@ package onepdf
 
 import (
 	"math"
+	"sort"
 	"unicode/utf16"
 )
 
@@ -14,7 +15,21 @@ type glyphAdvancer interface {
 func (f *embeddedFont) glyphAdvance(gid int) float64 {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.emb.Advance(gid)
+	if gid >= 0 && gid < len(f.advances) {
+		if a := f.advances[gid]; a >= 0 {
+			return float64(a)
+		}
+	} else if gid >= 0 && gid < f.file.GlyphCount() {
+		f.advances = make([]int32, f.file.GlyphCount())
+		for i := range f.advances {
+			f.advances[i] = -1
+		}
+	}
+	a := f.emb.Advance(gid)
+	if gid >= 0 && gid < len(f.advances) {
+		f.advances[gid] = int32(a)
+	}
+	return a
 }
 
 // ShowGlyphRun draws shaped glyphs like DrawGlyphRun, but writes the run as
@@ -44,24 +59,10 @@ func (b *ContentBuilder) ShowGlyphRun(x, y float64, glyphs []ShapedGlyph, text s
 			return 0
 		}
 	}
-	units := utf16.Encode([]rune(text))
-	starts := map[int]bool{}
-	for _, g := range glyphs {
-		if g.Cluster < 0 || g.Cluster >= len(units) && len(units) > 0 || len(units) == 0 && g.Cluster != 0 {
-			b.fail(argErr("a cluster index lies outside the text"))
-			return 0
-		}
-		starts[g.Cluster] = true
-	}
-	clusterText := func(c int) string {
-		end := len(units)
-		for k := c + 1; k < len(units); k++ {
-			if starts[k] {
-				end = k
-				break
-			}
-		}
-		return string(utf16.Decode(units[c:end]))
+	clusterText, ok := glyphClusterText(glyphs, text)
+	if !ok {
+		b.fail(argErr("a cluster index lies outside the text"))
+		return 0
 	}
 	size := b.ts.size
 	b.w.op("BT")
@@ -70,6 +71,7 @@ func (b *ContentBuilder) ShowGlyphRun(x, y float64, glyphs []ShapedGlyph, text s
 	pen, cur, total := x, x, 0.0
 	open := false
 	var run []byte
+	var codeBuf [4][]byte
 	flushRun := func() {
 		if len(run) > 0 {
 			b.w.str(run)
@@ -83,7 +85,7 @@ func (b *ContentBuilder) ShowGlyphRun(x, y float64, glyphs []ShapedGlyph, text s
 			j++
 		}
 		ctext := clusterText(glyphs[i].Cluster)
-		codes := make([][]byte, 0, j-i)
+		codes := codeBuf[:0]
 		wrap := j-i > 1
 		for k := i; k < j; k++ {
 			t := ctext
@@ -151,4 +153,45 @@ func (b *ContentBuilder) ShowGlyphRun(x, y float64, glyphs []ShapedGlyph, text s
 		total = 0
 	}
 	return total
+}
+
+// glyphClusterText validates the cluster indexes of glyphs against text and
+// returns the function that gives the text of the cluster starting at a UTF-16
+// index: from there to the next cluster start. ok is false when an index lies
+// outside the text. Text that is all ASCII, the usual case, is sliced without
+// converting it.
+func glyphClusterText(glyphs []ShapedGlyph, text string) (func(c int) string, bool) {
+	ascii := true
+	for i := 0; i < len(text); i++ {
+		if text[i] >= 0x80 {
+			ascii = false
+			break
+		}
+	}
+	var units []uint16
+	n := len(text)
+	if !ascii {
+		units = utf16.Encode([]rune(text))
+		n = len(units)
+	}
+	starts := make([]int, 0, 16)
+	for _, g := range glyphs {
+		if g.Cluster < 0 || g.Cluster >= n && n > 0 || n == 0 && g.Cluster != 0 {
+			return nil, false
+		}
+		if len(starts) == 0 || starts[len(starts)-1] != g.Cluster {
+			starts = append(starts, g.Cluster)
+		}
+	}
+	sort.Ints(starts)
+	return func(c int) string {
+		end := n
+		if k := sort.SearchInts(starts, c+1); k < len(starts) {
+			end = starts[k]
+		}
+		if ascii {
+			return text[c:end]
+		}
+		return string(utf16.Decode(units[c:end]))
+	}, true
 }

@@ -3,6 +3,7 @@ package layout
 import (
 	"sort"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -451,6 +452,8 @@ func (pl *ParagraphLayout) Draw(c Canvas, x, y float64, first, count int) {
 	}
 }
 
+var orderPool = sync.Pool{New: func() any { return new([]drawItem) }}
+
 type drawItem struct {
 	it    *item
 	hyph  bool
@@ -460,10 +463,25 @@ type drawItem struct {
 
 func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 	n := l.t - l.a
-	var order []drawItem
+	// The line's items are ordered in a scratch slice taken from a pool: a line has about
+	// as many items as characters, and drawing is where most allocation used to be.
+	ob := orderPool.Get().(*[]drawItem)
+	order := (*ob)[:0]
+	defer func() {
+		clear(order) // drop the item pointers
+		*ob = order[:0]
+		orderPool.Put(ob)
+	}()
+	nGlyphs := 0
 	for i := l.a; i < l.t; i++ {
 		order = append(order, drawItem{it: &sp.items[i], level: sp.items[i].level})
+		nGlyphs += int(sp.items[i].g1 - sp.items[i].g0)
 	}
+	// One backing array per line serves every run's glyphs and clusters; a run
+	// is cut to its own length when it ends, so appending to one never reaches
+	// the next.
+	glyphSlab := make([]Glyph, nGlyphs+1)
+	clusterSlab := make([]Cluster, len(order)+1)
 	if l.Hyphen && n > 0 {
 		last := &sp.items[l.t-1]
 		hg := sp.hyphenFor(last.face, last.size)
@@ -526,12 +544,14 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 	type run struct {
 		gr      GlyphRun
 		pal     ColorPalette
-		first   *drawItem
+		first   drawItem
 		lastEnd int
 		lastSt  int
+		t0      int // where a left-to-right run's text starts in sp.text
 	}
+	var curBuf run
 	var cur *run
-	var runs []*run
+	runs := make([]run, 0, 2)
 	flush := func() {
 		if cur == nil {
 			return
@@ -547,7 +567,13 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 				cl[a], cl[b] = cl[b], cl[a]
 			}
 		}
-		runs = append(runs, cur)
+		ng, nc := len(cur.gr.Glyphs), len(cur.gr.Clusters)
+		cur.gr.Glyphs = cur.gr.Glyphs[:ng:ng]
+		cur.gr.Clusters = cur.gr.Clusters[:nc:nc]
+		if ng <= len(glyphSlab) && nc <= len(clusterSlab) && ng > 0 && &cur.gr.Glyphs[0] == &glyphSlab[:1][0] {
+			glyphSlab, clusterSlab = glyphSlab[ng:], clusterSlab[min(nc, len(clusterSlab)):]
+		}
+		runs = append(runs, *cur)
 		cur = nil
 	}
 	type seg struct {
@@ -606,11 +632,13 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 		}
 		if !same {
 			flush()
-			cur = &run{first: d}
+			curBuf = run{first: *d, t0: int(it.start)}
+			cur = &curBuf
 			if st.Palette != nil {
 				cur.pal = *st.Palette
 			}
-			cur.gr = GlyphRun{Font: it.face, Size: it.size, Color: *st.Color, Y: baseY - it.raise, RTL: rtl, Hyphen: d.hyph, Raise: it.raise}
+			cur.gr = GlyphRun{Font: it.face, Size: it.size, Color: *st.Color, Y: baseY - it.raise, RTL: rtl, Hyphen: d.hyph, Raise: it.raise,
+				Glyphs: glyphSlab[:0], Clusters: clusterSlab[:0]}
 			cur.lastSt, cur.lastEnd = int(it.start), int(it.end)
 			if d.hyph {
 				cur.gr.Text = "\u00ad"
@@ -690,9 +718,10 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 				}
 				cur.lastSt = int(it.start)
 			} else {
+				// A left-to-right run covers contiguous text, so its text is a slice of the paragraph's.
 				cl.TextStart = len(cur.gr.Text)
 				cl.TextEnd = cl.TextStart + len(txt)
-				cur.gr.Text += txt
+				cur.gr.Text = sp.text[cur.t0:it.end]
 				cur.lastEnd = int(it.end)
 			}
 			r, w := utf8.DecodeRuneInString(txt)
@@ -713,7 +742,12 @@ func (sp *Shaped) drawLine(c Canvas, l *Line, ox, oy float64) {
 		}
 	}
 	flush()
-	for _, r := range runs {
+	for ri := range runs {
+		r := &runs[ri]
+		if r.gr.Hyphen || r.gr.Font.colors() == nil {
+			c.GlyphRun(&r.gr) // nothing to split: no colour glyphs
+			continue
+		}
 		for _, part := range splitColorLayersIn(&r.gr, r.pal) {
 			c.GlyphRun(part)
 		}

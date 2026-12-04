@@ -450,6 +450,7 @@ type Context struct {
 	tagSlab  []Tag
 	nodeSlab []Node
 	textSlab []textRec
+	plain    plainCache
 
 	path  []pathEntry
 	depth int

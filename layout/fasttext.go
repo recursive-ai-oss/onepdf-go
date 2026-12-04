@@ -1,6 +1,9 @@
 package layout
 
-import "math"
+import (
+	"math"
+	"slices"
+)
 
 // The usual cell, label or heading is one short line of plain text in one font. Running it through
 // the whole paragraph pipeline (items, break opportunities, prefix sums, a line table, a draw pass
@@ -151,22 +154,34 @@ func (t *TextBlock) plainStart(ctx *Context) (text string, st TextStyle, face *F
 		return
 	}
 	e := ctx.Engine
-	base := e.Defaults.merge(&p.Style)
-	if p.Style.LineHeight == 0 && e.Defaults.LineHeight == 0 {
-		base.LineHeight = DefaultLineHeight
-	}
-	st = base.merge(&p.Spans[0].Style)
-	if st.Palette != nil || st.Script != ScriptNormal || st.Language != "" || len(st.Features) > 0 || st.LetterSpacing != 0 || st.Underline || st.Strike || st.Link != nil {
-		return
-	}
-	st.finish()
-	ce, err := e.chainFor(&st)
-	if err != nil {
-		return
-	}
-	face = ce.faces[0]
-	if face.Standard != "" || face.colors() != nil {
-		return
+	var ce *chainEntry
+	// Most plain text sets no style of its own, so what the defaults make of it is the same
+	// answer every time: keep it while the defaults stay as they were.
+	unstyled := styleEqual(&p.Style, &TextStyle{}) && styleEqual(&p.Spans[0].Style, &TextStyle{})
+	if c := &ctx.plain; unstyled && c.ce != nil && styleEqual(&e.Defaults, &c.defaults) {
+		st, ce, face = c.st, c.ce, c.face
+	} else {
+		base := e.Defaults.merge(&p.Style)
+		if p.Style.LineHeight == 0 && e.Defaults.LineHeight == 0 {
+			base.LineHeight = DefaultLineHeight
+		}
+		st = base.merge(&p.Spans[0].Style)
+		if st.Palette != nil || st.Script != ScriptNormal || st.Language != "" || len(st.Features) > 0 || st.LetterSpacing != 0 || st.Underline || st.Strike || st.Link != nil {
+			return
+		}
+		st.finish()
+		var err error
+		ce, err = e.chainFor(&st)
+		if err != nil {
+			return
+		}
+		face = ce.faces[0]
+		if face.Standard != "" || face.colors() != nil {
+			return
+		}
+		if unstyled {
+			*c = plainCache{defaults: e.Defaults, st: st, ce: ce, face: face}
+		}
 	}
 	if len(ce.faces) > 1 {
 		// With fallback fonts the text may be split between faces; only one run is simple.
@@ -262,4 +277,23 @@ func (t *TextBlock) simpleMinMax(ctx *Context) (mn, mx float64, ok bool) {
 	}
 	flush()
 	return mn, cum, true
+}
+
+// plainCache is the style, font chain and face an unstyled plain line gets from the defaults it
+// was worked out for.
+type plainCache struct {
+	defaults TextStyle
+	st       TextStyle
+	ce       *chainEntry
+	face     *FontFace
+}
+
+// styleEqual reports whether two styles are the same in every field. Pointers are compared by
+// identity, which can only make it say no more often than it must.
+func styleEqual(a, b *TextStyle) bool {
+	return a.Size == b.Size && a.Weight == b.Weight && a.Width == b.Width && a.Italic == b.Italic &&
+		a.Color == b.Color && a.LetterSpacing == b.LetterSpacing && a.LineHeight == b.LineHeight &&
+		a.Underline == b.Underline && a.Strike == b.Strike && a.Script == b.Script && a.Language == b.Language &&
+		a.Link == b.Link && a.Palette == b.Palette &&
+		slices.Equal(a.Families, b.Families) && slices.Equal(a.Features, b.Features)
 }

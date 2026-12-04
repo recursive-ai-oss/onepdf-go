@@ -925,36 +925,63 @@ func (c *pageopsCopier) writeOCGs() error {
 			listed[r.Number] = true
 		}
 	}
-	off := map[int]bool{}
+	// Effective default visibility in the source (ISO 32000-2 8.11.4.3): /BaseState, then the /OFF and /ON lists.
+	srcBase, srcOn, srcOff := true, map[int]bool{}, map[int]bool{}
 	if sp := c.src.Catalog().Dict("OCProperties"); sp != nil {
 		if sd := sp.Dict("D"); sd != nil {
-			if arr := sd.Array("OFF"); arr != nil {
-				for i := 0; i < arr.Len(); i++ {
-					if r, ok := arr.Raw(i).(Ref); ok {
-						off[r.Number] = true
-					}
-				}
+			if bs, _ := sd.Name("BaseState"); bs == "OFF" {
+				srcBase = false
 			}
+			pageopsRefNumbers(sd.Array("ON"), srcOn)
+			pageopsRefNumbers(sd.Array("OFF"), srcOff)
 		}
+	}
+	dstBase := true
+	if bs, _ := props.Dict("D").Name("BaseState"); bs == "OFF" {
+		dstBase = false
 	}
 	for _, g := range c.ocgs {
 		if listed[g.ref.Number] {
 			continue
 		}
+		listed[g.ref.Number] = true
 		if err := ocgs.Append(g.ref); err != nil {
 			return err
 		}
-		if off[g.num] {
-			d := props.Dict("D")
-			if d.Array("OFF") == nil {
-				if err := d.Set("OFF", NewArray()); err != nil {
-					return err
-				}
-			}
-			if err := d.Array("OFF").Append(g.ref); err != nil {
+		visible := srcBase
+		if srcOff[g.num] {
+			visible = false
+		} else if srcOn[g.num] {
+			visible = true
+		}
+		if visible == dstBase {
+			continue
+		}
+		key := "OFF"
+		if visible {
+			key = "ON"
+		}
+		d := props.Dict("D")
+		if d.Array(key) == nil {
+			if err := d.Set(key, NewArray()); err != nil {
 				return err
 			}
 		}
+		if err := d.Array(key).Append(g.ref); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// pageopsRefNumbers adds the object numbers of the references in arr to set.
+func pageopsRefNumbers(arr *Array, set map[int]bool) {
+	if arr == nil {
+		return
+	}
+	for i := 0; i < arr.Len(); i++ {
+		if r, ok := arr.Raw(i).(Ref); ok {
+			set[r.Number] = true
+		}
+	}
 }

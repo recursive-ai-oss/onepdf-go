@@ -144,6 +144,23 @@ func FuzzPageCountFast(f *testing.F) {
 		if n, ok := b.pcFast(); ok && n != want {
 			t.Fatalf("scan %d, full walk %d", n, want)
 		}
+		c, _ := OpenBytes(data)
+		var heads []*Page
+		for i := 0; i < pcHeadMax; i++ {
+			heads = append(heads, c.pcHead(i))
+		}
+		if c.numPages() != want {
+			t.Fatalf("count %d after heads, %d without", c.numPages(), want)
+		}
+		for i, h := range heads {
+			if h == nil {
+				continue
+			}
+			p, err := a.Page(i)
+			if err != nil || c.pageTab.pages[i] != h || p.Ref() != h.Ref() || p.MediaBox() != h.MediaBox() || p.Rotate() != h.Rotate() || p.CropBox() != h.CropBox() {
+				t.Fatalf("head page %d differs from the flattened page", i)
+			}
+		}
 	})
 }
 
@@ -199,5 +216,67 @@ func TestXrefFixedEntry(t *testing.T) {
 		if ok != c.ok || off != c.off || gen != c.gen || typ != c.typ {
 			t.Errorf("%s: got %d %d %c %v", c.name, off, gen, typ, ok)
 		}
+	}
+}
+
+// An editable document is counted by the scan until something is changed.
+func TestPageCountFastEditable(t *testing.T) {
+	data := benchPages(5)
+	d, err := OpenBytes(data, WithEditing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, ok := d.pcFast(); !ok || n != 5 {
+		t.Fatalf("untouched editable document: %d %v", n, ok)
+	}
+	p, err := d.Page(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Dict().Set("Rotate", Int(90))
+	if _, ok := d.pcFast(); ok {
+		t.Error("the scan answered after an edit")
+	}
+	if d.PageCount() != 5 {
+		t.Errorf("PageCount = %d after the edit", d.PageCount())
+	}
+}
+
+// The first pages made before the tree is flattened are the pages flattening makes.
+func TestPageHeadMatchesFlattening(t *testing.T) {
+	leaf := func(extra string) string { return "<</Type/Page/Parent 2 0 R" + extra + ">>" }
+	data := pcBuild([]string{
+		"<</Type/Catalog/Pages 2 0 R>>",
+		"<</Type/Pages/Kids [3 0 R 6 0 R]/MediaBox[0 0 200 300]/Rotate 90>>",
+		"<</Type/Pages/Kids [4 0 R 5 0 R]/Parent 2 0 R/CropBox[1 1 99 99]>>",
+		leaf("/MediaBox[0 0 10 20]"), leaf(""), leaf("/Rotate 180"),
+	})
+	flat, err := OpenBytes(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := flat.numPages()
+	lazy, _ := OpenBytes(data)
+	var heads []*Page
+	for i := 0; i < n; i++ {
+		p, err := lazy.Page(i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		heads = append(heads, p)
+	}
+	lazy.numPages() // flatten now: the pages made before must be the table's pages
+	for i := 0; i < n; i++ {
+		p, _ := flat.Page(i)
+		q, _ := lazy.Page(i)
+		if q != heads[i] {
+			t.Errorf("page %d: Page returned a different *Page after flattening", i)
+		}
+		if p.MediaBox() != q.MediaBox() || p.CropBox() != q.CropBox() || p.Rotate() != q.Rotate() || p.Index() != q.Index() || p.Ref() != q.Ref() {
+			t.Errorf("page %d: %v %v %d vs %v %v %d", i, p.MediaBox(), p.CropBox(), p.Rotate(), q.MediaBox(), q.CropBox(), q.Rotate())
+		}
+	}
+	if _, err := lazy.Page(n); err == nil {
+		t.Error("page past the end")
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"iter"
 	"math"
 	"sync"
+	"sync/atomic"
 
 	"recursiveai.org/go/onepdf/device"
 )
@@ -111,14 +112,44 @@ type pageTable struct {
 	fastOnce sync.Once
 	fastN    int
 	fastOK   bool
+
+	// built is set once pages is complete; headMu guards head, the first
+	// few pages made before that (pagecount.go).
+	built  atomic.Bool
+	headMu sync.Mutex
+	head   map[int]*Page
 }
 
 // inherited carries the four inheritable entries down the page tree.
 type inherited struct{ media, crop, rotate, res Object }
 
+// pageEnter returns inh updated with the inheritable entries node n states itself.
+func pageEnter(n *Dict, inh inherited) inherited {
+	if n.Has("MediaBox") {
+		inh.media = n.Raw("MediaBox")
+	}
+	if n.Has("CropBox") {
+		inh.crop = n.Raw("CropBox")
+	}
+	if n.Has("Rotate") {
+		inh.rotate = n.Raw("Rotate")
+	}
+	if n.Has("Resources") {
+		inh.res = n.Raw("Resources")
+	}
+	return inh
+}
+
 func (d *Document) pagesFlat() *pageTable {
 	t := &d.pageTab
-	t.once.Do(func() { d.buildPages(t) })
+	t.once.Do(func() {
+		// headMu is held so that Page, which may make one of the first pages before the table
+		// exists, cannot make a different *Page for the same index meanwhile.
+		t.headMu.Lock()
+		d.buildPages(t)
+		t.built.Store(true)
+		t.headMu.Unlock()
+	})
 	return t
 }
 
@@ -167,8 +198,11 @@ func (d *Document) buildPages(t *pageTable) {
 	maxDepth := int(bound(int64(d.limits.MaxNesting)))
 	limit := d.limits.MaxObjects
 	addPage := func(n *Dict, inh inherited) bool {
-		p := &Page{doc: d, index: len(t.pages), dict: n,
-			inhMedia: inh.media, inhCrop: inh.crop, inhRotate: inh.rotate, inhRes: inh.res}
+		p := t.head[len(t.pages)] // a page already handed out by Page keeps its identity
+		if p == nil || n.Ref().IsZero() || p.dict.Ref() != n.Ref() {
+			p = &Page{doc: d, index: len(t.pages), dict: n,
+				inhMedia: inh.media, inhCrop: inh.crop, inhRotate: inh.rotate, inhRes: inh.res}
+		}
 		if r := n.Ref(); !r.IsZero() {
 			if _, dup := t.byObj[r.Number]; !dup {
 				t.byObj[r.Number] = p.index
@@ -182,21 +216,7 @@ func (d *Document) buildPages(t *pageTable) {
 		}
 		return true
 	}
-	enter := func(n *Dict, inh inherited) inherited {
-		if n.Has("MediaBox") {
-			inh.media = n.Raw("MediaBox")
-		}
-		if n.Has("CropBox") {
-			inh.crop = n.Raw("CropBox")
-		}
-		if n.Has("Rotate") {
-			inh.rotate = n.Raw("Rotate")
-		}
-		if n.Has("Resources") {
-			inh.res = n.Raw("Resources")
-		}
-		return inh
-	}
+	enter := pageEnter
 	k := kidsOf(root)
 	if k == nil {
 		// A /Pages entry that is itself a page: a one-page document.
@@ -267,6 +287,9 @@ func (d *Document) buildPages(t *pageTable) {
 // Page returns page i, counting from zero, or ErrPageRange. The page tree is
 // read once, on the first call of any page method, and cached.
 func (d *Document) Page(i int) (*Page, error) {
+	if p := d.pcHead(i); p != nil {
+		return p, nil
+	}
 	t := d.pagesFlat()
 	if i < 0 || i >= len(t.pages) {
 		return nil, fmt.Errorf("%w: %d of %d", ErrPageRange, i, len(t.pages))

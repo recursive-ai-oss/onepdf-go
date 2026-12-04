@@ -18,7 +18,7 @@ const pcSmallObjects = 1 << 16
 // ok is false when the scan gave up. The answer is computed once per page table.
 func (d *Document) pcFast() (n int, ok bool) {
 	t := &d.pageTab
-	t.fastOnce.Do(func() { t.fastN, t.fastOK = d.pcScan() })
+	t.fastOnce.Do(func() { t.fastN, _, t.fastOK = d.pcScan(-1) })
 	return t.fastN, t.fastOK
 }
 
@@ -28,6 +28,14 @@ type pcFrame struct {
 	nums []int32
 	arr  *Array
 	i    int
+	node *Dict // the page tree node the kids belong to; set only when a page is wanted
+}
+
+// pcHit is the leaf a walk stopped at: its object number and the inheritable
+// entries of the nodes above it.
+type pcHit struct {
+	num int
+	inh inherited
 }
 
 func (f *pcFrame) len() int {
@@ -48,28 +56,39 @@ func (f *pcFrame) next() (num int, ok bool) {
 	return r.Number, ok
 }
 
-func (d *Document) pcScan() (int, bool) {
-	if d.ed != nil || d.rep.winCap != 0 {
-		return 0, false
+// pcScan runs the scan. With target >= 0 it stops at the leaf with that index
+// (counting from zero) and returns it in hit, having checked only the leaves
+// before it; with target < 0 it counts every leaf. ok is false when the scan
+// gave up.
+func (d *Document) pcScan(target int) (count int, hit pcHit, ok bool) {
+	if d.rep.winCap != 0 || !d.pcUntouched() {
+		return 0, pcHit{}, false
 	}
 	cat := d.Catalog()
 	if cat == nil {
-		return 0, false
+		return 0, pcHit{}, false
 	}
 	rootRef, isRef := cat.Raw("Pages").(Ref)
 	if !isRef {
-		return 0, false
+		return 0, pcHit{}, false
 	}
 	first := pcFrame{}
-	if nums, ok := d.pcRootKids(rootRef.Number); ok {
+	if target >= 0 {
+		root, isDict := cat.Get("Pages").(*Dict)
+		if !isDict {
+			return 0, pcHit{}, false
+		}
+		first.node = root
+	}
+	if nums, found := d.pcRootKids(rootRef.Number); found {
 		first.nums = nums
 	} else {
-		root, ok := cat.Get("Pages").(*Dict)
-		if !ok {
-			return 0, false
+		root, isDict := cat.Get("Pages").(*Dict)
+		if !isDict {
+			return 0, pcHit{}, false
 		}
 		if first.arr, _ = root.Get("Kids").(*Array); first.arr == nil {
-			return 0, false
+			return 0, pcHit{}, false
 		}
 	}
 	var seenBits []uint64
@@ -101,46 +120,101 @@ func (d *Document) pcScan() (int, bool) {
 	seen(rootRef.Number)
 	maxDepth := int(bound(int64(d.limits.MaxNesting)))
 	limit := d.limits.MaxObjects
+	// leaf counts a page; it reports true when the walk is over.
 	stack := []pcFrame{first}
-	count := 0
+	leaf := func(num int) bool {
+		if count == target {
+			hit.num = num
+			for i := range stack {
+				hit.inh = pageEnter(stack[i].node, hit.inh)
+			}
+			return true
+		}
+		count++
+		return false
+	}
 	for len(stack) > 0 {
 		f := &stack[len(stack)-1]
 		if f.i >= f.len() {
 			stack = stack[:len(stack)-1]
 			continue
 		}
-		num, ok := f.next()
-		if !ok || seen(num) {
-			return 0, false
+		num, isRef := f.next()
+		if !isRef || seen(num) {
+			return 0, pcHit{}, false
+		}
+		if limit > 0 && count >= limit-1 {
+			return 0, pcHit{}, false
 		}
 		if d.pcLeaf(num) {
-			count++
-			if limit > 0 && count >= limit {
-				return 0, false
+			if leaf(num) {
+				return count, hit, true
 			}
 			continue
 		}
-		n, ok := d.Resolve(Ref{Number: num}).(*Dict)
-		if !ok {
-			return 0, false
+		n, isDict := d.Resolve(Ref{Number: num}).(*Dict)
+		if !isDict {
+			return 0, pcHit{}, false
 		}
 		if k, isArr := n.Get("Kids").(*Array); isArr {
 			if maxDepth > 0 && len(stack) >= maxDepth {
-				return 0, false
+				return 0, pcHit{}, false
 			}
-			stack = append(stack, pcFrame{arr: k})
+			stack = append(stack, pcFrame{arr: k, node: n})
 			continue
 		}
 		if tp, _ := n.Name("Type"); tp == "Page" {
-			count++
-			if limit > 0 && count >= limit {
-				return 0, false
+			if leaf(num) {
+				return count, hit, true
 			}
 			continue
 		}
-		return 0, false
+		return 0, pcHit{}, false
 	}
-	return count, true
+	if target >= 0 {
+		return 0, pcHit{}, false // fewer pages than asked for
+	}
+	return count, hit, true
+}
+
+// pcHeadMax is how many pages from the start Page makes without flattening
+// the whole tree: each costs a scan of the leaves before it.
+const pcHeadMax = 4
+
+// pcHead returns page i for one of the first few pages of a tree not yet
+// flattened, or nil to say the caller should flatten. The page is the same
+// *Page the flattening later returns for that index.
+func (d *Document) pcHead(i int) *Page {
+	t := &d.pageTab
+	if i < 0 || i >= pcHeadMax || t.built.Load() {
+		return nil
+	}
+	t.headMu.Lock()
+	defer t.headMu.Unlock()
+	if t.built.Load() {
+		return nil
+	}
+	if p := t.head[i]; p != nil {
+		return p
+	}
+	// The walk reads only the leaves before i, so every page of the tree
+	// before it is a clean leaf and index i is its position.
+	_, hit, ok := d.pcScan(i)
+	if !ok {
+		return nil
+	}
+	n, isDict := d.Resolve(Ref{Number: hit.num}).(*Dict)
+	if !isDict {
+		return nil
+	}
+	inh := pageEnter(n, hit.inh) // the page's own entries count too, as in the flattening
+	p := &Page{doc: d, index: i, dict: n,
+		inhMedia: inh.media, inhCrop: inh.crop, inhRotate: inh.rotate, inhRes: inh.res}
+	if t.head == nil {
+		t.head = map[int]*Page{}
+	}
+	t.head[i] = p
+	return p
 }
 
 // pcRootKids reads the /Kids of object num straight from the file when they
@@ -593,4 +667,16 @@ func (s *pcScan) hexString() bool {
 	}
 	s.off = true
 	return false
+}
+
+// pcUntouched reports whether the file's bytes still say what the document
+// holds: always for a read-only document, and for an editable one until the
+// first object is changed, added or freed.
+func (d *Document) pcUntouched() bool {
+	if d.ed == nil {
+		return true
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.ed.dirty) == 0 && len(d.ed.freed) == 0 && !d.ed.trailer
 }

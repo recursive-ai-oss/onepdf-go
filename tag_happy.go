@@ -2,6 +2,7 @@ package onepdf
 
 import (
 	"context"
+	"recursiveai.org/go/onepdf/internal/pagetext"
 	"unicode"
 )
 
@@ -67,11 +68,11 @@ func BlockArtifact() BlockRole { return BlockRole{} }
 // TagBlockInfo is a block as the role function sees it.
 type TagBlockInfo struct {
 	// Page is the extraction of the block's page, PageIndex its index.
-	Page       *PageText
+	Page       *pageTextData
 	PageIndex  int
 	BlockIndex int
 	// Block is the block itself.
-	Block *TextBlock
+	Block *textBlock
 }
 
 type tagFigure struct {
@@ -238,12 +239,12 @@ func tagLabelRoman(b []rune) bool {
 
 // Tag plans and applies tagging for the extraction pages: PlanTags followed by ApplyTags.
 // The result's Warnings begin with the plan's.
-func (d *Document) Tag(pages []*PageText, role func(TagBlockInfo) BlockRole, opts ...TagOption) (*TagResult, error) {
+func (d *Document) Tag(pages []*pageTextData, role func(TagBlockInfo) BlockRole, opts ...TagOption) (*TagResult, error) {
 	return d.TagContext(context.Background(), pages, role, opts...)
 }
 
 // TagContext is Tag with cancellation.
-func (d *Document) TagContext(ctx context.Context, pages []*PageText, role func(TagBlockInfo) BlockRole, opts ...TagOption) (*TagResult, error) {
+func (d *Document) TagContext(ctx context.Context, pages []*pageTextData, role func(TagBlockInfo) BlockRole, opts ...TagOption) (*TagResult, error) {
 	plan, err := d.PlanTagsContext(ctx, pages, role, opts...)
 	if err != nil {
 		return nil, err
@@ -279,13 +280,13 @@ type tagPager struct {
 // the document. It asks the function about every block that is not a running header or
 // footer (unless they are kept), in page order. Add to the plan or change it with the
 // plan API before applying it. The pages must come from d with their glyphs kept.
-func (d *Document) PlanTags(pages []*PageText, role func(TagBlockInfo) BlockRole, opts ...TagOption) (*TagPlan, error) {
+func (d *Document) PlanTags(pages []*pageTextData, role func(TagBlockInfo) BlockRole, opts ...TagOption) (*TagPlan, error) {
 	return d.PlanTagsContext(context.Background(), pages, role, opts...)
 }
 
 // PlanTagsContext is PlanTags that stops when ctx is done, between pages, and
 // returns ctx's error and no plan.
-func (d *Document) PlanTagsContext(ctx context.Context, pages []*PageText, role func(TagBlockInfo) BlockRole, opts ...TagOption) (*TagPlan, error) {
+func (d *Document) PlanTagsContext(ctx context.Context, pages []*pageTextData, role func(TagBlockInfo) BlockRole, opts ...TagOption) (*TagPlan, error) {
 	cfg := newTagCfg(opts)
 	if role == nil {
 		return nil, argErr("a role function is required")
@@ -325,7 +326,7 @@ func (pg *tagPager) add(parent *TagElement, role TagRole, b *TagBlockInfo, conte
 	return e, nil
 }
 
-func (pg *tagPager) page(pt *PageText) error {
+func (pg *tagPager) page(pt *pageTextData) error {
 	if pt == nil {
 		return argErr("a nil page text")
 	}
@@ -355,9 +356,9 @@ func (pg *tagPager) page(pt *PageText) error {
 			figs = figs[1:]
 		}
 		tb := &TagBlockInfo{Page: pt, PageIndex: pt.Index, BlockIndex: bi, Block: blk}
-		if !pg.cfg.keepHF && (blk.Role == TextHeader || blk.Role == TextFooter) {
+		if !pg.cfg.keepHF && (blk.Role == pagetext.Header || blk.Role == pagetext.Footer) {
 			kind := TagArtifactHeader
-			if blk.Role == TextFooter {
+			if blk.Role == pagetext.Footer {
 				kind = TagArtifactFooter
 			}
 			if err := pg.plan.Artifact(TagBlock(pt, bi), kind); err != nil {

@@ -15,6 +15,7 @@
 !/go.sum
 !/redact/
 !/sign/
+!/text/
 !/pdfa/
 !/pdfua/
 !/tools/

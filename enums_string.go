@@ -123,16 +123,6 @@ func (k StructChildKind) String() string {
 	return enumName(structChildKindNames, int(k), "StructChildKind")
 }
 
-var textModeNames = []string{"ReadingOrder", "ContentOrder", "Layout"}
-
-// String returns the mode's name.
-func (m TextMode) String() string { return enumName(textModeNames, int(m), "TextMode") }
-
-var textRoleNames = []string{"Body", "Header", "Footer"}
-
-// String returns "Body", "Header" or "Footer".
-func (r TextRole) String() string { return enumName(textRoleNames, int(r), "TextRole") }
-
 var appearanceKindNames = []string{"Normal", "Rollover", "Down"}
 
 // String returns "Normal", "Rollover" or "Down".

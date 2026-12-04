@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"recursiveai.org/go/onepdf"
+	"recursiveai.org/go/onepdf/text"
 )
 
 // FuzzTag tags arbitrary page content with a role chosen from the selector byte. Tagging
@@ -24,7 +25,7 @@ func FuzzTag(f *testing.F) {
 			if err != nil {
 				return
 			}
-			pages, err := doc.Text(onepdf.WithRetainGlyphs(true))
+			pages, err := text.Extract(doc, text.WithRetainGlyphs(true))
 			if err != nil {
 				return
 			}

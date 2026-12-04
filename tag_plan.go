@@ -1,5 +1,7 @@
 package onepdf
 
+import "recursiveai.org/go/onepdf/internal/pagetext"
+
 // The plan: a tree of elements with content references, built by the caller (or
 // by the happy path) and written by ApplyTags.
 
@@ -134,14 +136,14 @@ func (p *TagPlan) Artifact(c TagContent, kind TagArtifactKind) error {
 
 // ArtifactHeadersAndFooters marks every block the extraction flagged as a running header
 // or footer as a pagination artifact. An element's claim on the same content wins.
-func (p *TagPlan) ArtifactHeadersAndFooters(pages []*PageText) {
+func (p *TagPlan) ArtifactHeadersAndFooters(pages []*pageTextData) {
 	for _, pt := range pages {
 		for bi := range pt.Blocks {
 			var kind TagArtifactKind
 			switch pt.Blocks[bi].Role {
-			case TextHeader:
+			case pagetext.Header:
 				kind = TagArtifactHeader
-			case TextFooter:
+			case pagetext.Footer:
 				kind = TagArtifactFooter
 			default:
 				continue

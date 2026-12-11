@@ -1,6 +1,9 @@
-// Package onepdf reads, edits and writes PDF files.
+// Package onepdf reads, edits, signs and creates PDF files in pure Go, with no cgo.
+// It opens and repairs files, extracts text, fills forms, redacts, tags and converts to
+// PDF/A and PDF/UA (in subpackages), and treats every file as untrusted: it is written
+// not to panic or hang on any input.
 //
-// It is pure Go with no dependencies. Open a document from a file, a byte
+// It has no dependencies. Open a document from a file, a byte
 // slice or an io.ReaderAt:
 //
 //	doc, err := onepdf.OpenFile("report.pdf")

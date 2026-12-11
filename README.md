@@ -20,6 +20,8 @@ s, err := text.Plain(doc) // the text, in reading order
 go get recursiveai.org/go/onepdf
 ```
 
+Go 1.24 or newer.
+
 ## Why onepdf
 
 - **Everything in one pure-Go module.** Parse, repair, decrypt, extract, edit, sign, redact, tag and convert to PDF/A and

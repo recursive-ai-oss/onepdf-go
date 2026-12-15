@@ -1,5 +1,7 @@
 # onepdf
 
+[Website](https://recursiveai.org/onepdf/) · [Docs](https://recursiveai.org/onepdf/go/docs/) · [Cookbook](https://recursiveai.org/onepdf/go/cookbook/)
+
 **Read, edit, sign and create PDFs in pure Go.** One library opens and repairs files, extracts text in reading order,
 fills forms, signs, redacts, tags, converts to PDF/A and PDF/UA, and lays out new documents in code, with no cgo and no
 converters to install. Files are treated as untrusted: it is written not to panic or hang on any input, and what it

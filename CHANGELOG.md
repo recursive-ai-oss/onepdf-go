@@ -7,7 +7,7 @@ All notable changes to this project are documented in this file. The format is b
 ## [1.0.2]
 
 ### Security
-- In 1.0.0 and 1.0.1, `sign.Verify` could report a PDF as valid although its pages were changed after it was signed. Update, and verify signed PDFs you have received again. Signing PDFs is not affected.
+- In 1.0.0 and 1.0.1, `sign.Verify` could report a PDF as valid although its pages were changed after it was signed. Update, and verify signed PDFs you have received again. Signing PDFs is not affected. 1.0.2 does not fix every case; see the warning in the README.
 
 ### Changed
 - `sign.Verify` is stricter about changes made after signing. A signature stays valid after:

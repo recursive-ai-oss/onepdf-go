@@ -14,6 +14,9 @@ func FuzzVerify(f *testing.F) {
 	good := p.signedPDF(f, signOpts{})
 	f.Add(good)
 	f.Add(appendUpdate(good, map[int]string{4: "<</Fields[5 0 R 8 0 R]/SigFlags 3>>", 8: "<</Type/Annot/Subtype/Widget/FT/Tx/T(N)/P 3 0 R>>"}, 9, "1 0 R"))
+	// Later revisions that replace page content and add an annotation.
+	f.Add(appendUpdate(good, map[int]string{7: "<</Type/XRef/Length 3>>\nstream\nq Q\nendstream"}, 8, "1 0 R"))
+	f.Add(appendUpdate(appendUpdate(good, map[int]string{3: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Annots[5 0 R 8 0 R]/Contents 7 0 R/Resources<<>>>>", 8: "<</Subtype/Highlight/AP<</N 7 0 R>>>>"}, 9, "1 0 R"), map[int]string{8: "null"}, 9, "1 0 R"))
 	f.Add(bytes.Replace(good, []byte("/ByteRange[0 "), []byte("/ByteRange[1 "), 1))
 	f.Add(bytes.Replace(good, []byte("/Contents<"), []byte("/Contents ("), 1))
 	f.Fuzz(func(t *testing.T, b []byte) {
@@ -34,6 +37,11 @@ func FuzzVerify(f *testing.F) {
 			}
 			if v.IsValid && (v.ByteRange != ByteRangeValid || v.Integrity != CheckValid || v.SignatureCheck != CheckValid) {
 				t.Fatal("valid verdict with a failed check")
+			}
+			for _, c := range v.Changes {
+				if !c.Allowed && (v.Coverage == CoverageAllowedChanges || v.Coverage == CoverageWholeDocument || v.IsValid) {
+					t.Fatal("a refused change did not refuse the signature")
+				}
 			}
 			if sd, ok := v.Signature.OpenSignedData(); ok {
 				br := v.Signature.ByteRange()

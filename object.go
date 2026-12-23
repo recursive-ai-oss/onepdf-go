@@ -59,6 +59,8 @@ type Array struct {
 	ref   Ref // set when the array is an indirect object's value
 	own   int // number of the indirect object this array lives in (-1: the trailer), when the document is editable
 	items []Object
+	// written is how each item was written, in a document that keeps that.
+	written []string
 }
 
 // NewArray returns an array holding items. It belongs to no document, so its
@@ -157,6 +159,8 @@ type Dict struct {
 	keys []string
 	vals []Object
 	idx  map[string]int // built for larger dictionaries; read-only after parsing
+	// written is how each entry was written, in a document that keeps that.
+	written []string
 }
 
 // NewDict returns an empty dictionary that belongs to no document.

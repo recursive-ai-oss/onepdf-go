@@ -23,6 +23,9 @@ func (d *Document) readObjStmHeader(container int, data []byte, n, first int64) 
 	if lim := int64(d.limits.MaxObjects); lim > 0 && maxPairs > lim {
 		maxPairs = lim
 	}
+	if d.meter().Spent() {
+		return nil, errSpent
+	}
 	os := &objStream{data: data}
 	lx := lex.New(data)
 	end := 0
@@ -34,6 +37,10 @@ func (d *Document) readObjStmHeader(container int, data []byte, n, first int64) 
 		os.nums = append(os.nums, int(a.Int))
 		os.offs = append(os.offs, int(b.Int))
 		end = lx.Pos()
+	}
+	// The header is read again each time the stream is not held.
+	if err := d.charge(parseSteps*len(os.nums) + end>>stepShift); err != nil {
+		return nil, err
 	}
 	if nOK && fOK && first >= int64(end) {
 		os.first = int(first)

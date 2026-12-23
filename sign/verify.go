@@ -13,6 +13,7 @@ import (
 	"recursiveai.org/go/onepdf"
 	"recursiveai.org/go/onepdf/internal/cms"
 	"recursiveai.org/go/onepdf/internal/der"
+	"recursiveai.org/go/onepdf/internal/hook"
 )
 
 // Verify checks every signature in the document. A bad signature is not an
@@ -33,7 +34,7 @@ func VerifyContext(ctx context.Context, doc *onepdf.Document, opts ...VerifyOpti
 	}
 	cfg := newConfig(opts)
 	cfg.ctx = ctx
-	v := &verifier{cfg: cfg, doc: doc}
+	v := newVerifier(cfg, doc)
 	rep := &Report{}
 	if doc == nil {
 		return rep, argument("nil document")
@@ -41,6 +42,9 @@ func VerifyContext(ctx context.Context, doc *onepdf.Document, opts ...VerifyOpti
 	v.sigs = Signatures(doc)
 	if len(v.sigs) == 0 && doc.Catalog().Dict("AcroForm") == nil && len(doc.Revisions()) > 1 {
 		rep.Notes = append(rep.Notes, "the newest catalog has no form, so no signatures are listed")
+	}
+	if len(v.sigs) == 0 && v.earlierSignature() {
+		rep.Notes = append(rep.Notes, "an earlier revision holds a signature that the newest one does not list")
 	}
 	for _, s := range v.sigs {
 		if err := ctx.Err(); err != nil {
@@ -50,6 +54,21 @@ func VerifyContext(ctx context.Context, doc *onepdf.Document, opts ...VerifyOpti
 	}
 	return rep, ctx.Err()
 }
+
+// earlierSignature reports whether one of the latest earlier revisions lists a
+// signature. It is asked of a document that now lists none.
+func (v *verifier) earlierSignature() bool {
+	revs := v.doc.Revisions()
+	for k := len(revs) - 2; k >= 0 && k >= len(revs)-1-maxRevisionsSearched && v.cfg.ctx.Err() == nil && !v.meter.Spent(); k-- {
+		doc, _, err := hook.OpenPrefix(v.cfg.ctx, v.doc, revs[k].EndOffset(), v.store())
+		if d, ok := doc.(*onepdf.Document); err == nil && ok && len(walkSignatures(d, v.meter.Spend)) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+const maxRevisionsSearched = 16
 
 // Verify checks this signature alone, with the same options as the package function.
 func (s *Signature) Verify(opts ...VerifyOption) (*Verification, error) {
@@ -63,9 +82,23 @@ func (s *Signature) VerifyContext(ctx context.Context, opts ...VerifyOption) (*V
 	}
 	cfg := newConfig(opts)
 	cfg.ctx = ctx
-	v := &verifier{cfg: cfg, doc: s.doc, sigs: Signatures(s.doc)}
+	v := newVerifier(cfg, s.doc)
+	v.sigs = Signatures(s.doc)
 	out := v.verify(s)
 	return out, ctx.Err()
+}
+
+// newVerifier returns a verifier with the report's whole budget of work.
+func newVerifier(cfg *config, doc *onepdf.Document) *verifier {
+	return &verifier{cfg: cfg, doc: doc, meter: hook.Meter{Left: cfg.maxCompares, Context: cfg.ctx}}
+}
+
+// store is what the revisions opened for one report have in common.
+func (v *verifier) store() any {
+	if v.shared == nil {
+		v.shared = hook.NewShared(v.doc, &v.meter)
+	}
+	return v.shared
 }
 
 type verifier struct {
@@ -73,6 +106,29 @@ type verifier struct {
 	doc  *onepdf.Document
 	sigs []*Signature
 	now  time.Time
+
+	// Shared by the signatures of one report: the work left to do, later
+	// revisions as opened and what they have decoded, what their bytes hold,
+	// what was found by comparing them, and what is known of each signature.
+	meter      hook.Meter
+	views      map[int64]*view
+	tick       int
+	shared     any
+	verdicts   map[verdictKey]bool // about appearance streams
+	reads      int                 // of their content
+	updates    map[[2]int64]updateResult
+	changed    map[[2]int64][]int
+	changedLen int
+	outcomes   map[[2]int64]outcome
+	soundness  map[*Signature]bool
+	digests    map[digestKey][]byte
+	mdp        map[int]int   // certification level in force, by revision
+	rebuild    *updateResult // what the search of the whole file found
+}
+
+type digestKey struct {
+	br [4]int64
+	h  crypto.Hash
 }
 
 func (v *verifier) nowTime() time.Time {
@@ -159,11 +215,18 @@ func parseHexString(b []byte) ([]byte, bool) {
 	return out, true
 }
 
-// rangeDigest hashes the signed bytes.
+// rangeDigest hashes the signed bytes, once for each byte range and hash.
 func (v *verifier) rangeDigest(s *Signature, h crypto.Hash) ([]byte, error) {
 	sd, ok := s.OpenSignedData()
-	if !ok {
+	if !ok || len(s.br) != 4 {
 		return nil, errors.New("the byte range cannot be read")
+	}
+	key := digestKey{[4]int64(s.br), h}
+	if sum, ok := v.digests[key]; ok {
+		return sum, nil
+	}
+	if !v.meter.Spend(1 + int(sd.Size()>>8)) {
+		return nil, errors.New("the report's budget of work is used up")
 	}
 	hh := cms.NewHash(h)
 	if hh == nil {
@@ -185,17 +248,12 @@ func (v *verifier) rangeDigest(s *Signature, h crypto.Hash) ([]byte, error) {
 			break
 		}
 	}
-	return hh.Sum(nil), nil
-}
-
-func parseCerts(raw [][]byte) []*x509.Certificate {
-	var out []*x509.Certificate
-	for _, r := range raw {
-		if c, err := x509.ParseCertificate(r); err == nil {
-			out = append(out, c)
-		}
+	if v.digests == nil {
+		v.digests = map[digestKey][]byte{}
 	}
-	return out
+	sum := hh.Sum(nil)
+	v.digests[key] = sum
+	return sum, nil
 }
 
 // findSigner locates the signer certificate among the candidates.
@@ -281,11 +339,19 @@ func (v *verifier) checkSigner(si *cms.SignerInfo, certs []*x509.Certificate, co
 		}
 	}
 	if o.cert == nil {
+		if v.meter.Spent() {
+			o.warns = append(o.warns, noBudgetForCheck)
+			return o
+		}
 		o.warns = append(o.warns, "the signer certificate is not in the signature")
 		return o
 	}
 	if pk, ok := o.cert.PublicKey.(*rsa.PublicKey); ok && pk.N.BitLen() < 2048 {
 		o.weak = true
+	}
+	if !v.payCheck(o.cert.PublicKey, len(si.SignedAttrsDER)) {
+		o.warns = append(o.warns, noBudgetForCheck)
+		return o
 	}
 	err := cms.Verify(o.cert.PublicKey, si.DigestAlg, si.SigAlg, si.SigParams, si.SignedAttrsDER, si.Signature)
 	switch {
@@ -359,12 +425,46 @@ func essProblem(si *cms.SignerInfo, cert *x509.Certificate) string {
 	return ""
 }
 
-// verify checks one signature.
+// verify checks one signature and what changed after it.
 func (v *verifier) verify(s *Signature) *Verification {
+	out := v.check(s)
+	if out.Changes != nil {
+		return out // not examined
+	}
+	v.analyzeChanges(s, out)
+	out.IsValid = v.passes(out) && (out.Coverage == CoverageWholeDocument || out.Coverage == CoverageAllowedChanges)
+	return out
+}
+
+// passes reports whether every check of the signature itself succeeded.
+func (v *verifier) passes(out *Verification) bool {
+	return v.signerPasses(out) && (out.Timestamp == nil || out.Timestamp.IsValid)
+}
+
+// signerPasses is passes without the embedded time-stamp.
+func (v *verifier) signerPasses(out *Verification) bool {
+	return out.ByteRange == ByteRangeValid && out.Integrity == CheckValid && out.SignatureCheck == CheckValid &&
+		out.Chain == ChainTrusted && (out.KeyUsage == CheckValid || !v.cfg.needKU) &&
+		out.Revocation != RevocationRevoked
+}
+
+// check checks a signature, leaving later changes aside.
+func (v *verifier) check(s *Signature) *Verification {
 	out := &Verification{
 		Signature: s, ByteRange: ByteRangeMissing,
 		Integrity: CheckNotChecked, SignatureCheck: CheckNotChecked, KeyUsage: CheckNotChecked,
 		Chain: ChainNotChecked, Revocation: RevocationNotChecked, Coverage: CoverageUnknown,
+	}
+	// The signature value and the gap around it are read, and the certificates
+	// with them. Without budget for that, the signature is left unexamined.
+	size := int64(len(s.contents))
+	if s.geometry {
+		size += min(s.br[2]-s.br[1], 1<<24)
+	}
+	if !v.meter.Spend(1 + int(size>>6)) {
+		out.Changes = []Change{}
+		out.Warnings = append(out.Warnings, "the signature was not checked: the report's budget of work is used up")
+		return out
 	}
 	cmsBytes := v.checkRange(s, out)
 	if out.ByteRange == ByteRangeValid && s.dictOutsideRange() {
@@ -403,7 +503,7 @@ func (v *verifier) verify(s *Signature) *Verification {
 			out.Warnings = append(out.Warnings, "the CMS structure has several signers; only the first is checked")
 		}
 		si := sd.Signers[0]
-		certs = parseCerts(sd.Certificates)
+		certs = v.parseCerts(sd.Certificates)
 		signerChainCerts = certs
 		if s.kind == KindDocumentTimestamp {
 			tsTime, tsOK = v.verifyDocTimestamp(s, out, sd, si, certs)
@@ -471,13 +571,6 @@ func (v *verifier) verify(s *Signature) *Verification {
 	if out.Revocation == RevocationNotChecked && s.kind != KindDocumentTimestamp && out.Signer != nil {
 		out.Warnings = append(out.Warnings, "revocation was not checked: no revocation callback was given")
 	}
-
-	v.analyzeChanges(s, out)
-
-	out.IsValid = out.ByteRange == ByteRangeValid && out.Integrity == CheckValid && out.SignatureCheck == CheckValid &&
-		out.Chain == ChainTrusted && (out.KeyUsage == CheckValid || !v.cfg.needKU) &&
-		(out.Timestamp == nil || out.Timestamp.IsValid) && out.Revocation != RevocationRevoked &&
-		out.Coverage != CoverageDisallowedChanges
 	return out
 }
 
@@ -523,11 +616,28 @@ func (v *verifier) revocation(out *Verification) {
 
 // docMDPAt reads the certification level in force in revision rev: the
 // permission of the DocMDP signature the catalog's /Perms names.
+// The answer is kept for the report: the objects are read through the caller's
+// document, which does not keep a very large one, and many signatures may cover
+// one revision.
 func (v *verifier) docMDPAt(rev int) int {
-	if rev < 0 || rev >= len(v.doc.Revisions()) {
+	if p, ok := v.mdp[rev]; ok {
+		return p
+	}
+	if v.mdp == nil {
+		v.mdp = map[int]int{}
+	}
+	p := v.readDocMDP(rev)
+	v.mdp[rev] = p
+	return p
+}
+
+func (v *verifier) readDocMDP(rev int) int {
+	revs := v.doc.Revisions()
+	v.meter.Spend(len(revs) >> 4)
+	if rev < 0 || rev >= len(revs) {
 		return 0
 	}
-	cat := v.doc.Revisions()[rev].Catalog()
+	cat := revs[rev].Catalog()
 	sig := cat.Dict("Perms").Dict("DocMDP")
 	if sig == nil {
 		return 0
@@ -586,12 +696,20 @@ func (v *verifier) verifyLegacySHA1(s *Signature, out *Verification, sd *cms.Sig
 		}
 	}
 	if out.Signer == nil {
+		if v.meter.Spent() {
+			out.Warnings = append(out.Warnings, noBudgetForCheck)
+			return
+		}
 		out.Warnings = append(out.Warnings, "the signer certificate is not in the signature")
 		return
 	}
 	msg := sd.Content
 	if si.SignedAttrsDER != nil {
 		msg = si.SignedAttrsDER
+	}
+	if !v.payCheck(out.Signer.PublicKey, len(msg)) {
+		out.Warnings = append(out.Warnings, noBudgetForCheck)
+		return
 	}
 	switch err := cms.Verify(out.Signer.PublicKey, si.DigestAlg, si.SigAlg, si.SigParams, msg, si.Signature); {
 	case err == nil:
@@ -683,7 +801,7 @@ func (v *verifier) verifyEmbeddedTimestamp(si *cms.SignerInfo, certs []*x509.Cer
 		res.Warnings = append(res.Warnings, "the time-stamp token cannot be read")
 		return res
 	}
-	tcerts := parseCerts(tsd.Certificates)
+	tcerts := v.parseCerts(tsd.Certificates)
 	tok := v.checkToken(tsd, tsd.Signers[0], tcerts, func(alg string) ([]byte, error) {
 		hi, ok, name := cms.LookupHash(alg)
 		if !ok {

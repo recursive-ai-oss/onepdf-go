@@ -4,6 +4,29 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.2]
+
+### Security
+- In 1.0.0 and 1.0.1, `sign.Verify` could report a PDF as valid although its pages were changed after it was signed. Update, and verify signed PDFs you have received again. Signing PDFs is not affected.
+
+### Changed
+- `sign.Verify` is stricter about changes made after signing. A signature stays valid after:
+  - further signatures that show nothing, or whose signer you trust;
+  - time-stamps that show nothing, and validation data;
+  - changes to the document's information, such as its title;
+  - filling in text and list fields that were empty and showed nothing when the document was signed;
+  - additions that show nothing.
+
+  The signer's own permissions can narrow this further.
+- These no longer give a valid result: comments, highlights and other markup added after signing, including markup added with `Page.AddMarkup`; a changed value in a field that was already filled in; ticking a check box or choosing a radio button; a filled-in field that showed a background, a border or text when signed; new visible form fields; visible signatures from signers you don't trust.
+- Some tools rewrite more of a file than they change, and that can make the result not valid too. Forms filled in with pypdf after signing are an example.
+- Checking the signatures of a file and comparing the changes made after signing have one limit on the work they may take. A signature that goes over it is not valid; it gets `CoverageUnknown`, unless a change that is not allowed had already been found.
+- With `WithChangeAnalysis(false)`, a signature that does not cover the whole file gives `CoverageUnknown`, not `CoverageAllowedChanges`.
+
+### Added
+- `sign.CoverageUncheckedContent` and `sign.Change.Unchecked`, for visible content added after signing that could not be checked.
+- `sign.WithUncheckedContentAllowed`, off by default, accepts such content. Use it only if a person looks at the listed changes.
+
 ## [1.0.1]
 
 ### Fixed

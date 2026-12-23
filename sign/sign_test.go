@@ -212,7 +212,7 @@ func TestChangesAfterSigning(t *testing.T) {
 	field := appendUpdate(base, map[int]string{
 		3: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Annots[5 0 R 8 0 R]/Contents 7 0 R>>",
 		4: "<</Fields[5 0 R 8 0 R]/SigFlags 3>>",
-		8: "<</Type/Annot/Subtype/Widget/FT/Tx/T(Name)/Rect[0 0 10 10]/P 3 0 R>>",
+		8: "<</Type/Annot/Subtype/Widget/FT/Tx/T(Name)/Rect[0 0 0 0]/P 3 0 R>>",
 	}, 9, "1 0 R")
 	v := verifyAll(openPDF(t, field), p.opts()...).Signatures[0]
 	if !v.IsValid || v.Coverage != CoverageAllowedChanges || !v.Signature.HasLaterRevisions() {
@@ -227,9 +227,9 @@ func TestChangesAfterSigning(t *testing.T) {
 	if v.IsValid || v.Coverage != CoverageDisallowedChanges || !hasCategory(v.Changes, ChangePageContent) {
 		t.Fatalf("page change: valid=%v coverage=%v changes=%+v", v.IsValid, v.Coverage, v.Changes)
 	}
-	// The same update with change analysis off is reported as nothing to judge.
+	// With change analysis off nothing was compared, so nothing is known.
 	v = verifyAll(openPDF(t, page), p.opts(WithChangeAnalysis(false))...).Signatures[0]
-	if !v.IsValid || len(v.Changes) != 0 {
+	if v.IsValid || v.Coverage != CoverageUnknown || len(v.Changes) != 0 {
 		t.Errorf("analysis off: valid=%v changes=%v", v.IsValid, v.Changes)
 	}
 	// Rewriting an object unchanged is not a change.

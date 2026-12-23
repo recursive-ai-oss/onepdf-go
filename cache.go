@@ -11,8 +11,10 @@ const defaultObjectCacheBytes = 128 << 20
 type cacheKind uint8
 
 const (
-	cacheObject cacheKind = iota // a parsed object
-	cacheObjStm                  // a decoded object stream
+	cacheObject   cacheKind = iota // a parsed object
+	cacheObjStm                    // a decoded object stream
+	cacheObjIndex                  // the header of an object stream, as objStmIndex reads it
+	cacheKinds
 )
 
 // cacheKey names a parsed object or a decoded object stream. It is three words
@@ -37,6 +39,7 @@ type cacheEntry struct {
 	stamp      decodeStamp
 	val        any
 	size       int64
+	over       bool // larger than the whole budget: held apart from the list
 	prev, next *cacheEntry
 }
 
@@ -57,6 +60,11 @@ type objCache struct {
 	decoded    map[*Stream]*cacheEntry
 	head, tail *cacheEntry // head is the most recently used
 	flights    map[objKey]*flight
+	// keepLarge keeps the newest entry of each kind that is larger than the
+	// budget, so that it is not read again at every use.
+	keepLarge bool
+	large     [cacheKinds]*cacheEntry
+	largeUsed int64
 }
 
 func (c *objCache) limit() int64 {
@@ -119,7 +127,7 @@ func (c *objCache) getDecoded(s *Stream, st decodeStamp) ([]byte, bool) {
 }
 
 func (c *objCache) touch(e *cacheEntry) {
-	if c.head != e {
+	if c.head != e && !e.over {
 		c.unlink(e)
 		c.pushFront(e)
 	}
@@ -137,8 +145,13 @@ func (c *objCache) putDecoded(s *Stream, st decodeStamp, data []byte, size int64
 
 // remove takes an entry out of the list and its map.
 func (c *objCache) remove(e *cacheEntry) {
-	c.unlink(e)
-	c.used -= e.size
+	if e.over {
+		c.large[e.key.c&0xff] = nil
+		c.largeUsed -= e.size
+	} else {
+		c.unlink(e)
+		c.used -= e.size
+	}
 	if e.stm != nil {
 		delete(c.decoded, e.stm)
 	} else {
@@ -147,12 +160,13 @@ func (c *objCache) remove(e *cacheEntry) {
 }
 
 // add keeps the entry, evicting the least recently used entries until it
-// fits. A value larger than the whole budget is not kept.
+// fits. A value larger than the whole budget is not kept, unless keepLarge.
 func (c *objCache) add(n *cacheEntry) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	lim := c.limit()
-	if lim >= 0 && n.size > lim {
+	n.over = lim >= 0 && n.size > lim
+	if n.over && (!c.keepLarge || n.stm != nil) {
 		return
 	}
 	if n.stm != nil {
@@ -162,7 +176,11 @@ func (c *objCache) add(n *cacheEntry) {
 	} else if old, ok := c.m[n.key]; ok {
 		c.remove(old)
 	}
-	if lim >= 0 {
+	if n.over {
+		if old := c.large[n.key.c&0xff]; old != nil {
+			c.remove(old)
+		}
+	} else if lim >= 0 {
 		for c.used+n.size > lim && c.tail != nil {
 			c.remove(c.tail)
 		}
@@ -178,8 +196,20 @@ func (c *objCache) add(n *cacheEntry) {
 		}
 		c.m[n.key] = n
 	}
+	if n.over {
+		c.large[n.key.c&0xff] = n
+		c.largeUsed += n.size
+		return
+	}
 	c.pushFront(n)
 	c.used += n.size
+}
+
+// held returns about how many bytes the cache holds.
+func (c *objCache) held() int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.used + c.largeUsed
 }
 
 // reset empties the cache, as after the file's structure was rebuilt. Loads
@@ -187,6 +217,7 @@ func (c *objCache) add(n *cacheEntry) {
 func (c *objCache) reset() {
 	c.mu.Lock()
 	c.m, c.decoded, c.head, c.tail, c.used = nil, nil, nil, nil, 0
+	c.large, c.largeUsed = [cacheKinds]*cacheEntry{}, 0
 	c.mu.Unlock()
 }
 

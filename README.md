@@ -2,9 +2,6 @@
 
 [Website](https://recursiveai.org/onepdf/) · [Docs](https://recursiveai.org/onepdf/go/docs/) · [Cookbook](https://recursiveai.org/onepdf/go/cookbook/)
 
-> [!WARNING]
-> **Don't rely on `IsValid` for PDFs you receive.** In versions 1.0.0 and 1.0.1, it can be true for a PDF that was changed after it was signed. Until a fixed version is out, check PDFs from other people with another tool. Signing PDFs is not affected.
-
 **Read, edit, sign and create PDFs in pure Go.** One library opens and repairs files, extracts text in reading order,
 fills forms, signs, redacts, tags, converts to PDF/A and PDF/UA, and lays out new documents in code, with no cgo and no
 converters to install. Files are treated as untrusted: it is written not to panic or hang on any input, and what it

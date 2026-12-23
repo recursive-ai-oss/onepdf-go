@@ -24,6 +24,9 @@ func (d *Document) loadObject(num, rev, depth int) (Object, error) {
 	if rev > d.newest || rev < 0 {
 		rev = d.newest
 	}
+	if err := d.charge(1); err != nil {
+		return nil, err
+	}
 	editing := d.ed != nil && rev == d.newest
 	if editing {
 		if v, decided := d.ed.lookup(d, num); decided {
@@ -101,8 +104,38 @@ func (d *Document) loadEntry(num int, e xrefEntry, key objKey, rev, depth int, f
 		d.note(DiagError, num, -1, "%v", err)
 		return nil, err
 	}
-	d.cache.putObject(makeCacheKey(cacheObject, key), obj, approxSize(obj))
+	var size int64
+	if d.cfg.shared != nil {
+		// Several prefixes are held at once within one bound, so what hangs
+		// inside an object counts too.
+		size = fullSize(obj)
+	} else {
+		size = approxSize(obj)
+	}
+	d.cache.putObject(makeCacheKey(cacheObject, key), obj, size)
 	return obj, nil
+}
+
+// fullSize is approxSize with everything written directly inside o.
+func fullSize(o Object) int64 {
+	n := int64(0)
+	stack := []Object{o}
+	for len(stack) > 0 {
+		o = stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		n += approxSize(o)
+		switch v := o.(type) {
+		case Name:
+			n += int64(len(v))
+		case *Dict:
+			stack = append(stack, v.vals...)
+		case *Array:
+			stack = append(stack, v.items...)
+		case *Stream:
+			stack = append(stack, v.dict.vals...)
+		}
+	}
+	return n
 }
 
 func approxSize(o Object) int64 {
@@ -110,13 +143,22 @@ func approxSize(o Object) int64 {
 	case String:
 		return 32 + int64(len(v))
 	case *Dict:
-		return 64 + 48*int64(len(v.keys))
+		return 64 + 48*int64(len(v.keys)) + spellingSize(v.written)
 	case *Array:
-		return 48 + 16*int64(len(v.items))
+		return 48 + 16*int64(len(v.items)) + spellingSize(v.written)
 	case *Stream:
-		return 128 + 48*int64(v.dict.Len())
+		return 128 + 48*int64(v.dict.Len()) + spellingSize(v.dict.written)
 	}
 	return 32
+}
+
+// spellingSize is what keeping how entries were written takes.
+func spellingSize(written []string) int64 {
+	n := 16 * int64(len(written))
+	for _, s := range written {
+		n += int64(len(s))
+	}
+	return n
 }
 
 func (d *Document) loadInUse(num int, e xrefEntry, rev, depth int) (Object, error) {

@@ -32,7 +32,7 @@ var (
 	checkNames      = []string{"not_checked", "valid", "invalid"}
 	chainNames      = []string{"not_checked", "trusted", "untrusted_root", "expired", "not_yet_valid", "incomplete", "revoked", "invalid"}
 	revocationNames = []string{"not_checked", "good", "revoked", "unknown"}
-	coverageNames   = []string{"unknown", "whole_document", "earlier_revision_allowed_changes", "earlier_revision_disallowed_changes"}
+	coverageNames   = []string{"unknown", "whole_document", "earlier_revision_allowed_changes", "earlier_revision_disallowed_changes", "earlier_revision_unchecked_content"}
 	timeSourceNames = []string{"now", "explicit", "timestamp", "signing_time"}
 	categoryNames   = []string{"other", "form_field_value", "new_signature", "annotation", "page_content", "validation_data"}
 	kindNames       = []string{"signature", "document_timestamp"}

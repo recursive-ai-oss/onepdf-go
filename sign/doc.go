@@ -13,7 +13,83 @@
 //     validation time;
 //   - an RFC 3161 time-stamp, if present, is valid;
 //   - revocation, when you give a callback;
-//   - later revisions changed nothing the signature's permission level forbids.
+//   - later revisions changed nothing the signature's permission level forbids,
+//     and added nothing visible that the check cannot confirm.
+//
+// # Changes after signing
+//
+// These stay allowed after signing:
+//
+//   - further signatures that show nothing, or whose signer you trust;
+//   - time-stamps that show nothing, and validation data;
+//   - the document's information, such as its title and dates;
+//   - filling in text and list fields that were empty and showed nothing when
+//     the document was signed (ticking a check box or choosing a radio button
+//     isn't covered);
+//   - additions that show nothing, such as an empty form field without a box.
+//
+// The signer's own permissions can narrow this further. Anything else that
+// could change what a page shows makes the result not valid: it is not
+// allowed, or it could not be checked. That includes comments, highlights and
+// other markup added after signing.
+//
+// Anyone can fill in an empty field, without a key, and the fill can put
+// anything inside the field's box, however large that box is; where the field
+// had no stored appearance, it also replaces the field's own background and
+// border. A later signer you trust can cover page content with a visible
+// signature, whose appearance must be a form that names what it draws with in
+// its own resources. Such a later signature is accepted as a change even if its
+// time-stamp is untrusted or broken; the time that time-stamp claims is not
+// used, and the later signature's own verdict still requires a valid one. A
+// later signature of a signer you do not trust, and a time-stamp, must have no
+// area.
+//
+// An appearance paints nothing, for this check, only if it is a form, stored
+// plain or Flate compressed, that decodes to at most 1 MiB and holds nothing
+// but numbers, plain names, comments and operators that do not paint. The same
+// limit holds for a fill's appearance.
+// An added
+// field shows nothing only if it has no area; only a signature field may then
+// have an appearance, which must paint nothing.
+//
+// A fill's new appearance is one form for each entry, the normal one included.
+// It may hold text and paths written the same plain way, in a bounding box of
+// an ordinary size, with fonts named in its own resources or the form's. It may
+// not draw a form, image or shading, set a graphics state, colour space or
+// pattern by name, use a Type 3 font, use cm more than once, leave q and Q
+// unbalanced or use very large numbers.
+//
+// A field was empty if it had no value and no selected entry, and none of its
+// appearances painted anything. A field that draws a background or a border
+// when signed therefore cannot be filled in with a valid result. A list's
+// selected entries (/I) are part of its value: they may change only with it,
+// when an empty field is filled.
+//
+// An added annotation or field may act only by following one link, to an
+// address or to a place in the document. At certification level 3, only the
+// dates and the name of an existing annotation may change. Some tools change
+// more than the value when they fill in a form, such as the field's border, the
+// form's /NeedAppearances flag or a signed drawing; that makes the result not
+// valid.
+//
+// A signed object that an update writes again is unchanged only if it is
+// written as before, white space and the order of dictionary keys aside: the
+// same value in another spelling is a change, and so is a comment.
+//
+// Bytes in an update that another reader could take differently make the result
+// not valid too, a number longer than 32 bytes or not written as digits with at
+// most one sign and point included. Every update with a hybrid cross-reference section (a table
+// with /XRefStm) gives an unknown result.
+//
+// [Verification.Coverage] says which it was: allowed changes; a change that is
+// not allowed; visible content that could not be checked, which
+// WithUncheckedContentAllowed accepts; or unknown.
+//
+// One report has one limit on the work that checking its signatures and
+// comparing later revisions may take; reading the document itself is not part
+// of it. A signature that goes over it is not valid, says why in its warnings
+// and has [CoverageUnknown], unless a change that is not allowed had already
+// been found.
 //
 // # No network, no trust by default
 //

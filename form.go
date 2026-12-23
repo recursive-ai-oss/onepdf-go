@@ -123,6 +123,11 @@ func (f *AcroForm) read() {
 		i      int
 	}
 	collect := func(arr *Array, onlyNamed bool) (named []*Dict) {
+		// Fields may share one list, so it is paid for each time it is gone
+		// through, under a work budget.
+		if d.charge(arr.Len()>>2) != nil {
+			return nil
+		}
 		for i := 0; i < arr.Len(); i++ {
 			if k, ok := arr.Get(i).(*Dict); ok && (!onlyNamed || k.Has("T")) {
 				named = append(named, k)
@@ -149,6 +154,10 @@ func (f *AcroForm) read() {
 			return
 		}
 		fld := f.newField(dict, fr.parent)
+		// A full name grows with the depth of its field.
+		if d.charge(len(fld.fullName)>>6) != nil {
+			return
+		}
 		if fr.parent == nil {
 			f.fields = append(f.fields, fld)
 		} else {
@@ -161,6 +170,9 @@ func (f *AcroForm) read() {
 		var kidDicts []*Dict
 		if kids := dict.Array("Kids"); kids != nil {
 			kidDicts = collect(kids, true)
+			if d.charge(kids.Len()>>2) != nil {
+				return
+			}
 			for i := 0; i < kids.Len(); i++ {
 				if k, ok := kids.Get(i).(*Dict); ok && !k.Has("T") {
 					fld.widgets = append(fld.widgets, k)

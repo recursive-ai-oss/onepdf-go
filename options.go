@@ -8,7 +8,9 @@ type Option interface {
 }
 
 type config struct {
-	limits   Limits
+	limits Limits
+	// spelled keeps how values are written, for comparing revisions.
+	spelled  bool
 	password string
 	strict   bool
 	editing  bool
@@ -17,6 +19,12 @@ type config struct {
 	systemFonts bool
 	// cacheBytes is the cache budget; zero is the default, negative is unbounded.
 	cacheBytes int64
+	// rawNames keeps names as their bytes, after # escapes, so that two names
+	// compare equal only when the file spells them alike. Only the documents that
+	// compare revisions set it.
+	rawNames bool
+	// shared is the store of decoded data that such documents have in common.
+	shared *sharedDecodes
 }
 
 type optionFunc func(*config)

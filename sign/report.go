@@ -90,7 +90,13 @@ type Coverage uint8
 
 // Coverage results.
 const (
-	// CoverageUnknown means the byte range is not valid, so no comparison was made.
+	// CoverageUnknown means that what follows the signed bytes could not be
+	// judged: the byte range is not valid; change analysis is switched off;
+	// a later update holds bytes or cross-reference data that readers may take
+	// differently; or the comparison could not be finished, also because there
+	// are more changes than the report lists. Verification.Warnings says which
+	// and IsValid is false. A change that is not allowed, and content that
+	// could not be checked, outrank this.
 	CoverageUnknown Coverage = iota
 	// CoverageWholeDocument means nothing follows the signed bytes.
 	CoverageWholeDocument
@@ -98,6 +104,12 @@ const (
 	CoverageAllowedChanges
 	// CoverageDisallowedChanges means a later change is not allowed.
 	CoverageDisallowedChanges
+	// CoverageUncheckedContent means visible content was added or changed after
+	// signing, and the check could not confirm that it leaves the page's content
+	// readable and unchanged. IsValid is false. WithUncheckedContentAllowed
+	// accepts such changes. A change that is not allowed outranks this, and
+	// this outranks CoverageUnknown.
+	CoverageUncheckedContent
 )
 
 // TimeSource says where a validation time came from.
@@ -142,8 +154,12 @@ type Change struct {
 	Object int
 	// Category says what the object is for.
 	Category ChangeCategory
-	// Allowed reports whether the signature's permission level lets the change through.
+	// Allowed reports whether the change is accepted: the signature's permission
+	// level lets it through and what it shows could be confirmed.
 	Allowed bool
+	// Unchecked is set for visible content the check could not confirm harmless.
+	// Allowed is then false unless WithUncheckedContentAllowed was given.
+	Unchecked bool
 	// Description says what changed, in words.
 	Description string
 }
@@ -187,7 +203,8 @@ type Verification struct {
 	// Revocation is the aggregate of the callback's answers.
 	Revocation RevocationStatus
 	// IsValid is the conjunction: byte range valid, digest matches, signature verifies, chain trusted,
-	// key usage valid (unless not required), any time-stamp valid, not revoked, and no disallowed later change.
+	// key usage valid (unless not required), any time-stamp valid, not revoked, and nothing after the signed bytes
+	// but allowed changes: Coverage is CoverageWholeDocument or CoverageAllowedChanges.
 	IsValid bool
 	// UsesWeakAlgorithm is set for SHA-1 and for RSA keys under 2048 bits. It is a warning, not a failure.
 	UsesWeakAlgorithm bool
@@ -266,19 +283,20 @@ const (
 type RevocationFunc func(cert, issuer *x509.Certificate) RevocationStatus
 
 type config struct {
-	anchors     []*x509.Certificate
-	extra       []*x509.Certificate
-	system      bool
-	needKU      bool
-	analyze     bool
-	policy      TimePolicy
-	at          time.Time
-	hasAt       bool
-	revocation  RevocationFunc
-	clock       func() time.Time
-	ctx         context.Context
-	maxChanges  int
-	maxCompares int
+	allowUnchecked bool
+	anchors        []*x509.Certificate
+	extra          []*x509.Certificate
+	system         bool
+	needKU         bool
+	analyze        bool
+	policy         TimePolicy
+	at             time.Time
+	hasAt          bool
+	revocation     RevocationFunc
+	clock          func() time.Time
+	ctx            context.Context
+	maxChanges     int
+	maxCompares    int
 }
 
 // VerifyOption configures Verify. Values come from the With... constructors;
@@ -309,8 +327,23 @@ func WithKeyUsageRequired(required bool) VerifyOption {
 	return optionFunc(func(c *config) { c.needKU = required })
 }
 
-// WithChangeAnalysis sets whether later revisions are compared with the signed one. Default true.
+// WithChangeAnalysis sets whether later revisions are compared with the signed
+// one. Default true. With false, a signature that does not cover the whole file
+// has CoverageUnknown and is not valid, since nothing was checked.
 func WithChangeAnalysis(on bool) VerifyOption { return optionFunc(func(c *config) { c.analyze = on }) }
+
+// WithUncheckedContentAllowed accepts visible changes that the permission
+// level lets through but the check cannot confirm harmless: they are listed
+// with Unchecked and Allowed set, and no longer give CoverageUncheckedContent.
+// Off by default. It changes nothing else: what the level forbids, and what
+// cannot be accounted for, still fail.
+//
+// The risk: anyone holding the signed file, with no key, can then paint over
+// or rewrite what a page shows and the signature still reads as valid. Use it
+// only when a person sees the listed changes before relying on the document.
+func WithUncheckedContentAllowed() VerifyOption {
+	return optionFunc(func(c *config) { c.allowUnchecked = true })
+}
 
 // WithTimePolicy chooses how the validation time is found when WithValidationTime is not given. Default TimeAuto.
 func WithTimePolicy(p TimePolicy) VerifyOption { return optionFunc(func(c *config) { c.policy = p }) }
@@ -356,7 +389,7 @@ func (f clockOption) applyPlaceholder(c *signConfig) { f.applySign(c) }
 func WithClock(now func() time.Time) ClockOption { return clockOption(now) }
 
 func newConfig(opts []VerifyOption) *config {
-	c := &config{needKU: true, analyze: true, clock: time.Now, ctx: context.Background(), maxChanges: 1 << 20, maxCompares: 1 << 18}
+	c := &config{needKU: true, analyze: true, clock: time.Now, ctx: context.Background(), maxChanges: 1 << 16, maxCompares: 1 << 27}
 	for _, o := range opts {
 		if o != nil {
 			o.applyVerify(c)

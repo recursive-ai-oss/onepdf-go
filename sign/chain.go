@@ -71,6 +71,10 @@ func (v *verifier) buildChain(leaf *x509.Certificate, pool *certPool, at time.Ti
 			break
 		}
 		if selfIssued(cur) {
+			if !v.payCheck(cur.PublicKey, len(cur.RawTBSCertificate)) {
+				incomplete = true
+				break
+			}
 			if err := cur.CheckSignature(cur.SignatureAlgorithm, cur.RawTBSCertificate, cur.Signature); err != nil && !isInsecure(err) {
 				elems[len(elems)-1].Problems = append(elems[len(elems)-1].Problems, "the certificate's own signature does not verify")
 				invalid = true
@@ -84,9 +88,16 @@ func (v *verifier) buildChain(leaf *x509.Certificate, pool *certPool, at time.Ti
 		var parent *x509.Certificate
 		var bad *x509.Certificate
 		var badErr error
+		tried := map[string]bool{} // a file may list one certificate many times
 		for _, cand := range pool.issuers(cur) {
-			if seen[string(cand.Raw)] {
+			if seen[string(cand.Raw)] || tried[string(cand.Raw)] {
 				continue
+			}
+			tried[string(cand.Raw)] = true
+			// A file can bring any number of certificates to try.
+			if !v.payCheck(cand.PublicKey, len(cur.RawTBSCertificate)) {
+				bad = nil // the chain was not built: incomplete, not invalid
+				break
 			}
 			err := cur.CheckSignatureFrom(cand)
 			if err == nil || isInsecure(err) {
@@ -117,8 +128,15 @@ func (v *verifier) buildChain(leaf *x509.Certificate, pool *certPool, at time.Ti
 		elems = append(elems, ChainElement{Certificate: parent})
 		cur = parent
 	}
+	// Without budget a time-stamp may not have been read, and the time the
+	// chain is judged at not be the right one: say nothing about dates.
+	cut := v.meter.Spent()
+	incomplete = incomplete || cut
 	expired, notYet := false, false
 	for i := range elems {
+		if cut {
+			break
+		}
 		c := elems[i].Certificate
 		if at.Before(c.NotBefore) {
 			elems[i].Problems = append(elems[i].Problems, "not yet valid at the validation time")

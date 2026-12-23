@@ -226,7 +226,9 @@ func (d *Document) scanTrailer(off int64) *Dict {
 // shared by every later lookup (a table entry that points elsewhere, a
 // rebuild).
 func (d *Document) scanned() *repairScan {
-	d.rep.once.Do(func() { d.rep.scan = d.scanFile() })
+	d.rep.once.Do(func() {
+		d.rep.scan = d.scanFile()
+	})
 	return d.rep.scan
 }
 

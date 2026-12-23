@@ -201,14 +201,26 @@ func (s *Stream) decodePartial(ctx context.Context, maxOut int64) (data []byte, 
 	// A stream of a document decodes the same way every time while its stored bytes and its filters stay the
 	// same, so its result is kept within the cache budget under a stamp of what the decoding depended on. An
 	// edit that changes either makes the stamp differ, and the entry is not used.
-	cacheable := maxOut == 0 && s.doc != nil && s.dict.Has("Filter")
+	cacheable := s.doc != nil && s.dict.Has("Filter")
 	var stamp decodeStamp
 	if cacheable {
 		stamp, cacheable = s.decodeStamp()
 	}
-	if cacheable {
+	if cacheable && maxOut == 0 {
 		if v, ok := s.doc.cache.getDecoded(s, stamp); ok {
 			return v, nil, nil
+		}
+	}
+	// Prefixes of one document share what they decode, under any output bound.
+	var shared *sharedDecodes
+	var key sharedKey
+	if cacheable && stamp.p == nil && s.doc.cfg.shared != nil {
+		shared, key = s.doc.cfg.shared, s.sharedKey(stamp)
+		if v, ok := shared.get(key); ok {
+			if maxOut > 0 && int64(len(v.data)) > maxOut {
+				return nil, nil, &LimitError{Limit: "MaxDecodedStream", Max: maxOut, Object: s.ref.Number, Offset: s.off}
+			}
+			return v.data, nil, v.err
 		}
 	}
 	raw, err := s.Raw()
@@ -242,9 +254,19 @@ func (s *Stream) decodePartial(ctx context.Context, maxOut int64) (data []byte, 
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
+		if s.doc.meter().Spent() {
+			return nil, nil, errSpent
+		}
 		out, err := filter.Decode(string(f.Name), data, filterParams(f.Params), lim)
+		if !s.chargeDecode(len(data), len(out), err, lim.MaxOutput) {
+			return nil, nil, errSpent
+		}
 		if err != nil {
 			err = mapFilterError(err, s)
+			// A failure under a tighter bound may be the bound's.
+			if shared != nil && maxOut == 0 && ctx.Err() == nil {
+				shared.put(key, out, err)
+			}
 			if out != nil {
 				return out, nil, err
 			}
@@ -252,10 +274,27 @@ func (s *Stream) decodePartial(ctx context.Context, maxOut int64) (data []byte, 
 		}
 		data = out
 	}
-	if cacheable && s.doc.cache.fits(int64(len(data))) {
+	if shared != nil {
+		shared.put(key, data, nil)
+	} else if cacheable && maxOut == 0 && s.doc.cache.fits(int64(len(data))) {
 		s.doc.cache.putDecoded(s, stamp, data, int64(len(data))+64)
 	}
 	return data, nil, nil
+}
+
+// chargeDecode charges one filter stage and reports whether budget is left.
+func (s *Stream) chargeDecode(in, out int, err error, limit int64) bool {
+	m := s.doc.meter()
+	if m == nil {
+		return true
+	}
+	n := int64(out)
+	// A stage refused for its size ran up to the limit.
+	if errors.Is(err, filter.ErrLimit) && limit > n {
+		n = limit
+	}
+	m.Decoded += n
+	return m.Spend(int((int64(in) + n) >> stepShift))
 }
 
 // decodeStamp identifies the input of a stream's decoding: where its stored bytes are and the filters, with
@@ -278,17 +317,17 @@ func (s *Stream) decodeStamp() (st decodeStamp, ok bool) {
 	}
 	var b []byte
 	for _, f := range s.Filters() {
-		b = append(b, f.Name...)
+		b = strconv.AppendQuote(b, string(f.Name))
 		b = append(b, '(')
 		if f.Params != nil {
 			for k := range f.Params.All() {
 				switch v := f.Params.Get(k).(type) {
 				case Int, Real:
-					b = append(b, k...)
+					b = strconv.AppendQuote(b, k)
 					b = append(b, '=')
 					b = strconv.AppendInt(b, toInt(v, 0), 10)
 				case Bool:
-					b = append(b, k...)
+					b = strconv.AppendQuote(b, k)
 					if v {
 						b = append(b, "=t"...)
 					} else {

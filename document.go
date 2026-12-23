@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"sync/atomic"
 )
 
 // Document is an open PDF. It is safe for concurrent reading: any number of
@@ -40,10 +41,12 @@ type Document struct {
 	sec securityHandler // nil unless the document is encrypted
 	ed  *editState      // nil unless the document was opened with WithEditing
 
-	mu          sync.Mutex
-	cache       objCache     // loaded objects, object streams and decoded stream data, within the cache budget
-	latinNames  map[int]bool // objects that held a name read as Latin-1 (guarded by mu)
-	diags       []Diagnostic
+	mu         sync.Mutex
+	cache      objCache     // loaded objects, object streams and decoded stream data, within the cache budget
+	latinNames map[int]bool // objects that held a name read as Latin-1 (guarded by mu)
+	diags      []Diagnostic
+	// damage counts warnings and errors, including those past the list's bound.
+	damage      atomic.Int64
 	version     string
 	verOnce     sync.Once
 	pages       map[int]int // page count per revision
@@ -100,6 +103,9 @@ func (s DiagSeverity) String() string {
 const maxDiagnostics = 1000
 
 func (d *Document) note(sev DiagSeverity, obj int, off int64, format string, args ...any) {
+	if sev != DiagInfo {
+		d.damage.Add(1)
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if len(d.diags) < maxDiagnostics {
@@ -273,6 +279,7 @@ func openSourceContext(ctx context.Context, src source, cfg config) (doc *Docume
 	}
 	d := &Document{src: src, cfg: cfg, limits: cfg.limits}
 	d.cache.budget = cfg.cacheBytes
+	d.cache.keepLarge = cfg.shared != nil
 	// Nothing below should panic on any input. If something does, it is a bug
 	// in this package; report it as damage rather than take the caller down.
 	defer func() {
@@ -293,6 +300,9 @@ func openSourceContext(ctx context.Context, src source, cfg config) (doc *Docume
 	if err := d.readStructure(); err != nil {
 		if cerr := ctx.Err(); cerr != nil {
 			return nil, cerr
+		}
+		if d.meter().Spent() {
+			return nil, errSpent
 		}
 		if rerr := d.repairStructure(err); rerr != nil {
 			return nil, rerr

@@ -99,6 +99,26 @@ func (l *Lexer) RanOff() bool { return l.ranOff }
 // ClearRanOff clears the flag RanOff reports.
 func (l *Lexer) ClearRanOff() { l.ranOff = false }
 
+// PlainNumber reports a number written as ISO 32000-2 7.3.3 allows: a sign,
+// digits and one point. Readers differ on what anything else says.
+func PlainNumber(b []byte) bool {
+	if len(b) > 0 && (b[0] == '+' || b[0] == '-') {
+		b = b[1:]
+	}
+	digits, points := 0, 0
+	for _, c := range b {
+		switch {
+		case c >= '0' && c <= '9':
+			digits++
+		case c == '.':
+			points++
+		default:
+			return false
+		}
+	}
+	return digits > 0 && points <= 1
+}
+
 // IsSpace reports whether c is PDF white space (ISO 32000-2 7.2.3, Table 1).
 func IsSpace(c byte) bool {
 	return c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == 0 || c == '\f'

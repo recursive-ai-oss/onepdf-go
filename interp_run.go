@@ -282,7 +282,7 @@ func (in *interp) runStream(data []byte, res *Dict, uncolored bool) {
 		case lex.Real:
 			in.push(s, operand{kind: opNum, f: tok.Real})
 		case lex.Name:
-			in.push(s, operand{kind: opName, s: internName(tok.Bytes)})
+			in.push(s, operand{kind: opName, s: in.doc.name(tok.Bytes)})
 		case lex.String:
 			b := make([]byte, len(tok.Bytes))
 			copy(b, tok.Bytes)

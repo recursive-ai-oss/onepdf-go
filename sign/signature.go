@@ -69,6 +69,9 @@ type Signature struct {
 	later   bool // another revision or non-blank data follows the covered end
 	trailer bool // non-blank data follows the last revision
 	fileOrd int64
+
+	// What reading it took: bytes, and revisions looked through.
+	work int
 }
 
 // FieldInfo describes one signature field of the form.
@@ -85,20 +88,26 @@ type FieldInfo struct {
 // signature fields of the newest catalog's AcroForm whose value is a signature
 // dictionary. A document with no form has none. Nothing is verified.
 func Signatures(doc *onepdf.Document) []*Signature {
-	_, sigs := walkFields(doc)
+	return walkSignatures(doc, nil)
+}
+
+func walkSignatures(doc *onepdf.Document, work func(n int) bool) []*Signature {
+	_, sigs := walkFields(doc, work)
 	return sigs
 }
 
 // Fields returns every signature field (/FT /Sig) of the document's form in
 // field-tree order, signed or not.
 func Fields(doc *onepdf.Document) []FieldInfo {
-	f, _ := walkFields(doc)
+	f, _ := walkFields(doc, nil)
 	return f
 }
 
 // walkFields reads the signature fields from the document's form (the model
 // reads the field tree with its own bounds).
-func walkFields(doc *onepdf.Document) ([]FieldInfo, []*Signature) {
+// work, if not nil, is asked for each signature read; once it says no, the
+// list ends there.
+func walkFields(doc *onepdf.Document, work func(n int) bool) ([]FieldInfo, []*Signature) {
 	if doc == nil {
 		return nil, nil
 	}
@@ -108,15 +117,32 @@ func walkFields(doc *onepdf.Document) ([]FieldInfo, []*Signature) {
 	}
 	var outFields []FieldInfo
 	var sigs []*Signature
+	// Many fields may share one signature dictionary, which is read once.
+	read := map[*onepdf.Dict]*Signature{}
 	for fl := range form.All() {
 		if fl.Kind() != onepdf.FieldSignature {
 			continue
 		}
 		f := FieldInfo{Name: fl.FullName()}
 		if v, ok := fl.RawValue().(*onepdf.Dict); ok {
-			s := newSignature(doc, fl.Dict(), v, fl.FullName())
+			var s *Signature
+			cost := 1
+			if first := read[v]; first != nil {
+				same := *first
+				same.field, same.fieldName = fl.Dict(), fl.FullName()
+				s = &same
+			} else {
+				s = newSignature(doc, fl.Dict(), v, fl.FullName())
+				read[v] = s
+				cost += s.work >> 6
+			}
 			f.Signed, f.Signature = true, s
 			sigs = append(sigs, s)
+			outFields = append(outFields, f)
+			if work != nil && !work(cost) {
+				break
+			}
+			continue
 		}
 		outFields = append(outFields, f)
 	}
@@ -154,6 +180,7 @@ func (s *Signature) readContents() {
 	switch v := s.dict.Raw("Contents").(type) {
 	case onepdf.String:
 		s.contents = []byte(v)
+		s.work += len(v)
 		s.contentsOK = true
 	}
 }
@@ -225,6 +252,7 @@ func (s *Signature) readRange() {
 func (s *Signature) locateRevision() {
 	end := s.br[2] + s.br[3]
 	revs := s.doc.Revisions()
+	s.work += 4 * len(revs)
 	for i := len(revs) - 1; i >= 0; i-- {
 		e := revs[i].EndOffset()
 		if e == end || (e < end && s.blank(e, end)) {
@@ -280,6 +308,7 @@ func (s *Signature) read(off int64, n int) ([]byte, error) {
 	if !ok {
 		return nil, errors.New("sign: source cannot be read at an offset")
 	}
+	s.work += n
 	b := make([]byte, n)
 	m, err := r.ReadAt(b, off)
 	if m == n {
@@ -401,6 +430,26 @@ func lockFrom(d *onepdf.Dict, withP bool) *FieldLock {
 		}
 	}
 	return l
+}
+
+// lockCost is what reading the signature's field lock goes through.
+func (s *Signature) lockCost() int {
+	d := s.field.Dict("Lock")
+	if d == nil {
+		tps := s.transforms("FieldMDP")
+		if len(tps) == 0 {
+			return 1
+		}
+		d = tps[0]
+	}
+	names := d.Array("Fields")
+	cost := 1 + names.Len()>>2
+	for i := 0; i < names.Len() && i < maxFieldNodes; i++ {
+		if v, ok := names.Get(i).(onepdf.String); ok {
+			cost += len(v) >> 6
+		}
+	}
+	return cost
 }
 
 // transforms returns the /TransformParams of the signature's reference

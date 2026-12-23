@@ -295,9 +295,18 @@ type saver struct {
 
 	// gens holds the generation numbers to write in an incremental update; a full save writes 0 everywhere.
 	gens map[int]int
+	// old, set in an incremental update, reads how the file wrote what is replaced.
+	old *spellings
 }
 
 func (s *saver) gen(num int) int { return s.gens[num] }
+
+// keepSpelling makes the next encode copy what object num did not change from the file.
+func (s *saver) keepSpelling(num int) {
+	if s.old != nil {
+		s.enc.old, s.enc.spelled = s.old.object(num), &s.old.r
+	}
+}
 
 // stringCipher returns the string transform for object num: none for plain output and for the /Encrypt dictionary.
 func (s *saver) stringCipher(num int) func(String) String {
@@ -545,6 +554,7 @@ func (s *saver) writeObject(num int, obj Object) error {
 	}
 	s.enc.buf = s.enc.buf[:0]
 	s.enc.str = sigContentsPlain(obj, s.stringCipher(num))
+	s.keepSpelling(num)
 	if err := s.enc.encode(obj); err != nil {
 		return err
 	}
@@ -684,15 +694,20 @@ func dropFirstFilter(d *Dict) {
 	}
 }
 
-// writeStreamData writes a stream object whose stored bytes are data; /Length is written direct.
+// writeStreamData writes a stream object whose stored bytes are data; /Length is written direct,
+// except that an update keeps a reference that still gives the right length.
 func (s *saver) writeStreamData(num int, dict *Dict, data []byte) error {
 	d2 := cloneShallow(dict)
 	if s.wc != nil {
 		data = s.wc.streamData(num, s.gen(num), d2, data)
 	}
 	d2.set("Length", Int(len(data)))
+	if r, ok := s.lengthRef(num, len(data)); ok {
+		d2.set("Length", r)
+	}
 	s.enc.buf = s.enc.buf[:0]
 	s.enc.str = s.stringCipher(num)
+	s.keepSpelling(num)
 	if err := s.enc.encode(d2); err != nil {
 		return err
 	}
@@ -703,6 +718,21 @@ func (s *saver) writeStreamData(num int, dict *Dict, data []byte) error {
 	s.out.Write(data)
 	s.out.Write([]byte("\nendstream\nendobj\n"))
 	return s.out.err
+}
+
+// lengthRef returns the reference the file gave as the /Length of stream num, when
+// an update may leave it in place: the object it names still holds length n.
+func (s *saver) lengthRef(num, n int) (Ref, bool) {
+	if s.old == nil {
+		return Ref{}, false
+	}
+	_, v := s.old.object(num).entry("Length")
+	if v == nil || v.kind != spelledRef {
+		return Ref{}, false
+	}
+	r := Ref{Number: int(s.old.r.token(v).Int)}
+	length, err := s.d.loadObject(r.Number, s.d.newest, 0)
+	return r, s.old.r.readsRef(v, r) && err == nil && length == Object(Int(n))
 }
 
 // trailerDict returns a trailer dictionary with /Size first, then the entries of tr.
@@ -780,6 +810,9 @@ func (s *saver) writeXRefStream(num int, startPos int64, ents []writer.StreamEnt
 	dict.set("Length", Int(len(data)))
 	s.enc.buf = s.enc.buf[:0]
 	s.enc.ref, s.enc.str = nil, nil
+	if s.old != nil {
+		s.enc.old, s.enc.spelled = s.old.trailer(), &s.old.r
+	}
 	if err := s.enc.encode(dict); err != nil {
 		return err
 	}

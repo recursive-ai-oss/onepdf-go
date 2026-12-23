@@ -14,6 +14,11 @@ import (
 // opened (a changed object keeps its number and generation), the objects removed
 // as free entries chained onto the existing free list, a cross-reference
 // section for them alone and a trailer whose /Prev names the previous section.
+// In a changed object, and in the trailer, what did not change is written as
+// the file has it: numbers, strings, names, references and entries whose value
+// is null. A value set to what it already was counts as unchanged. New values,
+// damaged tokens and strings that are encrypted again are written afresh, and
+// comments are not carried over.
 // The update continues the newest revision's cross-reference form unless
 // WithXRefFormat says otherwise; a hybrid-reference file gets a table.
 //
@@ -67,7 +72,7 @@ func (d *Document) saveIncremental(ctx context.Context, out *saveOut, cfg saveCo
 
 	out.h.Reset() // the identifier is derived from the update alone
 
-	s := &saver{d: d, ctx: ctx, cfg: cfg, out: out, gens: map[int]int{}}
+	s := &saver{d: d, ctx: ctx, cfg: cfg, out: out, gens: map[int]int{}, old: &spellings{d: d}}
 	s.enc.maxDepth = int(bound(int64(d.limits.MaxNesting)))
 	s.enc.ref = func(r Ref) (Ref, bool) { return r, true }
 	// What the update adds is encrypted like the rest of the file (7.5.6, 7.6).
@@ -199,6 +204,7 @@ func (d *Document) saveIncremental(ctx context.Context, out *saveOut, cfg saveCo
 	out.Write(writer.AppendTable(nil, tents))
 	s.enc.buf = s.enc.buf[:0]
 	s.enc.ref, s.enc.str = nil, nil
+	s.enc.old, s.enc.spelled = s.old.trailer(), &s.old.r
 	if err := s.enc.encode(trailerDict(tr, size0)); err != nil {
 		return err
 	}

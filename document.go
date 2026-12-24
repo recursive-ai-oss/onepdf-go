@@ -46,7 +46,10 @@ type Document struct {
 	latinNames map[int]bool // objects that held a name read as Latin-1 (guarded by mu)
 	diags      []Diagnostic
 	// damage counts warnings and errors, including those past the list's bound.
-	damage      atomic.Int64
+	damage  atomic.Int64
+	unclean atomic.Pointer[flaw]
+	// checked counts the bytes gone through to check object streams.
+	checked     atomic.Int64
 	version     string
 	verOnce     sync.Once
 	pages       map[int]int // page count per revision
@@ -105,6 +108,7 @@ const maxDiagnostics = 1000
 func (d *Document) note(sev DiagSeverity, obj int, off int64, format string, args ...any) {
 	if sev != DiagInfo {
 		d.damage.Add(1)
+		d.flawed(obj, format, args...)
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()

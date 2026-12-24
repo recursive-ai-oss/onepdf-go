@@ -21,9 +21,10 @@ func init() {
 
 const (
 	// Comments are not listed among what an update holds, but MuPDF signs its
-	// updates with one. A few short ones that hold no PDF syntax are let through.
-	maxUpdateComments   = 8
-	maxUpdateCommentLen = 64
+	// updates with one. Short ones that hold no PDF syntax are let through: each
+	// at most so long, the % included, and so much in all per update.
+	maxUpdateCommentLen   = 128
+	maxUpdateCommentBytes = 512
 	// A reader looks for startxref in the last kilobyte of the file.
 	maxStartXRefTail = 1024
 	maxUpdateBytes   = 1 << 30
@@ -42,7 +43,8 @@ type updateCheck struct {
 	buf      []byte
 	from     int64
 	pos      int
-	comments int
+	comments int           // bytes of them so far
+	members  bool          // the bytes are a member of an object stream, which holds none
 	visited  map[int]int64 // object number to the offset of its listed header
 	copies   map[int]*copyOf
 	streams  []int // object streams stored in this update
@@ -99,14 +101,11 @@ func (c *updateCheck) skip() bool {
 		case lex.IsSpace(b):
 			c.pos++
 		case b == '%':
-			end := c.pos
-			for end < len(c.buf) && c.buf[end] != '\r' && c.buf[end] != '\n' && end-c.pos <= maxUpdateCommentLen {
-				end++
-			}
-			if c.comments++; c.comments > maxUpdateComments || !harmlessComment(c.buf[c.pos:end]) {
+			n, ok := c.comment(c.buf[c.pos:])
+			if !ok {
 				return false
 			}
-			c.pos = end
+			c.pos += n
 		default:
 			return true
 		}
@@ -114,16 +113,53 @@ func (c *updateCheck) skip() bool {
 	return true
 }
 
-func harmlessComment(b []byte) bool {
-	if len(b) > maxUpdateCommentLen {
-		return false
+// comment counts the comment that b starts with against the update's limits
+// and returns its length.
+func (c *updateCheck) comment(b []byte) (int, bool) {
+	n := 0
+	for n < len(b) && b[n] != '\r' && b[n] != '\n' && n <= maxUpdateCommentLen {
+		n++
 	}
+	c.comments += n
+	return n, !c.members && n <= maxUpdateCommentLen && c.comments <= maxUpdateCommentBytes && harmlessComment(b[:n])
+}
+
+// within holds the comments between the tokens of a value to the same limits.
+func (c *updateCheck) within(value []byte) bool {
+	if bytes.IndexByte(value, '%') < 0 {
+		return true
+	}
+	var lx lex.Lexer
+	lx.Reset(value)
+	for end := 0; ; {
+		tok := lx.Next()
+		start := tok.Start
+		if tok.Kind == lex.EOF {
+			start = len(value)
+		}
+		for i := end; i < start; i++ {
+			if value[i] == '%' {
+				n, ok := c.comment(value[i:start])
+				if !ok {
+					return false
+				}
+				i += n
+			}
+		}
+		if tok.Kind == lex.EOF {
+			return true
+		}
+		end = tok.End
+	}
+}
+
+func harmlessComment(b []byte) bool {
 	for _, x := range b {
 		if x < ' ' || x > '~' {
 			return false
 		}
 	}
-	for _, word := range []string{"obj", "xref", "trailer", "stream", "%%EOF", "<<"} {
+	for _, word := range []string{"obj", "xref", "trailer", "stream", "EOF", "<<"} {
 		if bytes.Contains(b, []byte(word)) {
 			return false
 		}
@@ -188,7 +224,11 @@ func (c *updateCheck) value(num int) (Object, string, *updateProblem) {
 	case p.recovered:
 		return nil, "", bad(num, "an object is malformed")
 	}
+	start := c.pos
 	c.pos = p.lx.Pos()
+	if !c.within(c.buf[start:c.pos]) {
+		return nil, "", bad(num, "an object holds a comment that is not let through")
+	}
 	return obj, kw, nil
 }
 
@@ -535,7 +575,7 @@ func (c *updateCheck) objectStreams() *updateProblem {
 			if i == 0 && len(bytes.TrimLeft(body[:from], " \t\r\n\f\x00")) != 0 {
 				return bad(s, "an object stream holds bytes that belong to no member")
 			}
-			m := &updateCheck{d: c.d, buf: body[from:end]}
+			m := &updateCheck{d: c.d, buf: body[from:end], members: true}
 			if _, kw, p := m.value(int(n)); p != nil {
 				return p
 			} else if kw != "" || !m.skip() || m.pos != len(m.buf) {

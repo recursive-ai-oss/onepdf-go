@@ -28,10 +28,36 @@
 //     isn't covered);
 //   - additions that show nothing, such as an empty form field without a box.
 //
+// Each later update is judged, and so is what they add up to: the newest state
+// of the file is compared with the signed one. An added field is judged by what
+// it shows even if no page lists it.
+//
 // The signer's own permissions can narrow this further. Anything else that
 // could change what a page shows makes the result not valid: it is not
 // allowed, or it could not be checked. That includes comments, highlights and
 // other markup added after signing.
+//
+// The same holds, after any later change, for the entries by which a
+// signature of the signed revision limits it: /Perms, /DocMDP, /Reference and
+// what stands in it, such as a /P that is no integer, and the /Lock of its
+// field. A /P of a certification or of a /Lock must also be 1, 2 or 3.
+//
+// Once a field or the form has changed, every field and widget must have
+// entries of the right types: a /T that is no string, a /Ff that is no integer
+// or a /Kids that is no array of dictionaries may be read one way here and
+// another by a viewer, so the result is unknown. A missing entry is ordinary,
+// and so is one that refers to nothing. A field whose name cannot be read also
+// counts as having every name, and a lock whose /Fields holds something that
+// is no string covers every field it would name.
+//
+// Fields with the same full name are one field (ISO 32000-2 12.7.4.2): a viewer
+// shows the value of one in the widgets of all. A value is therefore filled in
+// only if every field and widget of the name, and below it, may take it, and a
+// lock of a name covers them all. One that is read-only, locked or a push
+// button makes the change not allowed; one that held a value or showed
+// something when signed makes it unchecked. Names are compared by their
+// decoded parts, split at every period, with empty parts left out, so "total."
+// is "total".
 //
 // Anyone can fill in an empty field, without a key, and the fill can put
 // anything inside the field's box, however large that box is; where the field
@@ -59,7 +85,9 @@
 // pattern by name, use a Type 3 font, use cm more than once, leave q and Q
 // unbalanced or use very large numbers.
 //
-// A field was empty if it had no value and no selected entry, and none of its
+// A field was empty if it had no value (none, an empty string, a lone byte
+// order mark or, for a choice field, an empty list) and no selected entry, and
+// none of its
 // appearances painted anything. A field that draws a background or a border
 // when signed therefore cannot be filled in with a valid result. A list's
 // selected entries (/I) are part of its value: they may change only with it,
@@ -74,12 +102,17 @@
 //
 // A signed object that an update writes again is unchanged only if it is
 // written as before, white space and the order of dictionary keys aside: the
-// same value in another spelling is a change, and so is a comment.
+// same value in another spelling is a change, and so is a comment. Elsewhere
+// in an update short comments are let through: each at most 128 bytes, 512 in
+// all per update, none that reads like the file's own syntax, none in an object
+// stream or after startxref.
 //
 // Bytes in an update that another reader could take differently make the result
 // not valid too, a number longer than 32 bytes or not written as digits with at
 // most one sign and point included. Every update with a hybrid cross-reference section (a table
 // with /XRefStm) gives an unknown result.
+//
+// A file whose changed parts cannot be read without repair is not valid.
 //
 // [Verification.Coverage] says which it was: allowed changes; a change that is
 // not allowed; visible content that could not be checked, which

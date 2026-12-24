@@ -89,6 +89,9 @@ func (d *Document) parseTable(buf []byte, pos int, winOff int64, atEnd bool) (*x
 	if p.lx.RanOff() && !atEnd {
 		return nil, true, nil
 	}
+	if p.noting && p.unsure() {
+		d.flawed(-1, "a trailer is not written in the standard form")
+	}
 	tr, ok := obj.(*Dict)
 	if !ok {
 		return nil, false, formatErr(-1, winOff+int64(lx.Pos()), "trailer is not a dictionary")

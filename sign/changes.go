@@ -4,15 +4,17 @@ package sign
 // before it, and each revision is read from its own bytes alone, so nothing
 // appended later can change how an earlier one reads.
 //
-// What an object is, and so what may happen to it, is decided by the signed
-// revision. An update that names a signed object as something else (document
-// information, metadata, validation data, a field, an annotation) does not
-// change its rule, and whatever a page or an appearance draws with is content
-// however else it is referred to. An object first added by a later update is
-// judged by what it is in the revision before the change in question: that
-// revision is already part of the verdict, and if it was not allowed the verdict
-// is settled. Such an object that is drawn is content; one with no known role
-// may not change.
+// An object is judged in every role it has: those the signed revision gives it
+// and those it has taken on in the revision before the change in question. An
+// update that names a signed object as something else does not free it from a
+// rule. Document information, metadata, validation data and the file's own
+// bookkeeping are let through only while nothing else refers to them. An object
+// first added by a later update is judged by what it is in the revision before
+// the change; one with no known role may not change.
+//
+// Steps that would each be allowed can add up to something that is not. So
+// where there is more than one later update, the newest revision is also
+// compared with the signed one, by the same rules, and both must allow it.
 //
 // Each update must also be made of nothing but the objects its own table lists,
 // that table and the startxref lines, with no dictionary giving a key twice:
@@ -39,7 +41,6 @@ import (
 // Bounds on the comparison of revisions.
 const (
 	maxRevisionsCompared = 256
-	maxResourceDepth     = 8 // dictionaries inside /DR
 )
 
 // How many objects of one revision are compared. A test lowers it.
@@ -82,15 +83,17 @@ type view struct {
 	fieldBytes int64
 	locks      []*FieldLock
 	locksRead  bool
+	declared   badEntry // read with the locks (entries.go)
+	parents    *parentIndex
+	names      map[nameKey]*fieldName
+	same       *nameIndex
 }
 
-// role is what an object is for in a revision. They are assigned strictest
-// first and the first assignment stands.
-type role uint8
+// role is what an object is for in a revision. An object can have several.
+type role uint16
 
 const (
-	roleNone role = iota
-	roleContent
+	roleContent role = 1 << iota
 	roleCatalog
 	roleForm
 	roleFieldList
@@ -101,15 +104,24 @@ const (
 	roleStore
 	roleMetadata
 	roleInfo
+	roleOther // a use that is none of the above, for notes on references
+
+	// The roles whose rules let any change through.
+	roleLenient = roleStore | roleMetadata | roleInfo
 )
 
 // fieldInfo is what the form tree says about one field or widget object.
 type fieldInfo struct {
-	name  string
+	name  *fieldName
 	sig   bool
 	ft    onepdf.Name   // its own or inherited
 	ff    int64         // the field flags, likewise
 	value onepdf.Object // /V as stored, its own or inherited
+
+	// Other readings of the same field, where they differ (parents.go).
+	also       []*fieldInfo
+	unfollowed bool // its parents cannot be followed to an end
+	parented   bool // it has a /Parent
 }
 
 type roleMap struct {
@@ -142,6 +154,30 @@ type stepper struct {
 	walked  map[int]bool
 	dts     map[int]bool // fields and widgets that this update gives a document time-stamp
 	fieldsB map[int]*fieldInfo
+	// An update may have changed what a field shows (entries.go).
+	touched bool
+	// Who has been judged for taking a value in this step (samename.go).
+	judged  map[takerKey]bool
+	filled  map[groupKey]bool
+	brought map[dictKey]bool
+
+	// vetted are the numbers looked at because an update refers to them, and
+	// reached those still to be. broken is set once something could not be read
+	// cleanly and that was said.
+	vetted  map[int]bool
+	reached []int
+	broken  bool
+
+	// Noted over all the updates, for judging them together.
+	usedAs  map[int]role      // what added or changed objects refer to each number as
+	awaited map[int]bool      // numbers referred to while no object had them
+	loose   map[int]bool      // numbers the signed revision refers to (parents.go)
+	shown   map[int]shownTree // fields of the signed revision gone through (blank.go)
+
+	refusals int          // changes not allowed, as they are found
+	again    bool         // another reading of a field is judged: only what it refuses is new
+	trusted  map[int]bool // signature dictionaries a step found trusted
+	final    bool         // the newest revision is being compared with the signed one
 
 	over    bool // the report's budget ran out, or the context ended
 	stopped bool // part of the comparison could not be made
@@ -155,6 +191,7 @@ type stepper struct {
 	leftDA  map[onepdf.Name]bool
 	leftAny bool
 	sigOnly *bool // whether only signature fields take the form's settings
+	drawn   *bool // whether a viewer may draw a signed field itself
 
 	asRead      bool // equal compares a later revision's object with one of the caller's document
 	unconfirmed bool // some visible change could not be confirmed harmless
@@ -164,6 +201,13 @@ type stepper struct {
 // add records a change. Once the budget has run out comparisons come out
 // unequal for lack of work, so what is found then refuses nothing by itself.
 func (st *stepper) add(num int, cat ChangeCategory, allowed bool, desc string) {
+	// Comparing the two ends only adds what the steps did not find.
+	if !allowed {
+		st.refusals++
+	}
+	if st.again && allowed || st.final && (allowed || st.refused) {
+		return
+	}
 	c := Change{Object: num, Category: cat, Allowed: allowed, Description: desc}
 	first := !allowed && !st.refused && !st.ranOut()
 	st.refused = st.refused || first
@@ -232,21 +276,31 @@ func (st *stepper) permits(stampShaped bool) bool {
 	return st.level >= 2 || stampShaped
 }
 
-func (st *stepper) locked(name string) bool {
+// locked reports whether a lock covers the field of that name.
+func (st *stepper) locked(name *fieldName) bool {
+	if len(st.locks) == 0 {
+		return false
+	}
+	if name != nil && name.unread {
+		return true
+	}
+	full := st.canon(name)
+	if st.ranOut() {
+		return true
+	}
 	for _, l := range st.locks {
-		// Each name of the list is held against the field's, or passed over.
-		if !st.spend(1 + len(l.Fields)>>4 + len(l.Fields)*len(name)>>10) {
+		if !st.spend(1 + len(l.Fields)>>4) {
 			return true
 		}
 		switch l.Action {
 		case LockAll:
 			return true
 		case LockInclude:
-			if lockNames(l, name) {
+			if l.unread || st.lockLists(l, full) {
 				return true
 			}
 		case LockExclude:
-			if !lockNames(l, name) {
+			if !st.lockLists(l, full) {
 				return true
 			}
 		}
@@ -254,14 +308,46 @@ func (st *stepper) locked(name string) bool {
 	return false
 }
 
-// lockNames reports whether the lock lists name, or one of its ancestors.
-func lockNames(l *FieldLock, name string) bool {
+// lockedByParents reports whether a lock covers d under the name its /Parent
+// entries give it, which the form's tree may not.
+func (st *stepper) lockedByParents(d *onepdf.Dict, tree *fieldName) bool {
+	// Without a /Parent its name is its own /T, which the tree's is too
+	// where nothing stands above it there.
+	if len(st.locks) == 0 || !d.Has("Parent") && (tree == nil || tree.up == nil) {
+		return false
+	}
+	p := st.byParents(st.b, map[dictKey]parentName{}, d, nil)
+	return p.endless || st.locked(p.name)
+}
+
+// lockLists reports whether the lock lists the name, or one of its ancestors.
+// Running out of budget reads as locked, whatever the lock's action.
+func (st *stepper) lockLists(l *FieldLock, full *nameNode) bool {
 	for _, f := range l.Fields {
-		if f == name || (len(name) > len(f) && name[:len(f)] == f && name[len(f)] == '.') {
+		// Each name of the list is held against the field's.
+		if !st.spend(1 + len(f)>>6) {
+			return l.Action == LockInclude
+		}
+		if st.within(full, st.lockName(f)) {
 			return true
 		}
 	}
 	return false
+}
+
+// within reports whether full is the name want or one below it. Running out of
+// budget reads as yes.
+func (st *stepper) within(full, want *nameNode) bool {
+	if want == nil {
+		return full == nil
+	}
+	if full != nil && !st.spend((full.depth-want.depth)>>4) {
+		return true
+	}
+	for full != nil && full.depth > want.depth {
+		full = full.up
+	}
+	return full == want
 }
 
 // analyzeChanges compares every later revision with the one before it and
@@ -421,14 +507,22 @@ func (st *stepper) permissions() {
 	// Field locks come from this signature and every signature made before it.
 	if w := st.signed; !w.locksRead {
 		var locks []*FieldLock
-		for _, o := range walkSignatures(w.doc, st.spend) {
+		listed := walkSignatures(w.doc, st.spend)
+		st.noteDeclared(0, permsEntry(w.doc.Catalog()))
+		if sig := w.doc.Catalog().Dict("Perms").Dict("DocMDP"); sig != nil {
+			st.noteDeclared(sig.Ref().Number, st.referenceEntry(sig))
+		}
+		for _, o := range listed {
 			if !st.spend(o.lockCost()) {
 				break
 			}
+			st.noteDeclared(o.dict.Ref().Number, st.referenceEntry(o.dict))
+			st.noteDeclared(o.field.Ref().Number, lockEntry(o.field))
 			if l := o.FieldLock(); l != nil {
 				locks = append(locks, l)
 			}
 		}
+		locks = append(locks, st.widgetLocks(listed)...)
 		// A list cut short is not kept as read.
 		w.locks, w.locksRead = locks, !st.ranOut()
 	}
@@ -457,7 +551,11 @@ func (st *stepper) compare() {
 		return
 	}
 	st.signed = signed
+	defer st.readCleanly(signed)
 	st.permissions()
+	if b := signed.declared; b.key != "" {
+		st.unaccounted(b.num, "the /"+b.key+" entry that says what may change later has no valid value")
+	}
 	st.inS, st.referenced, st.suspect = map[int]bool{}, map[int]bool{}, map[int]bool{}
 	for _, n := range st.objectsOf(signed) {
 		if present(signed, n) {
@@ -473,6 +571,8 @@ func (st *stepper) compare() {
 	own.roles = maps.Clone(own.roles)
 	st.signedRoles = &own
 	st.withdrawExcuses(&own)
+	st.usedAs, st.awaited, st.trusted = map[int]role{}, map[int]bool{}, map[int]bool{}
+	st.vetted = map[int]bool{}
 	encrypt := signed.doc.Trailer().Raw("Encrypt")
 	prev := signed
 	for k := covered + 1; k < len(revs) && !st.ranOut(); k++ {
@@ -505,8 +605,58 @@ func (st *stepper) compare() {
 			st.unaccounted(num, why)
 		}
 		st.step(prev, next)
+		st.readCleanly(next)
 		st.v.trim(st.signed, next)
 		prev = next
+	}
+	// With one later update the step was this comparison. What is refused
+	// already cannot be made worse.
+	if len(revs) > covered+2 && !st.refused && !st.ranOut() && st.v.cfg.ctx.Err() == nil {
+		st.final = true
+		st.step(signed, prev)
+		st.final = false
+		st.readCleanly(prev)
+	}
+	if st.touched && !st.ranOut() && st.v.cfg.ctx.Err() == nil {
+		st.checkEntries(signed, prev)
+		st.readCleanly(prev)
+	}
+}
+
+// readReached reads what an update refers to and the signed revision does not
+// reach, so that it too is known to be readable.
+func (st *stepper) readReached() {
+	for len(st.reached) > 0 && st.spend(1) {
+		n := st.reached[len(st.reached)-1]
+		st.reached = st.reached[:len(st.reached)-1]
+		if !present(st.b, n) {
+			continue
+		}
+		o, _ := st.load(st.b, n)
+		stack := []onepdf.Object{o}
+		for len(stack) > 0 && st.spend(1) {
+			cur := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if r, ok := cur.(onepdf.Ref); !ok {
+				st.children(cur, func(x onepdf.Object) { stack = append(stack, x) })
+			} else if !st.referenced[r.Number] && !st.vetted[r.Number] {
+				st.vetted[r.Number] = true
+				st.reached = append(st.reached, r.Number)
+			}
+		}
+	}
+}
+
+// readCleanly asks the reader whether all it has read of a revision could be
+// read cleanly. Where not, another reader may see something else there, and
+// the changes cannot be judged.
+func (st *stepper) readCleanly(w *view) {
+	if st.broken {
+		return
+	}
+	if num, why := hook.Unclean(w.doc); why != "" {
+		st.broken = true
+		st.unaccounted(num, "the file cannot be read without repair: "+why)
 	}
 }
 
@@ -558,7 +708,7 @@ func (w *view) held() int64 {
 // release lets go of w's objects.
 func (w *view) release() {
 	hook.Drop(w.doc)
-	w.tokens = nil
+	w.tokens, w.parents, w.same = nil, nil, nil
 	if w.fieldBytes > maxFieldBytesKept {
 		w.fields, w.fieldBytes, w.roles = nil, 0, nil
 	}
@@ -636,6 +786,9 @@ type updateResult struct {
 
 // unaccounted notes bytes that another reader might make something else of.
 func (st *stepper) unaccounted(num int, why string) {
+	if st.final && st.unsure[num] {
+		return
+	}
 	if st.unsure == nil {
 		st.unsure = map[int]bool{}
 	}
@@ -779,6 +932,7 @@ type objDiff struct {
 func (st *stepper) step(a, b *view) {
 	st.a, st.b = a, b
 	st.newObj, st.claimed, st.walked, st.dts = map[int]bool{}, map[int]bool{}, map[int]bool{}, map[int]bool{}
+	st.judged, st.filled, st.brought = map[takerKey]bool{}, map[groupKey]bool{}, map[dictKey]bool{}
 	// Which numbers may differ is noted for the next signature that compares
 	// these two revisions. Reading that needed a repair makes the answer depend
 	// on what was read before, so then nothing is noted or taken from a note.
@@ -855,9 +1009,14 @@ func (st *stepper) step(a, b *view) {
 				case st.referenced[n]:
 					st.refuse(n, "an object the signed revision refers to was supplied afterwards")
 					st.claimed[n] = true
-				case st.rolesOf(a).roles[n] == roleContent:
+				case st.rolesOf(a).roles[n]&roleContent != 0:
 					st.refuse(n, "an object an appearance already refers to was supplied afterwards")
 					st.claimed[n] = true
+				case st.awaited[n]:
+					st.refuse(n, "an object an earlier update refers to was supplied afterwards")
+					st.claimed[n] = true
+				case st.mentioned(n):
+					st.unaccounted(n, "an object number the signed revision refers to was supplied afterwards")
 				}
 			}
 		}
@@ -882,13 +1041,11 @@ func (st *stepper) step(a, b *view) {
 	}
 
 	for _, d := range diffs {
-		if d.has {
-			st.checkReferences(d.num, d.new)
-		}
+		st.vetted[d.num] = true
 	}
-	for _, x := range b.doc.Revisions()[st.rev].Trailer().All() {
-		st.checkReferences(0, x)
-	}
+	dss := st.reach(b.doc.Catalog().Raw("DSS"))
+	st.noteReferences(diffs, dss)
+	st.readReached()
 
 	st.fieldsB = st.walkFields(b)
 	// The map may have been made for an earlier step.
@@ -896,7 +1053,7 @@ func (st *stepper) step(a, b *view) {
 		return
 	}
 	for num, fi := range st.fieldsB {
-		if r, ok := fi.value.(onepdf.Ref); ok && fi.sig && st.newObj[r.Number] {
+		if r, ok := fi.value.(onepdf.Ref); ok && fi.plainSignature() && st.newObj[r.Number] {
 			if t, _ := dictOf(b.doc.Resolve(r)).Name("Type"); t == "DocTimeStamp" {
 				st.dts[num] = true
 			}
@@ -933,7 +1090,12 @@ func (st *stepper) step(a, b *view) {
 			st.deleted(d)
 		}
 	}
-	dss := st.reach(b.doc.Catalog().Raw("DSS"))
+	// Where a number comes into use that was not in use when signed, what it
+	// is for may rest on any signed object: all are read, so that readCleanly
+	// hears of any that is broken.
+	if len(st.newObj) > 0 {
+		st.mentioned(0)
+	}
 	for _, d := range diffs {
 		if d.had || st.claimed[d.num] || isStructural(d.new) {
 			continue
@@ -948,11 +1110,59 @@ func (st *stepper) step(a, b *view) {
 
 const renumbered = "an object was given another generation number"
 
+// noteReferences looks through what an update wrote for the references it
+// makes, and notes what each is made as.
+func (st *stepper) noteReferences(diffs []objDiff, dss map[int]bool) {
+	root, _ := st.b.doc.Trailer().Raw("Root").(onepdf.Ref)
+	for _, d := range diffs {
+		if !d.has {
+			continue
+		}
+		set := st.rolesOf(st.a).roles[d.num]
+		if st.inS[d.num] {
+			set |= st.signedRoles.roles[d.num]
+		}
+		unused := set&^roleLenient == 0
+		switch dict, _ := d.new.(*onepdf.Dict); {
+		case dict != nil && d.num == root.Number:
+			if !st.spend(keyCost(dict)) {
+				return
+			}
+			for k, v := range dict.All() {
+				as := roleOther
+				switch k {
+				case "DSS":
+					as = roleStore
+				case "Metadata":
+					as = roleMetadata
+				}
+				st.checkReferences(d.num, v, as)
+			}
+		case unused && isStructural(d.new):
+			// The trailer entries in such a dictionary are read as the trailer's.
+			st.checkReferences(d.num, d.new, 0)
+		case unused && dss[d.num]:
+			st.checkReferences(d.num, d.new, roleStore)
+		default:
+			st.checkReferences(d.num, d.new, roleOther)
+		}
+	}
+	for k, v := range st.b.doc.Revisions()[st.rev].Trailer().All() {
+		as := roleOther
+		if _, ok := v.(onepdf.Ref); ok && k == "Info" {
+			as = roleInfo
+		}
+		st.checkReferences(0, v, as)
+	}
+}
+
 // checkReferences looks for a reference, written in an added or changed object,
 // whose generation is not its target's: some readers follow it by number and
-// others take it for null.
-func (st *stepper) checkReferences(num int, o onepdf.Object) {
+// others take it for null. It notes each as made in the way as says, or not at
+// all if as is zero.
+func (st *stepper) checkReferences(num int, o onepdf.Object, as role) {
 	stack := []onepdf.Object{o}
+	mismatched := false
 	for len(stack) > 0 && st.spend(1) {
 		cur := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
@@ -961,9 +1171,19 @@ func (st *stepper) checkReferences(num int, o onepdf.Object) {
 			st.children(cur, func(x onepdf.Object) { stack = append(stack, x) })
 			continue
 		}
-		if e, ok := st.b.doc.XRef(r.Number); ok && e.Kind != onepdf.EntryFree && e.Generation != r.Generation {
+		if as != 0 {
+			st.usedAs[r.Number] |= as
+			if as == roleOther && !present(st.b, r.Number) {
+				st.awaited[r.Number] = true
+			}
+		}
+		if !st.referenced[r.Number] && !st.vetted[r.Number] {
+			st.vetted[r.Number] = true
+			st.reached = append(st.reached, r.Number)
+		}
+		if e, ok := st.b.doc.XRef(r.Number); ok && e.Kind != onepdf.EntryFree && e.Generation != r.Generation && !mismatched {
+			mismatched = true
 			st.unaccounted(num, "a reference names another generation than its object has")
-			return
 		}
 	}
 }
@@ -1008,99 +1228,151 @@ func dictOf(o onepdf.Object) *onepdf.Dict {
 	return nil
 }
 
-// roleOf gives the rule an object of the older revision is under, with the
-// roles that decided it.
-func (st *stepper) roleOf(n int) (role, *roleMap) {
+// rolesFor gives the rules an object of the older revision is under, with the
+// notes on the form and the pages that go with them. An object of the signed
+// revision keeps what it had there, and gains what it has since taken on. A
+// widget is both a field and an annotation, and is judged as the first of the
+// two that the signed revision knew it as. An object with no role in the signed
+// revision gains none: no change of it is allowed by a later use.
+func (st *stepper) rolesFor(n int) (role, *roleMap) {
 	prev := st.rolesOf(st.a)
+	now := prev.roles[n]
 	if !st.inS[n] {
-		return prev.roles[n], prev
+		if now&roleField != 0 {
+			now &^= roleAnnotation
+		}
+		return now, prev
 	}
 	signed := st.signedRoles
-	if prev.roles[n] == roleContent && signed.roles[n] != roleContent {
-		return roleContent, prev
+	set := signed.roles[n]
+	if set == 0 {
+		return now & roleContent, prev
 	}
-	return signed.roles[n], signed
+	const widget = roleField | roleAnnotation
+	extra := now &^ roleLenient
+	if set&widget != 0 {
+		extra &^= widget
+	}
+	roles := signed
+	if set&roleContent == 0 && extra&roleContent != 0 || set&widget == 0 && extra&roleField != 0 {
+		roles = prev
+	}
+	set |= extra
+	if set&roleField != 0 {
+		set &^= roleAnnotation
+	}
+	return set, roles
 }
 
 // overhead reports a cross-reference or object stream that is only part of the
-// file's own bookkeeping: its members are compared one by one.
-func (st *stepper) overhead(d objDiff, r role) bool {
-	return r == roleNone && !st.referenced[d.num] && isStructural(d.old)
+// file's own bookkeeping: its members are compared one by one. Neither the
+// signed revision nor the one before the change uses it for anything else, and
+// nothing an update wrote refers to it.
+func (st *stepper) overhead(d objDiff) bool {
+	return st.rolesOf(st.a).roles[d.num] == 0 && (!st.inS[d.num] || st.signedRoles.roles[d.num] == 0) &&
+		!st.referenced[d.num] && st.usedAs[d.num] == 0 && isStructural(d.old)
 }
 
 // existing judges an object that the older revision held and the newer one changed.
 func (st *stepper) existing(d objDiff) {
 	n := d.num
-	r, roles := st.roleOf(n)
-	if st.overhead(d, r) {
+	if st.overhead(d) {
 		return
 	}
-	oldD, ok1 := d.old.(*onepdf.Dict)
-	newD, ok2 := d.new.(*onepdf.Dict)
-	oldL, ok3 := d.old.(*onepdf.Array)
-	newL, ok4 := d.new.(*onepdf.Array)
+	set, roles := st.rolesFor(n)
+	// What only lets changes through does so while nothing else refers to it,
+	// and no other rule applies.
+	excused := set != 0 && set&^roleLenient == 0 && st.usedAs[n]&^set == 0
 	// No role allows a comment or a null entry to come or go.
 	// A key given twice is said already, and makes the result unknown.
-	if d.unseen && !st.unsure[n] && r != roleStore && r != roleMetadata && r != roleInfo {
+	if d.unseen && !st.unsure[n] && !excused {
 		st.refuse(n, "an object of the signed revision was written with other comments or null entries")
 		st.claimReach(d.new)
 		return
 	}
-	switch r {
-	case roleCatalog, roleForm, rolePage, roleField:
-		if !ok1 || !ok2 {
-			st.refuse(n, "a dictionary of the document was replaced by something else")
-			return
+	if excused {
+		switch {
+		case set&roleStore != 0:
+			st.add(n, ChangeValidationData, true, "validation data changed")
+			st.claimReach(d.new)
+		case set&roleMetadata != 0:
+			st.add(n, ChangeOther, true, "the document metadata changed")
+		default:
+			st.add(n, ChangeOther, true, "the document information dictionary changed")
 		}
-	case roleFieldList, roleAnnotList:
-		if !ok3 || !ok4 {
-			st.refuse(n, "a list of the document was replaced by something else")
-			return
-		}
+		return
 	}
-	switch r {
-	case roleContent:
+	if set&roleContent != 0 {
 		if roles.direct[n] {
 			st.add(n, ChangePageContent, false, "page content or resources changed")
 		} else {
 			st.refuse(n, "something a page or an appearance draws with changed")
 		}
 		st.claimReach(d.new)
-	case roleCatalog:
-		st.catalogRule(n, oldD, newD)
-	case roleForm:
-		st.formRule(n, oldD, newD)
-	case roleFieldList:
-		st.fieldsRule(n, oldL, newL)
-	case rolePage:
-		st.pageRule(n, oldD, newD)
-	case roleAnnotList:
-		st.annotsRule(n, oldL, newL)
-	case roleField:
-		if fi := roles.fields[n]; fi != nil {
-			st.fieldRule(n, oldD, newD, fi)
-		}
-	case roleAnnotation:
-		st.judge(n, ChangeAnnotation, st.level == 3, st.onlyDates(oldD, newD) && !st.dangles(newD), "an existing annotation changed")
-		st.claimReach(d.new)
-	case roleStore:
-		st.add(n, ChangeValidationData, true, "validation data changed")
-		st.claimReach(d.new)
-	case roleMetadata:
-		st.add(n, ChangeOther, true, "the document metadata changed")
-	case roleInfo:
-		st.add(n, ChangeOther, true, "the document information dictionary changed")
-	default:
+		return
+	}
+	if set&^roleLenient == 0 {
 		st.refuse(n, "an object of the signed revision changed")
+		st.claimReach(d.new)
+		return
+	}
+	oldD, ok1 := d.old.(*onepdf.Dict)
+	newD, ok2 := d.new.(*onepdf.Dict)
+	oldL, ok3 := d.old.(*onepdf.Array)
+	newL, ok4 := d.new.(*onepdf.Array)
+	if set&(roleCatalog|roleForm|rolePage|roleField|roleAnnotation) != 0 && (!ok1 || !ok2) {
+		st.refuse(n, "a dictionary of the document was replaced by something else")
+		st.claimReach(d.new)
+		set &^= roleCatalog | roleForm | rolePage | roleField | roleAnnotation
+	}
+	if set&(roleFieldList|roleAnnotList) != 0 && (!ok3 || !ok4) {
+		st.refuse(n, "a list of the document was replaced by something else")
+		st.claimReach(d.new)
+		set &^= roleFieldList | roleAnnotList
+	}
+	if set&roleCatalog != 0 {
+		st.catalogRule(n, oldD, newD)
+	}
+	if set&roleForm != 0 {
+		st.formRule(n, oldD, newD)
+	}
+	if set&roleFieldList != 0 {
+		st.fieldsRule(n, oldL, newL)
+	}
+	if set&rolePage != 0 {
+		st.pageRule(n, oldD, newD)
+	}
+	if set&roleAnnotList != 0 {
+		st.annotsRule(n, oldL, newL)
+	}
+	if set&roleField != 0 {
+		if fi := roles.fields[n]; fi != nil {
+			st.fieldReadings(n, oldD, newD, fi)
+		}
+	}
+	if set&roleAnnotation != 0 {
+		if t, _ := newD.Name("Subtype"); t == "Widget" || oldD.Has("FT") || oldD.Has("Parent") {
+			st.touched = true
+		}
+		// A widget that the form does not list takes and gives values all the same.
+		if t, _ := newD.Name("Subtype"); t == "Widget" && (!st.sameEntry(oldD, newD, "V") || !st.sameEntry(oldD, newD, "I")) {
+			up, _, _ := st.upward(st.b, newD, fieldInfo{})
+			value := st.b.doc.Resolve(up.value)
+			f := filling{num: n, cat: ChangeFormFieldValue, ft: up.ft, value: value, sig: up.sig && st.isSignature(value)}
+			st.takers(f, newD, up.name, up.ft, up.ff)
+		}
+		st.judge(n, ChangeAnnotation, st.level == 3, st.onlyDates(oldD, newD) && !st.dangles(newD), "an existing annotation changed")
 		st.claimReach(d.new)
 	}
 }
 
 func (st *stepper) deleted(d objDiff) {
-	r, roles := st.roleOf(d.num)
+	if st.overhead(d) {
+		return
+	}
+	set, roles := st.rolesFor(d.num)
 	switch {
-	case st.overhead(d, r):
-	case r != roleContent && roles.annots[d.num]:
+	case set&(roleContent|roleCatalog|roleForm|roleFieldList|rolePage) == 0 && roles.annots[d.num]:
 		old, _ := d.old.(*onepdf.Dict)
 		st.judge(d.num, ChangeAnnotation, st.level == 3, st.showsNothing(old), "an annotation was deleted")
 	default:
@@ -1290,59 +1562,70 @@ func (st *stepper) walkFields(v *view) map[int]*fieldInfo {
 	items := st.rawList(v, form, "Fields")
 	type node struct {
 		d     *onepdf.Dict
-		name  string
+		name  *fieldName
 		ft    onepdf.Name
 		ff    int64
 		value onepdf.Object
+		above []onepdf.Object // other values further up
 	}
 	var stack []node
-	for i := len(items) - 1; i >= 0; i-- {
-		if d, ok := v.doc.Resolve(items[i]).(*onepdf.Dict); ok {
-			stack = append(stack, node{d: d})
+	// An entry that names a parent may be listed below it too, where it takes
+	// more from above: those are read last.
+	// The list was paid for as it was read, so this is at little cost.
+	st.spend(len(items) >> 2)
+	for _, kid := range []bool{true, false} {
+		for i := len(items) - 1; i >= 0; i-- {
+			if d, ok := v.doc.Resolve(items[i]).(*onepdf.Dict); ok && d.Has("Parent") == kid {
+				stack = append(stack, node{d: d})
+			}
 		}
 	}
-	seen := map[int]bool{}
 	for len(stack) > 0 && st.spend(1) {
 		n := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		num := n.d.Ref().Number
-		if num != 0 {
-			if seen[num] {
-				continue
-			}
-			seen[num] = true
-		}
 		name := n.name
-		if t, ok := n.d.Text("T"); ok {
-			if name != "" {
-				name += "."
-			}
-			name += t.Text()
-			if !st.spend(len(name) >> 6) {
-				break
-			}
-		}
-		ft, value, ff := n.ft, n.value, n.ff
+		name = v.named(name, n.d)
+		ft, value, ff, above := n.ft, n.value, n.ff, n.above
 		if x, ok := n.d.Int("Ff"); ok {
-			ff = x
+			ff = x | ff&fieldStrict
 		}
 		if x, ok := n.d.Name("FT"); ok {
 			ft = x
 		}
+		// The value above stays a reading of the field: see parents.go.
+		tooMany := false
 		if n.d.Has("V") {
-			value = n.d.Raw("V")
+			if own := n.d.Raw("V"); own != value {
+				if value != nil {
+					above = addValue(slices.Clip(above), value, &tooMany)
+				}
+				value = own
+			}
 		}
-		kids := st.rawList(v, n.d, "Kids")
 		if num != 0 {
-			out[num] = &fieldInfo{name: name, sig: ft == "Sig", value: value, ft: ft, ff: ff}
-			size += 128 + int64(len(name))
+			down := fieldInfo{name: name, sig: ft == "Sig", value: value, ft: ft, ff: ff, unfollowed: tooMany}
+			if fi := out[num]; fi != nil {
+				// Listed again: what is under it has been gone through.
+				st.note(fi, down)
+				st.noteValues(fi, down, above)
+				continue
+			}
+			fi := &down
+			fi.parented = n.d.Has("Parent")
+			st.noteParents(v, fi, n.d, n.ft)
+			st.noteValues(fi, down, above)
+			out[num] = fi
+			size += 128
 			if s, ok := value.(onepdf.String); ok {
 				size += int64(len(s))
 			}
+			size += 128 * int64(len(fi.also))
 		}
+		kids := st.rawList(v, n.d, "Kids")
 		for i := len(kids) - 1; i >= 0; i-- {
 			if k, ok := v.doc.Resolve(kids[i]).(*onepdf.Dict); ok {
-				stack = append(stack, node{d: k, name: name, ft: ft, ff: ff, value: value})
+				stack = append(stack, node{d: k, name: name, ft: ft, ff: ff, value: value, above: above})
 			}
 		}
 	}
@@ -1352,10 +1635,11 @@ func (st *stepper) walkFields(v *view) map[int]*fieldInfo {
 	return out
 }
 
-// pages returns the inner nodes and the leaves of a revision's page tree.
+// pages returns the inner nodes and the leaves of a revision's page tree. A
+// node written as a stream is read for its dictionary, as viewers do.
 func (st *stepper) pages(v *view) (nodes, leaves []*onepdf.Dict) {
-	top, ok := v.doc.Resolve(v.doc.Catalog().Raw("Pages")).(*onepdf.Dict)
-	if !ok {
+	top := dictOf(v.doc.Resolve(v.doc.Catalog().Raw("Pages")))
+	if top == nil {
 		return nil, nil
 	}
 	stack := []*onepdf.Dict{top}
@@ -1369,14 +1653,14 @@ func (st *stepper) pages(v *view) (nodes, leaves []*onepdf.Dict) {
 			}
 			seen[num] = true
 		}
-		if !n.Has("Kids") {
+		if n.Get("Kids") == nil {
 			leaves = append(leaves, n)
 			continue
 		}
 		nodes = append(nodes, n)
 		kids := st.rawList(v, n, "Kids")
 		for i := len(kids) - 1; i >= 0; i-- {
-			if k, ok := v.doc.Resolve(kids[i]).(*onepdf.Dict); ok {
+			if k := dictOf(v.doc.Resolve(kids[i])); k != nil {
 				stack = append(stack, k)
 			}
 		}
@@ -1391,8 +1675,8 @@ func (st *stepper) rolesOf(v *view) *roleMap {
 	}
 	m := &roleMap{roles: map[int]role{}, direct: map[int]bool{}, annots: map[int]bool{}}
 	assign := func(n int, r role) {
-		if n != 0 && m.roles[n] == roleNone {
-			m.roles[n] = r
+		if n != 0 {
+			m.roles[n] |= r
 		}
 	}
 	assignRef := func(o onepdf.Object, r role) {
@@ -1522,11 +1806,15 @@ func (st *stepper) rolesOf(v *view) *roleMap {
 
 // withdrawExcuses takes the role of document information, metadata or
 // validation data from every object of the signed revision that is also
-// referred to from somewhere else: changing it would change that too.
+// referred to from somewhere else: changing it would change that too. For the
+// same reason a list of annotations or fields that something else also refers
+// to may not change at all.
 func (st *stepper) withdrawExcuses(m *roleMap) {
 	var lost []int
+	// Where a page or the form names its list, the reference is a proper one.
+	const lists = roleAnnotList | roleFieldList
 	// check looks at the references inside o, which are a proper use of objects
-	// with the role proper (roleNone: of none).
+	// with the role proper (zero: of none).
 	check := func(o onepdf.Object, proper role) {
 		stack := []onepdf.Object{o}
 		for len(stack) > 0 && st.spend(1) {
@@ -1537,14 +1825,17 @@ func (st *stepper) withdrawExcuses(m *roleMap) {
 				st.children(cur, func(x onepdf.Object) { stack = append(stack, x) })
 				continue
 			}
-			if got := m.roles[r.Number]; (got == roleStore || got == roleMetadata || got == roleInfo) && got != proper {
-				m.roles[r.Number] = roleNone
+			if got := m.roles[r.Number]; got&lists != 0 && got&lists&proper == 0 {
+				m.roles[r.Number] |= roleContent
+			}
+			if got := m.roles[r.Number]; got&roleLenient&^proper != 0 {
+				m.roles[r.Number] &^= roleLenient
 				lost = append(lost, r.Number)
 			}
 		}
 	}
 	for k, v := range st.signed.doc.Trailer().All() {
-		proper := roleNone
+		proper := role(0)
 		if _, ok := v.(onepdf.Ref); ok && k == "Info" {
 			proper = roleInfo
 		}
@@ -1555,7 +1846,13 @@ func (st *stepper) withdrawExcuses(m *roleMap) {
 		o, _ := st.signed.doc.Object(n)
 		if d, ok := o.(*onepdf.Dict); ok && n == root.Number {
 			for k, v := range d.All() {
-				proper := roleNone
+				if form, ok := v.(*onepdf.Dict); ok && k == "AcroForm" {
+					for k, v := range form.All() {
+						check(v, listRole(k))
+					}
+					continue
+				}
+				proper := role(0)
 				switch k {
 				case "DSS":
 					proper = roleStore
@@ -1566,8 +1863,18 @@ func (st *stepper) withdrawExcuses(m *roleMap) {
 			}
 			continue
 		}
-		proper := roleNone
-		if m.roles[n] == roleStore {
+		if d, ok := o.(*onepdf.Dict); ok && m.roles[n]&(rolePage|roleForm) != 0 {
+			for k, v := range d.All() {
+				if m.roles[n]&roleForm != 0 || k == "Annots" {
+					check(v, listRole(k))
+				} else {
+					check(v, 0)
+				}
+			}
+			continue
+		}
+		proper := role(0)
+		if m.roles[n]&^roleStore == 0 {
 			proper = roleStore
 		}
 		check(o, proper)
@@ -1577,8 +1884,19 @@ func (st *stepper) withdrawExcuses(m *roleMap) {
 		n := lost[len(lost)-1]
 		lost = lost[:len(lost)-1]
 		o, _ := st.signed.doc.Object(n)
-		check(o, roleNone)
+		check(o, 0)
 	}
+}
+
+// listRole is the role of the list that the entry of a page or the form names.
+func listRole(key string) role {
+	switch key {
+	case "Annots":
+		return roleAnnotList
+	case "Fields":
+		return roleFieldList
+	}
+	return 0
 }
 
 func sortedNumbers(set map[int]bool) []int {
@@ -1601,7 +1919,11 @@ func (st *stepper) catalogRule(num int, oldD, newD *onepdf.Dict) {
 			fd, _ := st.b.doc.Resolve(newD.Raw(k)).(*onepdf.Dict)
 			var of *onepdf.Dict
 			if oldD.Has(k) {
-				of, _ = st.a.doc.Resolve(oldD.Raw(k)).(*onepdf.Dict)
+				was := st.a.doc.Resolve(oldD.Raw(k))
+				if of, _ = was.(*onepdf.Dict); of == nil && dictOf(was) != nil {
+					// Viewers read it, and what replaces it is not compared with it.
+					st.unchecked(num, ChangeOther, "a form that was not a dictionary was replaced")
+				}
 			}
 			if fd == nil {
 				st.refuse(num, "the catalog's /AcroForm was replaced by something that is not a form")
@@ -1651,6 +1973,7 @@ func (st *stepper) unionKeys(a, b *onepdf.Dict) []string {
 
 // formRule judges a change to the AcroForm dictionary (oldD may be nil when the update created the form).
 func (st *stepper) formRule(num int, oldD, newD *onepdf.Dict) {
+	st.touched = true
 	for _, k := range st.unionKeys(oldD, newD) {
 		if st.sameEntry(oldD, newD, k) {
 			continue
@@ -1658,14 +1981,18 @@ func (st *stepper) formRule(num int, oldD, newD *onepdf.Dict) {
 		switch k {
 		case "Fields":
 			st.claim(newD.Raw(k))
+			st.listEntry(num, oldD, newD, k, ChangeFormFieldValue, "the form's field list")
 			st.fieldsRule(num, st.rawArray(st.a, oldD, k), st.rawArray(st.b, newD, k))
 		case "SigFlags":
 			o, n := oldD.IntOr(k, 0), newD.IntOr(k, 0)
-			ok := n&o == o && st.permits(len(st.dts) > 0)
+			_, number := newD.Get(k).(onepdf.Int)
+			ok := (number || !newD.Has(k)) && n&o == o && st.permits(len(st.dts) > 0)
 			st.add(num, ChangeNewSignature, ok, "the form's signature flags changed")
 		case "DR":
-			ok := st.gainsOnly(oldD.Get(k), newD.Get(k), maxResourceDepth) && st.permits(len(st.dts) > 0)
-			st.judge(num, ChangeOther, ok, !ok || !st.suppliesSigned(oldD.Dict(k), newD.Dict(k)), "the form's default resources changed")
+			ok := st.keepsResources(oldD.Get(k), newD.Get(k)) && st.permits(len(st.dts) > 0)
+			confirmed := !ok || !st.suppliesSigned(oldD.Dict(k), newD.Dict(k)) &&
+				!(st.addsResources(oldD.Get(k), newD.Get(k)) && st.viewerDrawsFields())
+			st.judge(num, ChangeOther, ok, confirmed, "the form's default resources changed")
 			st.claimReach(newD.Raw(k))
 		default:
 			st.refuse(num, "the form entry /"+k+" changed")
@@ -1674,33 +2001,102 @@ func (st *stepper) formRule(num int, oldD, newD *onepdf.Dict) {
 	}
 }
 
-// gainsOnly reports whether new holds everything old does, unchanged, and perhaps more (a resource dictionary that only gained entries).
-func (st *stepper) gainsOnly(oldO, newO onepdf.Object, depth int) bool {
+// keepsResources reports whether the form's default resources still hold what
+// they held, and perhaps more: new categories and new names. A viewer draws
+// fields with these, so an entry that is there may not change in any way, not
+// even by gaining a key of its own.
+func (st *stepper) keepsResources(oldO, newO onepdf.Object) bool {
+	if oldO == nil {
+		_, ok := newO.(*onepdf.Dict)
+		return ok
+	}
 	od, ok1 := oldO.(*onepdf.Dict)
 	nd, ok2 := newO.(*onepdf.Dict)
-	if oldO == nil {
-		return ok2
-	}
-	if !ok1 || !ok2 {
+	if !ok1 || !ok2 || !st.spend(keyCost(od)) {
 		return false
 	}
-	if !st.spend(od.Len() >> 2) {
-		return false
-	}
-	for k, ov := range od.All() {
-		nv := nd.Raw(k)
-		if nd.Has(k) && st.sameEntry(od, nd, k) {
+	seen := map[int]bool{} // objects already found unchanged
+	for category := range od.All() {
+		if !st.spend(1) || !nd.Has(category) {
+			return false
+		}
+		oc, isDict := st.a.doc.Resolve(od.Raw(category)).(*onepdf.Dict)
+		if !isDict {
+			// /ProcSet, say: the category is itself the entry.
+			if !st.keepsEntry(od, nd, category, seen) {
+				return false
+			}
 			continue
 		}
-		// A sub-dictionary (the font resources, say) may itself have gained entries.
-		if depth == 0 || !st.spend(1) || !st.gainsOnly(st.a.doc.Resolve(ov), st.b.doc.Resolve(nv), depth-1) {
+		nc, ok := st.b.doc.Resolve(nd.Raw(category)).(*onepdf.Dict)
+		if !ok || !st.spend(keyCost(oc)) {
 			return false
 		}
-		if _, ok := st.a.doc.Resolve(ov).(*onepdf.Dict); !ok {
-			return false
+		for name := range oc.All() {
+			if !st.spend(1) || !st.keepsEntry(oc, nc, name, seen) {
+				return false
+			}
 		}
 	}
 	return true
+}
+
+// keepsEntry reports that an entry is written as before, a reference where one
+// stood and a direct value where that stood, and that every object it reaches
+// is unchanged too.
+func (st *stepper) keepsEntry(od, nd *onepdf.Dict, key string, seen map[int]bool) bool {
+	if !st.sameEntry(od, nd, key) {
+		return false
+	}
+	stack := []onepdf.Object{od.Raw(key)}
+	for len(stack) > 0 {
+		if !st.spend(1) {
+			return false
+		}
+		o := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if r, ok := o.(onepdf.Ref); ok {
+			if seen[r.Number] {
+				continue
+			}
+			seen[r.Number] = true
+			if o, ok = st.keptObject(r.Number); !ok {
+				return false
+			}
+			// An object may be nothing but a reference to another.
+			if next, ok := o.(onepdf.Ref); ok {
+				stack = append(stack, next)
+				continue
+			}
+		}
+		st.children(o, func(x onepdf.Object) { stack = append(stack, x) })
+	}
+	// children queues nothing once the budget has run out.
+	return !st.ranOut()
+}
+
+// keptObject returns object n of the older revision if the newer one has it
+// unchanged, or nil if neither has it.
+func (st *stepper) keptObject(n int) (onepdf.Object, bool) {
+	had, has := present(st.a, n), present(st.b, n)
+	if !had || !has {
+		return nil, had == has
+	}
+	old, ok := st.load(st.a, n)
+	if !ok {
+		return nil, false
+	}
+	if st.unchanged(st.a, st.b, n) {
+		return old, true
+	}
+	x, _ := st.a.doc.XRef(n)
+	y, _ := st.b.doc.XRef(n)
+	cur, ok := st.load(st.b, n)
+	if !ok || x.Generation != y.Generation {
+		return nil, false
+	}
+	same, _ := st.written(st.a, st.b, n, cur)
+	return old, same && st.equal(old, cur)
 }
 
 // fieldsRule judges the /Fields list of the form: appended new fields are form
@@ -1719,23 +2115,45 @@ func (st *stepper) fieldsRule(num int, oldA, newA *onepdf.Array) {
 		return
 	}
 	for _, it := range newL[len(oldL):] {
-		r, isRef := it.(onepdf.Ref)
-		fi := st.fieldsB[r.Number]
-		switch {
-		case !isRef || !st.newObj[r.Number]:
-			st.add(num, ChangeFormFieldValue, false, "an existing object was added to the form's field list")
-		case fi != nil && fi.sig:
-			st.add(r.Number, ChangeNewSignature, st.permits(st.dts[r.Number]), "a signature field was added")
-		default:
-			st.add(r.Number, ChangeFormFieldValue, st.permits(false), "a form field was added")
-		}
-		if d := dictOf(st.b.doc.Resolve(it)); d != nil && st.newObj[r.Number] && st.dangles(d) {
-			st.unchecked(r.Number, ChangeFormFieldValue, "a form field was added that refers to a missing object")
-		} else if d != nil && st.newObj[r.Number] && !quiet(d) {
-			st.unchecked(r.Number, ChangeFormFieldValue, "a form field was added that acts on its own")
-		}
-		st.claimReach(it)
+		st.addedField(num, it)
 	}
+}
+
+// addedField judges a field, or a widget of one, that an update put in the
+// form. Whether or not a page lists it, it is allowed only if it shows nothing
+// or is a signature that leads to a trusted certificate.
+func (st *stepper) addedField(num int, it onepdf.Object) {
+	st.touched = true
+	r, isRef := it.(onepdf.Ref)
+	if !isRef || !st.newObj[r.Number] {
+		st.add(num, ChangeFormFieldValue, false, "an existing object was added to the form's field list")
+		st.claimReach(it)
+		return
+	}
+	d := dictOf(st.b.doc.Resolve(it))
+	fi := st.fieldsB[r.Number]
+	switch {
+	case fi.plainSignature():
+		permitted := st.permits(st.dts[r.Number])
+		confirmed := permitted && (st.fieldTreeShowsNothing(d) ||
+			!st.dts[r.Number] && st.trustedSignature(fi.value) && st.treeSelfContained(d))
+		st.judge(r.Number, ChangeNewSignature, permitted, confirmed, "a signature field was added")
+	default:
+		permitted := st.permits(false)
+		st.judge(r.Number, ChangeFormFieldValue, permitted, permitted && st.fieldTreeShowsNothing(d), "a form field was added")
+	}
+	if fi.lost() {
+		st.unchecked(r.Number, ChangeFormFieldValue, unfollowedParents)
+	}
+	if d != nil && st.dangles(d) {
+		st.unchecked(r.Number, ChangeFormFieldValue, "a form field was added that refers to a missing object")
+	} else if d != nil && !quiet(d) {
+		st.unchecked(r.Number, ChangeFormFieldValue, "a form field was added that acts on its own")
+	}
+	if d != nil {
+		st.bringsValue(r.Number, ChangeFormFieldValue, d)
+	}
+	st.claimReach(it)
 }
 
 func (st *stepper) prefix(oldA, newA *onepdf.Array) bool {
@@ -1751,10 +2169,30 @@ func (st *stepper) prefix(oldA, newA *onepdf.Array) bool {
 	return true
 }
 
+const unfollowedParents = "the parents of a field cannot be followed to an end"
+
+// fieldReadings judges a changed field or widget under every way of reading
+// it, until one of them does not allow it.
+func (st *stepper) fieldReadings(num int, oldD, newD *onepdf.Dict, fi *fieldInfo) {
+	now := st.fieldsB[num]
+	more := len(fi.also)
+	if now != nil {
+		more = max(more, len(now.also))
+	}
+	before := st.refusals
+	st.fieldRule(num, oldD, newD, fi, now)
+	for i := 0; i < more && st.refusals == before && st.spend(1); i++ {
+		st.again = true
+		st.fieldRule(num, oldD, newD, fi.reading(i), now.reading(i))
+		st.again = false
+	}
+}
+
 // fieldRule judges a changed field or widget dictionary: its value, appearance
 // and state may change at level 2 and above unless a lock covers it, and what
 // it then shows is judged by fieldContent.
-func (st *stepper) fieldRule(num int, oldD, newD *onepdf.Dict, fi *fieldInfo) {
+func (st *stepper) fieldRule(num int, oldD, newD *onepdf.Dict, fi, now *fieldInfo) {
+	st.touched = true
 	var other []string
 	for _, k := range st.unionKeys(oldD, newD) {
 		if st.sameEntry(oldD, newD, k) {
@@ -1767,8 +2205,13 @@ func (st *stepper) fieldRule(num int, oldD, newD *onepdf.Dict, fi *fieldInfo) {
 				other = append(other, k)
 			}
 		case "Kids":
-			if !st.prefix(st.rawArray(st.a, oldD, k), st.rawArray(st.b, newD, k)) {
+			oldA, newA := st.rawArray(st.a, oldD, k), st.rawArray(st.b, newD, k)
+			if newA == nil || !st.prefix(oldA, newA) {
 				other = append(other, k)
+			} else if kids := st.listItems(newA); len(kids) >= oldA.Len() && !st.again {
+				for _, it := range kids[oldA.Len():] {
+					st.addedField(num, it)
+				}
 			}
 		default:
 			other = append(other, k)
@@ -1780,41 +2223,88 @@ func (st *stepper) fieldRule(num int, oldD, newD *onepdf.Dict, fi *fieldInfo) {
 	}
 	// The field's value, its own or inherited, is what is signed or filled in.
 	var value onepdf.Object
-	if now := st.fieldsB[num]; now != nil {
+	if now != nil {
 		value = now.value
 	}
 	gainedV := fi.sig && fi.value == nil && value != nil
+	unfollowed := fi.unfollowed || now != nil && now.unfollowed
+	if unfollowed {
+		st.unchecked(num, cat, unfollowedParents)
+	}
 	switch {
 	case len(other) > 0:
 		st.add(num, cat, false, "the field's /"+other[0]+" entry changed")
-	case st.locked(fi.name):
-		st.add(num, cat, false, "the field "+fi.name+" is locked by a signature")
+	case st.locked(fi.name) || st.lockedByParents(newD, fi.name) || unfollowed && len(st.locks) > 0:
+		st.add(num, cat, false, "the field "+st.title(fi.name)+" is locked by a signature")
+	// A signature field whose /V named nothing keeps what it had too.
 	case fi.sig && fi.value != nil && (oldD.Has("V") || newD.Has("V")):
 		st.add(num, cat, false, "a signed signature field changed")
 	case !st.permits(gainedV && st.dts[num]):
-		st.add(num, cat, false, "the value or appearance of field "+fi.name+" changed")
+		st.add(num, cat, false, "the value or appearance of field "+st.title(fi.name)+" changed")
 	default:
+		// /RV and /I change only with /V or not at all, but count with it.
+		if !st.sameEntry(oldD, newD, "V") || !st.sameEntry(oldD, newD, "I") {
+			f := filling{num: num, cat: cat, ft: fi.ft, value: st.b.doc.Resolve(value), sig: fi.sig && st.isSignature(value)}
+			st.takers(f, newD, fi.name, fi.ft, fi.ff)
+		}
 		st.fieldContent(num, cat, oldD, newD, fi, value, gainedV)
 	}
 	st.claimReach(newD)
+}
+
+// isSignature reports a signature dictionary.
+func (st *stepper) isSignature(value onepdf.Object) bool {
+	t, _ := dictOf(st.b.doc.Resolve(value)).Name("Type")
+	return t == "Sig" || t == "DocTimeStamp"
+}
+
+// filledWhenSigned reports that d, as it was signed, held a value of its own or
+// from above that is not empty, or had entries selected.
+func (st *stepper) filledWhenSigned(d *onepdf.Dict) bool {
+	n := d.Ref().Number
+	// A widget written inline has its own entries only: what is above it is
+	// judged with the field itself.
+	if n == 0 {
+		ft, _ := d.Name("FT")
+		return d.Has("V") && !emptyValue(ft, st.b.doc.Resolve(d.Raw("V")))
+	}
+	if !st.inS[n] {
+		return false
+	}
+	o, _ := st.signed.doc.Object(n)
+	signed := dictOf(o)
+	if signed == nil {
+		return false
+	}
+	if l, ok := st.signed.doc.Resolve(signed.Raw("I")).(*onepdf.Array); ok && l.Len() > 0 {
+		return true
+	}
+	up, _, values := st.upward(st.signed, signed, fieldInfo{})
+	return slices.ContainsFunc(append(values, up.value), func(x onepdf.Object) bool {
+		return !emptyValue(up.ft, st.signed.doc.Resolve(x))
+	})
 }
 
 // fieldContent judges what a permitted change to a field may show. Filling what
 // was empty when signed stays allowed; a value or look that was signed does not
 // change unnoticed.
 func (st *stepper) fieldContent(num int, cat ChangeCategory, oldD, newD *onepdf.Dict, fi *fieldInfo, value onepdf.Object, gainedV bool) {
-	desc := "the value or appearance of field " + fi.name + " changed"
+	name := st.title(fi.name)
+	desc := "the value or appearance of field " + name + " changed"
 	redrawn := func(a, b *onepdf.Dict) bool {
 		return !st.sameEntry(a, b, "AP") || !st.sameEntry(a, b, "AS")
 	}
 	if st.dangles(newD) {
-		st.unchecked(num, cat, "field "+fi.name+" refers to a missing object")
+		st.unchecked(num, cat, "field "+name+" refers to a missing object")
 	}
 	if fi.sig {
 		// A viewer may draw a field that has no area, so what an existing
 		// one has to draw with counts whatever its rectangle.
 		drawn := func(d *onepdf.Dict) bool { return d.Has("AP") || d.Has("MK") }
 		nothing := st.signatureShowsNothing(newD)
+		if _, ok := st.b.doc.Resolve(value).(*onepdf.Dict); gainedV && !ok {
+			st.unchecked(num, cat, "field "+name+" was given a value of another type")
+		}
 		switch {
 		case gainedV && nothing && !(redrawn(oldD, newD) && drawn(oldD)):
 			st.add(num, cat, true, desc)
@@ -1825,7 +2315,7 @@ func (st *stepper) fieldContent(num int, cat ChangeCategory, oldD, newD *onepdf.
 		case !st.inS[num]:
 			st.judge(num, cat, true, st.fieldShowsNothing(newD), desc)
 		case redrawn(oldD, newD) && (drawn(oldD) || drawn(newD)):
-			st.add(num, cat, false, "the appearance of the signature field "+fi.name+" changed without a trusted signature")
+			st.add(num, cat, false, "the appearance of the signature field "+name+" changed without a trusted signature")
 		case gainedV:
 			st.judge(num, cat, true, nothing, desc)
 		default:
@@ -1848,7 +2338,7 @@ func (st *stepper) fieldContent(num int, cat ChangeCategory, oldD, newD *onepdf.
 	valueChanged := !st.sameEntry(oldD, newD, "V") || !st.sameValue(st.a.doc.Resolve(oldD.Raw("V")), st.b.doc.Resolve(newD.Raw("V")))
 	looksNew := redrawn(signedD, newD)
 	newAP := !st.sameEntry(signedD, newD, "AP")
-	filled := !emptyValue(was)
+	filled := !emptyValue(fi.ft, was)
 	// The selected entries of a list are part of its value (ISO 32000-2 12.7.5.4):
 	// viewers draw the selection from them.
 	reindexed := !st.sameEntry(signedD, newD, "I") || !st.sameEntry(oldD, newD, "I")
@@ -1861,25 +2351,28 @@ func (st *stepper) fieldContent(num int, cat ChangeCategory, oldD, newD *onepdf.
 		!st.sameEntry(oldD, newD, "AS") || !st.sameEntry(signedD, newD, "AS"))
 	switch {
 	case fi.ff&fieldReadOnly != 0 && (valueChanged || reindexed || redrawn(oldD, newD)):
-		st.add(num, cat, false, "the read-only field "+fi.name+" changed")
+		st.add(num, cat, false, "the read-only field "+name+" changed")
 	case fi.ft == "Btn" && fi.ff&fieldPushButton != 0 && redrawn(oldD, newD):
-		st.add(num, cat, false, "the appearance of the push button "+fi.name+" changed")
+		st.add(num, cat, false, "the appearance of the push button "+name+" changed")
+	// Only text and list fields are filled in.
+	case fi.ft == "Btn" && fi.ff&fieldPushButton != 0 && (valueChanged || !st.sameValue(was, now)):
+		st.add(num, cat, false, "the value of the push button "+name+" changed")
 	case toggled:
-		st.unchecked(num, cat, "the value or state of the button "+fi.name+" changed")
+		st.unchecked(num, cat, "the value or state of the button "+name+" changed")
 	case valueChanged && !st.valueOfType(fi.ft, now):
-		st.unchecked(num, cat, "field "+fi.name+" was given a value of another type")
+		st.unchecked(num, cat, "field "+name+" was given a value of another type")
 	case filled && (respelled || !st.sameValue(was, now) || looksNew || reindexed):
-		st.unchecked(num, cat, "field "+fi.name+", filled in when signed, was changed")
+		st.unchecked(num, cat, "field "+name+", filled in when signed, was changed")
 	case shown && (respelled || !st.sameValue(was, now) || looksNew || reindexed):
-		st.unchecked(num, cat, "field "+fi.name+", which showed something when signed, was changed")
-	case !filled && emptyValue(now) && looksNew:
-		st.unchecked(num, cat, "field "+fi.name+" looks different and is still empty")
+		st.unchecked(num, cat, "field "+name+", which showed something when signed, was changed")
+	case !filled && noValue(now) && looksNew:
+		st.unchecked(num, cat, "field "+name+" looks different and is still empty")
 	case reindexed && !valueChanged:
-		st.unchecked(num, cat, "the selection of field "+fi.name+" changed without its value")
+		st.unchecked(num, cat, "the selection of field "+name+" changed without its value")
 	case newAP && fi.box():
-		st.unchecked(num, cat, "the drawing of the button "+fi.name+" was replaced")
+		st.unchecked(num, cat, "the drawing of the button "+name+" was replaced")
 	case newAP && !st.fillFits(signedD, newD):
-		st.unchecked(num, cat, "field "+fi.name+" was given a drawing that may not stay in its box")
+		st.unchecked(num, cat, "field "+name+" was given a drawing that may not stay in its box")
 	default:
 		st.add(num, cat, true, desc)
 	}
@@ -1893,6 +2386,7 @@ func (st *stepper) pageRule(num int, oldD, newD *onepdf.Dict) {
 		}
 		if k == "Annots" {
 			st.claim(newD.Raw(k))
+			st.listEntry(num, oldD, newD, k, ChangeAnnotation, "the annotation list of a page")
 			st.annotsRule(num, st.rawArray(st.a, oldD, k), st.rawArray(st.b, newD, k))
 			continue
 		}
@@ -1902,6 +2396,23 @@ func (st *stepper) pageRule(num int, oldD, newD *onepdf.Dict) {
 		}
 		st.add(num, cat, false, "the page entry /"+k+" changed")
 		st.claimReach(newD.Raw(k))
+	}
+}
+
+// listEntry judges an entry that should name a list and was changed: what is
+// no list is not compared item by item, and a later update could make it one.
+func (st *stepper) listEntry(num int, oldD, d *onepdf.Dict, key string, cat ChangeCategory, what string) {
+	if oldD != nil && oldD.Has(key) && st.rawArray(st.a, oldD, key) == nil && st.a.doc.Resolve(oldD.Raw(key)) != nil {
+		st.add(num, cat, false, what+" was not a list and changed")
+	}
+	if !d.Has(key) || st.rawArray(st.b, d, key) != nil {
+		return
+	}
+	switch r, ok := d.Raw(key).(onepdf.Ref); {
+	case ok && !present(st.b, r.Number):
+		st.unchecked(num, cat, what+" is a missing object")
+	case st.b.doc.Resolve(d.Raw(key)) != nil:
+		st.add(num, cat, false, what+" is not a list")
 	}
 }
 
@@ -2007,8 +2518,12 @@ func (st *stepper) addedAnnots(num int, added []onepdf.Object) {
 		var confirmed func() bool
 		switch {
 		case t == "Widget":
+			st.touched = true
 			fi := st.fieldsB[obj]
-			sig := fi != nil && fi.sig
+			sig := fi.plainSignature()
+			if fi.lost() {
+				st.unchecked(obj, ChangeFormFieldValue, unfollowedParents)
+			}
 			value := d.Raw("V")
 			if fi == nil {
 				ft, _ := d.Name("FT")
@@ -2017,6 +2532,7 @@ func (st *stepper) addedAnnots(num int, added []onepdf.Object) {
 				value = fi.value
 			}
 			cat, permitted, desc = ChangeFormFieldValue, st.permits(sig && st.dts[obj]), "a form widget was added"
+			st.bringsValue(obj, cat, d)
 			if sig {
 				cat = ChangeNewSignature
 			}

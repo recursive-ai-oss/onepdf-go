@@ -41,8 +41,9 @@ func TestDefaultResourceNames(t *testing.T) {
 		{"appearance-with-the-name", "20 0 R", "", map[int]string{20: withAP, 40: shown("/Resources<</Font<</Nf 6 0 R>>>>")}, "Nf", vAllowed},
 		{"appearance-with-inline-image", "20 0 R", "", map[int]string{20: withAP, 40: stream("/Type/XObject/Subtype/Form/BBox[0 0 140 20]", "BI /W 1 /H 1 /CS /G /BPC 8 ID x EI")}, "Other", vUnchecked},
 		{"appearance-kept-elsewhere", "20 0 R", "", map[int]string{20: withAP, 40: shown("/Resources<</Font<</Nf 6 0 R>>>>/F (x)")}, "Other", vUnchecked},
-		{"another-name", "20 0 R", "", map[int]string{20: field + da + ">>"}, "Other", vAllowed},
-		{"name-already-there", "20 0 R", "", map[int]string{20: field + "/DA(/F1 12 Tf)>>"}, "Nf", vAllowed},
+		// These fields keep an appearance, so no viewer draws them itself.
+		{"another-name", "20 0 R", "", map[int]string{20: withAP, 40: shown("/Resources<</Font<</Nf 6 0 R>>>>")}, "Other", vAllowed},
+		{"name-already-there", "20 0 R", "", map[int]string{20: field + "/DA(/F1 12 Tf)/AP<</N 40 0 R>>>>", 40: shown("/Resources<</Font<</Nf 6 0 R>>>>")}, "Nf", vAllowed},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			objs := baseObjects()

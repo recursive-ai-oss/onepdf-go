@@ -61,13 +61,13 @@ func TestWalksArePaid(t *testing.T) {
 	paid("long spelling", n, func(st *stepper) { st.sameSpelling(string(str), string(str)) })
 	paid("children", n/4, func(st *stepper) { st.children(arr, func(onepdf.Object) {}) })
 	paid("keys of two", n/2, func(st *stepper) { st.unionKeys(dict, dict) })
-	paid("gained entries", n/4, func(st *stepper) { st.gainsOnly(dict, onepdf.NewDict(), 0) })
+	paid("form resources", n/4, func(st *stepper) { st.keepsResources(dict, onepdf.NewDict()) })
 	paid("list", n, func(st *stepper) { st.listItems(arr) })
 	paid("string loaded", n, func(st *stepper) { st.load(w, 5) })
 	paid("default appearance", n, func(st *stepper) { st.leaves([]byte(str), nil, map[onepdf.Name]bool{}) })
 	paid("lock list", n/16, func(st *stepper) {
 		st.locks = []*FieldLock{lock}
-		st.locked("field")
+		st.locked(&fieldName{part: "field", depth: 1})
 	})
 
 	// Certificates of one name are tried one after another.

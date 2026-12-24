@@ -38,6 +38,8 @@ const (
 
 // FieldLock says which form fields a signature locks.
 type FieldLock struct {
+	// /Fields holds something that is no name that can be compared.
+	unread bool
 	Action LockAction
 	// Fields are the fully qualified field names the action names; empty for LockAll.
 	Fields []string
@@ -408,6 +410,14 @@ func (s *Signature) FieldLock() *FieldLock {
 }
 
 func lockFrom(d *onepdf.Dict, withP bool) *FieldLock {
+	return lockOf(d, withP, func(a *onepdf.Array, i int) (string, bool) {
+		v, ok := a.Get(i).(onepdf.String)
+		return v.Text(), ok
+	})
+}
+
+// lockOf is lockFrom with the names read by text.
+func lockOf(d *onepdf.Dict, withP bool, text func(*onepdf.Array, int) (string, bool)) *FieldLock {
 	l := &FieldLock{Action: LockAll}
 	if a, ok := d.Name("Action"); ok {
 		switch a {
@@ -418,11 +428,16 @@ func lockFrom(d *onepdf.Dict, withP bool) *FieldLock {
 		}
 	}
 	if arr := d.Array("Fields"); arr != nil {
+		l.unread = arr.Len() > maxFieldNodes
 		for i := 0; i < arr.Len() && i < maxFieldNodes; i++ {
-			if v, ok := arr.Get(i).(onepdf.String); ok {
-				l.Fields = append(l.Fields, v.Text())
+			if t, ok := text(arr, i); ok {
+				l.Fields = append(l.Fields, t)
+			} else {
+				l.unread = true
 			}
 		}
+	} else {
+		l.unread = d.Get("Fields") != nil
 	}
 	if withP {
 		if p := int(d.IntOr("P", 0)); p >= 1 && p <= 3 {
@@ -461,8 +476,8 @@ func (s *Signature) transforms(method string) []*onepdf.Dict {
 	}
 	var out []*onepdf.Dict
 	for i := 0; i < refs.Len() && i < 64; i++ {
-		r, ok := refs.Get(i).(*onepdf.Dict)
-		if !ok {
+		r := dictOf(refs.Get(i))
+		if r == nil {
 			continue
 		}
 		if m, _ := r.Name("TransformMethod"); string(m) != method {

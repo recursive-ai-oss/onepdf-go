@@ -10,7 +10,9 @@ type Option interface {
 type config struct {
 	limits Limits
 	// spelled keeps how values are written, for comparing revisions.
-	spelled  bool
+	spelled bool
+	// noting records what could not be read cleanly, for the same purpose.
+	noting   bool
 	password string
 	strict   bool
 	editing  bool

@@ -233,7 +233,8 @@ func TestFormDefaults(t *testing.T) {
 		{"default-appearance", "DA", "(/F1 40 Tf 1 g)", vDisallowed},
 		{"quadding", "Q", "2", vDisallowed},
 		{"resource-replaced", "DR", "<</Font<</F1 101 0 R>>>>", vDisallowed},
-		{"resource-added", "DR", "<</Font<</F1 6 0 R/F2 101 0 R>>>>", vAllowed},
+		// The form has fields that a viewer draws itself.
+		{"resource-added", "DR", "<</Font<</F1 6 0 R/F2 101 0 R>>>>", vUnchecked},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			form := entriesOf(mustOpen(t, signed).Catalog().Dict("AcroForm"))

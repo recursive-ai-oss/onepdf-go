@@ -135,3 +135,51 @@ func TestFullSize(t *testing.T) {
 		t.Errorf("%v: the cache says it holds %d bytes", err, d.cache.held())
 	}
 }
+
+// Short comments may stand where white space may; each and all of them together
+// are limited, and none may look like syntax of the file.
+func TestCheckUpdateComments(t *testing.T) {
+	base := checkedBase()
+	comment := func(n int) string { return "%" + strings.Repeat("c", n-1) + "\n" }
+	plain := appendUpdate(base, asObject, []byte("<<>>"), nil)
+	before := func(word, text string) []byte {
+		i := bytes.LastIndex(plain, []byte(word))
+		return append(append(bytes.Clone(plain[:i]), text...), plain[i:]...)
+	}
+	body := func(s string) []byte { return appendUpdate(base, asObject, []byte(s), nil) }
+	members := func(s string) []byte { return appendUpdate(base, asMembers, []byte(s), nil) }
+	four := strings.Repeat(comment(128), 4)
+	for _, c := range []struct {
+		name string
+		file []byte
+		ok   bool
+	}{
+		{"none", plain, true},
+		{"longest", before("startxref", comment(128)), true},
+		{"too long", before("startxref", comment(129)), false},
+		{"most in all", before("startxref", four), true},
+		{"too much in all", before("startxref", four+"%\n"), false},
+		{"many short", before("startxref", strings.Repeat("%x\n", 100)), true},
+		{"after an object", body("<<>>\n%c"), true},
+		{"inside an object", body("<</A [%c\n1]>>"), true},
+		{"too long inside an object", body("<</A " + comment(129) + "1>>"), false},
+		{"too much inside and outside", body("<</A " + comment(128) + comment(128) + "1>>\n" + comment(128) + comment(128) + "%"), false},
+		{"percent in a string", body("<</A (" + strings.Repeat("%obj", 200) + ")>>"), true},
+		{"obj", before("startxref", "% obj\n"), false},
+		{"xref", before("startxref", "% xref\n"), false},
+		{"trailer", before("startxref", "% trailer\n"), false},
+		{"stream", before("startxref", "% stream\n"), false},
+		{"EOF", before("startxref", "% EOF\n"), false},
+		{"almost a word", before("startxref", "% ob j EO F\n"), true},
+		{"before the offset", bytes.Replace(plain, []byte("startxref\n"), []byte("startxref\n%c\n"), 2), false},
+		{"before the end mark", before("%%EOF", "%c\n"), false},
+		{"object stream", members("21 0 22 4 <<>> null"), true},
+		{"comment in an object stream", members("21 0 22 4 <<>> null %c"), false},
+		{"comment in a member", members("21 0 22 9 <<%c\n>> null"), false},
+	} {
+		problem, _, ok := checkAppended(t, c.file, len(base), 1<<20)
+		if !ok || (problem == "") != c.ok {
+			t.Errorf("%s: %v %q", c.name, ok, problem)
+		}
+	}
+}

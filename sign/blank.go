@@ -28,45 +28,64 @@ const (
 // showed reports whether field num, which is no check box or radio button,
 // showed something in the signed revision, on any widget of its field.
 func (st *stepper) showed(num int) bool {
-	doc := st.signed.doc
-	first, _ := doc.Object(num)
+	first, _ := st.signed.doc.Object(num)
 	top := dictOf(first)
 	// A widget without a name of its own belongs to its parent's field.
-	for i := 0; top != nil && !top.Has("T") && i < maxFieldParents; i++ {
+	for i := 0; top != nil && i < maxFieldParents; i++ {
+		if _, ok := top.Text("T"); ok {
+			break
+		}
 		p := top.Dict("Parent")
 		if p == nil {
 			break
 		}
 		top = p
 	}
-	stack := []*onepdf.Dict{top, dictOf(first)}
-	seen := map[int]bool{}
-	for len(stack) > 0 {
+	tree := st.shownUnder(top)
+	return tree.shown || !tree.seen[num] && st.shownUnder(dictOf(first)).shown
+}
+
+// shownTree is what going through a field and all below it found.
+type shownTree struct {
+	shown bool
+	seen  map[int]bool
+}
+
+// shownUnder goes through d once, however many of its widgets ask.
+func (st *stepper) shownUnder(d *onepdf.Dict) shownTree {
+	root := d.Ref().Number
+	if tree, ok := st.shown[root]; ok && root != 0 {
+		return tree
+	}
+	tree := shownTree{seen: map[int]bool{}}
+	stack := []*onepdf.Dict{d}
+	for len(stack) > 0 && !tree.shown {
 		d := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		if !st.spend(1) {
-			return true
+			tree.shown = true
+			return tree
 		}
 		if d == nil {
 			continue
 		}
 		if n := d.Ref().Number; n != 0 {
-			if seen[n] {
+			if tree.seen[n] {
 				continue
 			}
-			seen[n] = true
+			tree.seen[n] = true
 		}
-		for _, k := range st.rawList(st.signed, d, "Kids") {
-			stack = append(stack, dictOf(doc.Resolve(k)))
-		}
-		if d.Array("I").Len() > 0 {
-			return true // a selected entry
-		}
-		if !st.appearances(d, paintsNothing) {
-			return true
-		}
+		stack = append(stack, st.below(st.signed, d)...)
+		// A selected entry, or an appearance that paints.
+		tree.shown = d.Array("I").Len() > 0 || !st.appearances(d, paintsNothing)
 	}
-	return false
+	if root != 0 && !st.ranOut() {
+		if st.shown == nil {
+			st.shown = map[int]shownTree{}
+		}
+		st.shown[root] = tree
+	}
+	return tree
 }
 
 // box reports a check box or radio button.
@@ -204,15 +223,35 @@ func signatureField(d *onepdf.Dict) bool {
 }
 
 // bare reports that a field or widget has none of the entries a viewer could
-// redraw it from. A signature field's own value draws nothing.
+// redraw it from. A signature dictionary as a signature field's value draws
+// nothing; any other value counts.
 func bare(d *onepdf.Dict) bool {
 	sig := signatureField(d)
 	for _, k := range redrawEntries {
-		if has(d, k) && !(sig && k == "V") {
+		if has(d, k) && !(sig && k == "V" && signatureValues(d)) {
 			return false
 		}
 	}
 	return true
+}
+
+// signatureValues reports that every value d has, its own or inherited, is a
+// signature dictionary.
+func signatureValues(d *onepdf.Dict) bool {
+	for i := 0; d != nil && i < maxFieldParents; i++ {
+		// A stream is not one, though it has a dictionary.
+		if v, _ := d.Get("V").(*onepdf.Dict); d.Has("V") && !signatureDict(v) {
+			return false
+		}
+		d = d.Dict("Parent")
+	}
+	return d == nil
+}
+
+// signatureDict reports a dictionary that says it is a signature or holds one.
+func signatureDict(d *onepdf.Dict) bool {
+	t, _ := d.Name("Type")
+	return d != nil && (t == "Sig" || t == "DocTimeStamp" || d.Get("Contents") != nil)
 }
 
 // widgetShowsNothing is the test for a widget, or a field: nothing to redraw it
@@ -276,6 +315,8 @@ func (st *stepper) signatureShowsNothing(d *onepdf.Dict) bool {
 			if !st.widgetShowsNothing(d) {
 				return false
 			}
+		} else if !bare(d) {
+			return false
 		}
 		if !d.Has("Kids") {
 			continue
@@ -291,6 +332,51 @@ func (st *stepper) signatureShowsNothing(d *onepdf.Dict) bool {
 	return true
 }
 
+// fieldTree calls f for d and every field and widget below it until it returns
+// false. What cannot be read or gone through fails.
+func (st *stepper) fieldTree(d *onepdf.Dict, f func(*onepdf.Dict) bool) bool {
+	seen := map[int]bool{}
+	stack := []*onepdf.Dict{d}
+	for len(stack) > 0 {
+		d := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if d == nil || !st.spend(1) {
+			return false
+		}
+		if n := d.Ref().Number; n != 0 {
+			if seen[n] {
+				continue
+			}
+			seen[n] = true
+		}
+		if !f(d) {
+			return false
+		}
+		if !d.Has("Kids") {
+			continue
+		}
+		kids := d.Array("Kids")
+		if kids == nil || !st.spend(kids.Len()>>2) {
+			return false
+		}
+		for i := range kids.Len() {
+			stack = append(stack, dictOf(kids.Get(i)))
+		}
+	}
+	return true
+}
+
+// fieldTreeShowsNothing is the test for a field that an update put in the form,
+// whether or not a page lists it or its widgets.
+func (st *stepper) fieldTreeShowsNothing(d *onepdf.Dict) bool {
+	return st.fieldTree(d, st.fieldShowsNothing)
+}
+
+// treeSelfContained is selfContained for a field and all below it.
+func (st *stepper) treeSelfContained(d *onepdf.Dict) bool {
+	return st.fieldTree(d, st.selfContained)
+}
+
 // selfContained reports that every name d's appearances use is found in the
 // resources of the stream that uses it, and so on in the forms, patterns, soft
 // masks and Type 3 glyphs they draw with. A name looked up elsewhere can be
@@ -298,7 +384,7 @@ func (st *stepper) signatureShowsNothing(d *onepdf.Dict) bool {
 func (st *stepper) selfContained(d *onepdf.Dict) bool {
 	done := map[onepdf.Object]bool{}
 	return st.appearanceStreams(d, func(s *onepdf.Stream) bool {
-		return isForm(s.Dict()) && st.namesFound(s, s.Dict().Dict("Resources"), 0, done)
+		return signatureValues(d) && isForm(s.Dict()) && st.namesFound(s, s.Dict().Dict("Resources"), 0, done)
 	})
 }
 
@@ -397,7 +483,7 @@ func (st *stepper) namesFound(s *onepdf.Stream, res *onepdf.Dict, depth int, don
 // itself self-contained.
 func (st *stepper) resourceFound(res *onepdf.Dict, category, name string, depth int, done map[onepdf.Object]bool) bool {
 	entries := res.Dict(category)
-	if !entries.Has(name) {
+	if entries.Get(name) == nil {
 		return false
 	}
 	// inside looks into a stream that brings its own names.

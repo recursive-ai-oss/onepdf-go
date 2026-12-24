@@ -27,6 +27,8 @@ const (
 
 	fieldReadOnly   = 1 << 0
 	fieldPushButton = 1 << 16
+	// Flags that hold for a field if it or anything above it sets them.
+	fieldStrict = fieldReadOnly | fieldPushButton
 )
 
 // judge records a change that shows something or not, at a permission that lets it through or not.
@@ -43,6 +45,9 @@ func (st *stepper) judge(num int, cat ChangeCategory, permitted, confirmed bool,
 
 // unchecked records a change that may alter what a page shows.
 func (st *stepper) unchecked(num int, cat ChangeCategory, what string) {
+	if st.final && (st.refused || st.warned) {
+		return // said by a step
+	}
 	if st.ranOut() {
 		return // unfinished, which is reported as such
 	}
@@ -103,20 +108,32 @@ func noBorder(d *onepdf.Dict) bool {
 	return stated
 }
 
-// emptyValue reports a field value that a person has not filled in. It goes by
-// the bytes of a string: a string that decodes to no text may still be drawn.
-func emptyValue(v onepdf.Object) bool {
+// emptyValue reports a field value that a person has not filled in: none, a
+// string of nothing or of a lone byte order mark or, for a choice field, an
+// empty array, as nothing is selected then. It goes by the bytes of a string: a
+// string that decodes to no text may still be drawn.
+func emptyValue(ft onepdf.Name, v onepdf.Object) bool {
 	switch x := v.(type) {
 	case nil:
 		return true
 	case onepdf.String:
-		return x == "" || x == "\xfe\xff" || x == "\xef\xbb\xbf" // nothing, or a lone byte order mark
+		return x == "" || x == "\xfe\xff" || x == "\xef\xbb\xbf"
+	case *onepdf.Array:
+		return ft == "Ch" && x.Len() == 0
+	}
+	return false
+}
+
+// noValue reports a value that gives a field nothing to show, whatever its
+// type: an empty one, an empty name or an empty list.
+func noValue(v onepdf.Object) bool {
+	switch x := v.(type) {
 	case onepdf.Name:
 		return x == ""
 	case *onepdf.Array:
 		return x.Len() == 0
 	}
-	return false
+	return emptyValue("", v)
 }
 
 // valueOfType reports whether a value is what a field of type ft takes.
@@ -233,11 +250,19 @@ func (st *stepper) readLeftNames() {
 }
 
 func (st *stepper) leftByStream(o onepdf.Object) {
-	s, ok := o.(*onepdf.Stream)
-	if !ok {
+	if s, ok := o.(*onepdf.Stream); ok {
+		st.leftBy(s, 0, map[onepdf.Object]bool{})
+	}
+}
+
+// leftBy notes the names that s, and whatever it draws with, leaves undefined
+// in its own resources.
+func (st *stepper) leftBy(s *onepdf.Stream, depth int, done map[onepdf.Object]bool) {
+	if done[s] || st.leftAny {
 		return
 	}
-	if otherData(s.Dict()) {
+	done[s] = true
+	if depth > maxFormDepth || otherData(s.Dict()) {
 		st.leftAny = true
 		return
 	}
@@ -246,10 +271,12 @@ func (st *stepper) leftByStream(o onepdf.Object) {
 		st.leftAny = true
 		return
 	}
-	st.leaves(data, s.Dict().Dict("Resources"), st.left)
+	res := s.Dict().Dict("Resources")
+	st.leaves(data, res, st.left)
+	st.leftByResources(data, res, depth, done)
 }
 
-// leaves notes in names those in data that own does not define.
+// leaves notes in names those in data that own does not define at all.
 func (st *stepper) leaves(data []byte, own *onepdf.Dict, names map[onepdf.Name]bool) {
 	// A default appearance is a string that many fields can share.
 	if !st.spend(len(data) >> 6) {
@@ -273,13 +300,139 @@ func (st *stepper) leaves(data []byte, own *onepdf.Dict, names map[onepdf.Name]b
 					st.leftAny = true
 					return
 				}
-				defined = defined || own.Dict(category).Has(string(tok.Bytes))
+				defined = defined || own.Dict(category).Get(string(tok.Bytes)) != nil
 			}
 			if !defined {
 				names[onepdf.Name(tok.Bytes)] = true
 			}
 		}
 	}
+}
+
+// leftByResources goes by the operator that uses a name: defined under another
+// category, it is not defined for that use. It goes on into the forms,
+// patterns, soft masks and Type 3 glyphs so used.
+func (st *stepper) leftByResources(data []byte, res *onepdf.Dict, depth int, done map[onepdf.Object]bool) {
+	var (
+		lx   lex.Lexer
+		args operands
+	)
+	used := func(category, name string) {
+		entries := res.Dict(category)
+		if entries.Get(name) == nil {
+			st.left[onepdf.Name(name)] = true
+			return
+		}
+		into := func(o onepdf.Object) {
+			if s, ok := o.(*onepdf.Stream); ok {
+				if t, _ := s.Dict().Name("Subtype"); t != "Image" {
+					st.leftBy(s, depth+1, done)
+				}
+			}
+		}
+		switch category {
+		case "XObject", "Pattern":
+			into(entries.Get(name))
+		case "ExtGState":
+			into(entries.Dict(name).Dict("SMask").Get("G"))
+		case "Font":
+			font := entries.Dict(name)
+			if t, _ := font.Name("Subtype"); t != "Type3" || done[font] {
+				return
+			}
+			done[font] = true
+			glyphs := font.Dict("CharProcs")
+			if !st.spend(glyphs.Len()) {
+				st.leftAny = true
+				return
+			}
+			for _, k := range glyphs.Keys() {
+				if s, ok := glyphs.Get(k).(*onepdf.Stream); ok {
+					if !s.Dict().Has("Resources") {
+						st.leftByGlyph(s, font.Dict("Resources"), depth+1, done)
+					} else {
+						st.leftBy(s, depth+1, done)
+					}
+				}
+			}
+		}
+	}
+	lx.Reset(data)
+	for !st.leftAny {
+		tok := lx.Next()
+		if !st.spend(1) {
+			st.leftAny = true
+			return
+		}
+		switch tok.Kind {
+		case lex.EOF:
+			return
+		case lex.Keyword:
+			if !isConstant(tok.Bytes) {
+				break
+			}
+			fallthrough
+		default:
+			if !args.add(tok, data[tok.Start:tok.End]) {
+				args.used()
+			}
+			continue
+		}
+		switch string(tok.Bytes) {
+		case "Tf":
+			if args.first == lex.Name {
+				used("Font", args.firstName)
+			}
+		case "Do":
+			if args.last == lex.Name {
+				used("XObject", args.lastName)
+			}
+		case "gs":
+			if args.last == lex.Name {
+				used("ExtGState", args.lastName)
+			}
+		case "sh":
+			if args.last == lex.Name {
+				used("Shading", args.lastName)
+			}
+		case "cs", "CS":
+			switch args.lastName {
+			case "DeviceGray", "DeviceRGB", "DeviceCMYK", "Pattern":
+			default:
+				if args.last == lex.Name {
+					used("ColorSpace", args.lastName)
+				}
+			}
+		case "scn", "SCN":
+			if args.last == lex.Name {
+				used("Pattern", args.lastName)
+			}
+		case "BDC", "DP":
+			if args.last == lex.Name {
+				used("Properties", args.lastName)
+			}
+		}
+		args.used()
+	}
+}
+
+// leftByGlyph is leftBy for a Type 3 glyph that takes its names from its font.
+func (st *stepper) leftByGlyph(s *onepdf.Stream, res *onepdf.Dict, depth int, done map[onepdf.Object]bool) {
+	if done[s] || st.leftAny {
+		return
+	}
+	done[s] = true
+	if depth > maxFormDepth || otherData(s.Dict()) {
+		st.leftAny = true
+		return
+	}
+	data, err := s.Decode()
+	if err != nil {
+		st.leftAny = true
+		return
+	}
+	st.leaves(data, res, st.left)
+	st.leftByResources(data, res, depth, done)
 }
 
 // onlySignatureFields reports that nothing in the signed revision takes text
@@ -349,7 +502,7 @@ func (st *stepper) readSignatureOnly() bool {
 			switch t, _ := d.Name("Subtype"); {
 			case t == "Widget" && !signature(d, false):
 				return false
-			case t == "FreeText" && !d.Has("DA"):
+			case t == "FreeText" && d.Get("DA") == nil:
 				return false
 			}
 		}
@@ -369,6 +522,11 @@ func (st *stepper) trustedSignature(value onepdf.Object) bool {
 		num = r.Number
 		value = st.b.doc.Resolve(r)
 	}
+	// The comparison of the two ends looks back at a signature a step judged:
+	// it need not cover the updates that came after it.
+	if st.final && st.trusted[num] {
+		return true
+	}
 	dict, ok := value.(*onepdf.Dict)
 	if !ok || !st.spend(len(st.v.sigs)) {
 		return false
@@ -381,6 +539,9 @@ func (st *stepper) trustedSignature(value onepdf.Object) bool {
 		same := st.equal(dict, o.dict)
 		st.asRead = false
 		if same && st.v.sound(o) {
+			if num != 0 {
+				st.trusted[num] = true
+			}
 			return true
 		}
 	}

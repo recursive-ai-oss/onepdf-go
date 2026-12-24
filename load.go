@@ -162,14 +162,17 @@ func spellingSize(written []string) int64 {
 }
 
 func (d *Document) loadInUse(num int, e xrefEntry, rev, depth int) (Object, error) {
+	gen := 0
 	try := func(base int64) (Object, error) {
 		obj, ref, err := d.readIndirectAt(e.a+base, num, rev, depth)
 		if err != nil {
 			return nil, err
 		}
+		gen = ref.Generation
 		return withIdentity(obj, ref), nil
 	}
 	obj, err := try(d.base)
+	first := err
 	if errors.Is(err, errNoObject) {
 		// The offset may count from the other origin (start of file or header).
 		if d.base == 0 && d.hdrOff > 0 {
@@ -186,6 +189,12 @@ func (d *Document) loadInUse(num int, e xrefEntry, rev, depth int) (Object, erro
 	}
 	if err != nil {
 		return nil, err
+	}
+	if first != nil {
+		d.flawed(num, "object %d is not at its offset as the file counts them", num)
+	}
+	if gen != int(e.b) {
+		d.flawed(num, "the header of object %d gives another generation than the cross-reference data", num)
 	}
 	if d.sec != nil {
 		obj = d.sec.decryptObject(num, int(e.b), obj)
@@ -240,7 +249,7 @@ func (d *Document) readIndirectAt(abs int64, want, rev, depth int) (Object, Ref,
 		}
 		ref = Ref{Number: int(clampInt32(a.Int)), Generation: int(clampInt32(b.Int))}
 		lx.ClearRanOff()
-		v, _, err := p.next()
+		v, kw, err := p.next()
 		if err != nil && err != errEnd {
 			return false, err
 		}
@@ -251,6 +260,9 @@ func (d *Document) readIndirectAt(abs int64, want, rev, depth int) (Object, Ref,
 		if p.latinName {
 			d.markLatinName(ref.Number)
 		}
+		if p.noting && (p.unsure() || kw != "" && kw != "endobj") {
+			d.flawed(ref.Number, "object %d is not written in the standard form", ref.Number)
+		}
 		if p.recovered {
 			if werr := d.warn(ref.Number, abs, "object %d has damaged syntax in an array or dictionary (not closed, a stray closer, or a key without a value)", ref.Number); werr != nil {
 				return false, werr
@@ -258,13 +270,21 @@ func (d *Document) readIndirectAt(abs int64, want, rev, depth int) (Object, Ref,
 		}
 		t := p.lx.Next()
 		isStream := t.Kind == lex.Keyword && string(t.Bytes) == "stream"
+		if p.noting {
+			_, only := v.(Ref)
+			if only || oddComment(buf[:min(t.End, len(buf))]) {
+				d.flawed(ref.Number, "object %d is only a reference, or holds a comment of other than printable characters", ref.Number)
+			}
+		}
 		if _, isDict := v.(*Dict); !isStream || !isDict {
 			// ISO 32000-2 7.3.10: the value is followed by endobj. Anything else is read past.
 			if !(t.Kind == lex.Keyword && string(t.Bytes) == "endobj") && !p.recovered {
 				if p.lx.RanOff() && !atEnd {
 					return true, nil
 				}
-				if werr := d.warn(ref.Number, abs, "object %d is not followed by endobj", ref.Number); werr != nil {
+				if p.noting && kw == "endobj" {
+					d.damage.Add(1) // an empty object, which every reader takes for null
+				} else if werr := d.warn(ref.Number, abs, "object %d is not followed by endobj", ref.Number); werr != nil {
 					return false, werr
 				}
 			}
@@ -280,6 +300,9 @@ func (d *Document) readIndirectAt(abs int64, want, rev, depth int) (Object, Ref,
 				r := q
 				for r < len(buf) && (buf[r] == ' ' || buf[r] == '\t') {
 					r++
+				}
+				if p.noting && !(q < len(buf) && buf[q] == '\n' || q+1 < len(buf) && buf[q] == '\r' && buf[q+1] == '\n') {
+					d.flawed(ref.Number, "the stream of object %d does not start on a line of its own", ref.Number)
 				}
 				switch {
 				case r+1 < len(buf) && buf[r] == '\r' && buf[r+1] == '\n':
@@ -313,6 +336,7 @@ func (d *Document) readIndirectAt(abs int64, want, rev, depth int) (Object, Ref,
 				return nil, Ref{}, err
 			}
 			s.n = n
+			d.streamEnds(ref.Number, dataFrom+n)
 		}
 		obj = s
 	}
@@ -451,6 +475,9 @@ func (d *Document) objStream(container, rev, depth int) (*objStream, error) {
 		return nil, d.warn(container, -1, "object %d is not an object stream; its objects read as null", container)
 	}
 	data, err := s.Decode()
+	if err != nil {
+		d.flawed(container, "object stream %d cannot be decoded in full", container)
+	}
 	if err != nil && len(data) == 0 {
 		if errors.Is(err, ErrLimit) {
 			return nil, err
@@ -461,6 +488,7 @@ func (d *Document) objStream(container, rev, depth int) (*objStream, error) {
 	if err != nil {
 		return nil, err
 	}
+	d.objStmClean(container, s, os)
 	d.cache.putObject(makeCacheKey(cacheObjStm, key), os, int64(len(data))+16*int64(len(os.nums)))
 	return os, nil
 }
@@ -475,6 +503,7 @@ func (d *Document) loadCompressed(num int, e xrefEntry, rev, depth int) (Object,
 	}
 	idx := int(e.b)
 	if idx < 0 || idx >= len(os.nums) || os.nums[idx] != num {
+		d.flawed(num, "object %d is not where the cross-reference data says in object stream %d", num, e.a)
 		// The index in the cross-reference entry is only a hint; the object stream's own header decides.
 		if idx = os.find(num); idx < 0 {
 			d.note(DiagWarning, num, -1, "object %d is not in object stream %d", num, e.a)
@@ -483,15 +512,21 @@ func (d *Document) loadCompressed(num int, e xrefEntry, rev, depth int) (Object,
 	}
 	pos := os.first + os.offs[idx]
 	if pos >= len(os.data) {
+		d.flawed(num, "object %d lies outside its object stream", num)
 		return nil, formatErr(num, -1, "object %d lies outside object stream %d", num, e.a)
 	}
 	p := newParser(os.data, d, rev)
 	defer p.release()
 	p.lx.SetPos(pos)
-	v, _, err := p.next()
+	v, kw, err := p.next()
 	if err != nil && err != errEnd {
 		return nil, err
 	}
+	end := len(os.data)
+	if idx+1 < len(os.offs) {
+		end = os.first + os.offs[idx+1]
+	}
+	d.memberEnds(p, num, pos, end, v, kw, err)
 	if p.latinName {
 		d.markLatinName(num)
 	}

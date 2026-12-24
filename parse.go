@@ -28,6 +28,8 @@ type parser struct {
 	// is set for skipped junk too, and dup for a key given again in other bytes.
 	// spans then holds where each of items was written.
 	strict, dup bool
+	// noting looks for the same, and only sets odd.
+	noting, odd bool
 	// spelled keeps in each container how its values were written.
 	spelled bool
 	spans   []span
@@ -52,6 +54,7 @@ func newParser(buf []byte, doc *Document, rev int) *parser {
 	p := parserPool.Get().(*parser)
 	p.doc, p.rev, p.recovered, p.maxNest, p.latinName = doc, rev, false, 0, false
 	p.strict, p.dup, p.spelled = false, false, doc != nil && doc.cfg.spelled
+	p.noting, p.odd = doc != nil && doc.cfg.noting, false
 	p.lx.Reset(buf)
 	p.meter, p.tokens = doc.meter(), 0
 	if doc != nil {
@@ -126,7 +129,7 @@ const maxNumberLen = 32
 // guessed at.
 func (p *parser) plain(tok lex.Token) {
 	if (tok.Kind == lex.Int || tok.Kind == lex.Real) && (tok.End-tok.Start > maxNumberLen || !lex.PlainNumber(p.lx.Buf()[tok.Start:tok.End])) {
-		p.recovered = true
+		p.guessed()
 	}
 }
 
@@ -160,8 +163,11 @@ func (p *parser) value() (obj Object, kw string, err error) {
 		tok := lx.Next()
 		p.tokens++
 		from := tok.Start
-		if p.strict {
+		if p.strict || p.noting {
 			p.plain(tok)
+		}
+		if p.noting && (tok.Kind == lex.String || tok.Kind == lex.Name) {
+			p.spelling(tok)
 		}
 		var v Object
 		switch tok.Kind {
@@ -179,7 +185,7 @@ func (p *parser) value() (obj Object, kw string, err error) {
 				if t2.Kind == lex.Int && t2.Int >= 0 && t2.Int <= math.MaxInt32 {
 					t3 := lx.Next()
 					if t3.Kind == lex.Keyword && len(t3.Bytes) == 1 && t3.Bytes[0] == 'R' {
-						if p.strict {
+						if p.strict || p.noting {
 							p.plain(t2)
 						}
 						v = Ref{Number: int(tok.Int), Generation: int(t2.Int)}
@@ -216,7 +222,7 @@ func (p *parser) value() (obj Object, kw string, err error) {
 					lx.SetPos(tok.Start)
 					return p.closeAll(), "", nil
 				}
-				p.recovered = p.recovered || p.strict
+				p.guessed()
 				continue // other junk inside a container is skipped
 			}
 		case lex.ArrayOpen, lex.DictOpen:
@@ -227,7 +233,7 @@ func (p *parser) value() (obj Object, kw string, err error) {
 			continue
 		case lex.ArrayClose, lex.DictClose:
 			if len(p.stack) == 0 {
-				p.recovered = p.recovered || p.strict
+				p.guessed()
 				continue // a stray closer is skipped
 			}
 			if (tok.Kind == lex.DictClose) != p.stack[len(p.stack)-1].dict {
@@ -238,7 +244,7 @@ func (p *parser) value() (obj Object, kw string, err error) {
 			from = p.stack[len(p.stack)-1].at
 			v = p.closeTop()
 		default:
-			p.recovered = p.recovered || p.strict
+			p.guessed()
 			continue // stray ")" ">" "{" "}"
 		}
 		if len(p.stack) == 0 {
@@ -320,6 +326,7 @@ func (p *parser) makeDict(elems []Object) *Dict {
 	if p.strict {
 		given = make(map[Name]int, len(elems)/2)
 	}
+	var nulls map[string]bool
 	for i := 0; i < len(elems); {
 		k, ok := elems[i].(Name)
 		if !ok {
@@ -345,6 +352,18 @@ func (p *parser) makeDict(elems []Object) *Dict {
 			given[as] = i
 		}
 		i += 2
+		if p.noting {
+			switch {
+			case v == nil:
+				p.odd = p.odd || d.find(string(k)) >= 0
+				if nulls == nil {
+					nulls = map[string]bool{}
+				}
+				nulls[string(k)] = true
+			case nulls[string(k)]:
+				p.odd = true
+			}
+		}
 		if v == nil {
 			continue // an entry whose value is null is as if absent (7.3.7)
 		}
@@ -356,6 +375,8 @@ func (p *parser) makeDict(elems []Object) *Dict {
 			written = string(p.lx.Buf()[name.from:name.to]) + " " + p.writtenValue(v, spans[i-1])
 		}
 		if j := d.find(key); j >= 0 {
+			// The very same entry twice reads alike either way.
+			p.odd = p.odd || p.noting && (!p.spelled || d.written[j] != written)
 			d.vals[j] = v
 			if p.spelled {
 				d.written[j] = written
@@ -372,6 +393,9 @@ func (p *parser) makeDict(elems []Object) *Dict {
 		} else if len(d.keys) >= dictIndexMin {
 			d.buildIndex()
 		}
+	}
+	if p.noting && p.latinName && sameAsText(d.keys) {
+		p.odd = true
 	}
 	return d
 }

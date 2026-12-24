@@ -86,6 +86,7 @@ func openPrefix(ctx context.Context, doc any, end int64, shared any) (any, func(
 	}
 	cfg := d.cfg
 	cfg.strict, cfg.editing, cfg.rawNames, cfg.spelled = false, false, true, true
+	cfg.noting = true
 	if limit := d.cache.limit(); limit < 0 || limit > prefixCacheBytes {
 		cfg.cacheBytes = prefixCacheBytes
 	}

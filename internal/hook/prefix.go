@@ -90,3 +90,8 @@ var Written func(container any, key string, index int) string
 // Tokens is set by the root. It returns a reader of how the objects of a
 // document are written: their tokens, and their comments and null entries.
 var Tokens func(doc any) func(num int) (tokens, unseen string, ok bool)
+
+// Unclean is the first thing a revision opened by OpenPrefix noted that it could
+// not read cleanly, so far: the object's number, or 0, and what it was. The
+// text is "" where nothing was noted.
+var Unclean func(doc any) (num int, why string)

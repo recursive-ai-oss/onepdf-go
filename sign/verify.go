@@ -124,6 +124,11 @@ type verifier struct {
 	digests    map[digestKey][]byte
 	mdp        map[int]int   // certification level in force, by revision
 	rebuild    *updateResult // what the search of the whole file found
+	// Field names as they are compared (samename.go).
+	names     map[nameEdge]*nameNode
+	lockNames map[string]*nameNode
+	// Which signature values are of their type (entries.go).
+	sigValues map[objectAt]bool
 }
 
 type digestKey struct {

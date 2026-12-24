@@ -4,10 +4,22 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.3]
+
+### Security
+- In 1.0.0 to 1.0.2, `sign.Verify` could still report a PDF as valid in some cases where what a signed page or form field shows was changed after signing. Update, and verify signed PDFs you have received again. Signing PDFs is not affected.
+
+### Changed
+- A later signature from a signer you don't trust can now make an earlier one not valid. Second signatures added with endesive are an example.
+
+### Fixed
+- When a changed object is saved in an incremental update, what you did not change in it is now written as the file had it: numbers (`576.0`, `.11`), strings (literal or hexadecimal, with their escapes), names, references and entries whose value is `null`. Before, these were written the library's own way. In 1.0.2, where `sign.Verify` counts another spelling as a change, filling a field or adding a signature with this library could therefore make an earlier signature not valid. Comments inside a changed object are still not kept.
+- An incremental update keeps a stream's indirect `/Length` when the length it names is still right.
+
 ## [1.0.2]
 
 ### Security
-- In 1.0.0 and 1.0.1, `sign.Verify` could report a PDF as valid although its pages were changed after it was signed. Update, and verify signed PDFs you have received again. Signing PDFs is not affected. 1.0.2 does not fix every case; see the warning in the README.
+- In 1.0.0 and 1.0.1, `sign.Verify` could report a PDF as valid although its pages were changed after it was signed. Update, and verify signed PDFs you have received again. Signing PDFs is not affected. 1.0.2 does not fix every case; update to 1.0.3.
 
 ### Changed
 - `sign.Verify` is stricter about changes made after signing. A signature stays valid after:

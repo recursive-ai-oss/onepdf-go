@@ -22,7 +22,7 @@ Go 1.24 or later.
 | `.../onepdf/tag` | Tagging an untagged file, and reading and editing structure trees. |
 | `.../onepdf/pdfa` | PDF/A checks, preparation, conformance saves and conversion of existing files. |
 | `.../onepdf/pdfua` | PDF/UA checks, preparation and conformance saves. |
-| `.../onepdf/redact` | Removing content for good. |
+| `.../onepdf/redact` | Removing what is drawn in given areas of a page. |
 | `.../onepdf/sign` | Verifying and writing digital signatures, timestamps and two-phase signing. |
 | `.../onepdf/layout` | Laying out documents in code: text, boxes, tables, lists, pages, headers and footers, tagged PDF output. |
 | `.../onepdf/layout/hyphen` | Hyphenation patterns for the layout engine. |
@@ -87,7 +87,7 @@ _, err := tag.Tag(doc, pages, func(b tag.BlockInfo) tag.BlockRole {
 
 ```go
 doc, _ := onepdf.OpenFile("in.pdf", onepdf.WithEditing())
-res, err := redact.Apply(doc, []redact.Region{{Page: 0, Rect: area}}) // glyphs, paths and pixels under area are gone
+res, err := redact.Apply(doc, []redact.Region{{Page: 0, Rect: area}}) // removes glyphs, paths and pixels under area from the page; see below for what stays
 err = doc.Save(out)
 ```
 
@@ -105,6 +105,7 @@ page text.
 | Tooltip, choices and attached file of annotations kept with `WithKeepAnnotations` | Don't keep them: removing is the default |
 | Other widgets of a cleared field, also on other pages | Add a region over every widget of the field |
 | Scripts on bookmarks, even with `WithRemoveJavaScript` | `doc.Catalog().Delete("Outlines")`, which removes all bookmarks |
+| Document properties (title, subject, author, keywords), unless you name the text | `redact.WithMetadataTerms("the text")` clears every property that contains it |
 | XMP values written with entities (`Smith &amp; Co`) | `doc.Catalog().Delete("Metadata")` |
 | A page's `/PieceInfo` and `/Metadata` | Delete both from each page's `Dict()` |
 | `/PieceInfo` of a form XObject | None tested |

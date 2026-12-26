@@ -95,13 +95,13 @@ err = doc.Save(out)
 
 **Known problem in 1.0.0 to 1.0.3.** `redact` cleans the page content, but the removed text can still be in these places
 of the saved file. The ways around were run on test files with all four versions; use them on a document opened with
-`WithEditing`, before `Save`. They are no proof that a particular file is clean, so search the saved file, not only its
-page text.
+`WithEditing`, before `Save`. They are no proof that a particular file is clean, so search the saved file again before
+you pass it on, not only its page text.
 
 | What stays | Way around |
 |---|---|
 | The XFA copy of a form, for example in the IRS Form W-9 | `doc.Catalog().Dict("AcroForm").Delete("XFA")` and `doc.Catalog().Delete("NeedsRendering")`, if the file has a form |
-| Tagged content in a form XObject; tags of removed links, fields and attachments; tag titles | `tag.Remove(doc)`; the file loses its structure for screen readers |
+| Tagged content in a form XObject; tags of removed links, fields and attachments; tag titles | Search for the text first, then `tag.Remove(doc)`, then `redact.Apply`: without tags the reading order can change and a phrase may not be found. The file loses its structure for screen readers |
 | Tooltip, choices and attached file of annotations kept with `WithKeepAnnotations` | Don't keep them: removing is the default |
 | Other widgets of a cleared field, also on other pages | Add a region over every widget of the field |
 | Scripts on bookmarks, even with `WithRemoveJavaScript` | `doc.Catalog().Delete("Outlines")`, which removes all bookmarks |

@@ -91,6 +91,27 @@ res, err := redact.Apply(doc, []redact.Region{{Page: 0, Rect: area}}) // glyphs,
 err = doc.Save(out)
 ```
 
+#### What redaction leaves in the file
+
+**Known problem in 1.0.0 to 1.0.3.** `redact` cleans the page content, but the removed text can still be in these places
+of the saved file. The ways around were run on test files with all four versions; use them on a document opened with
+`WithEditing`, before `Save`. They are no proof that a particular file is clean, so search the saved file, not only its
+page text.
+
+| What stays | Way around |
+|---|---|
+| The XFA copy of a form, for example in the IRS Form W-9 | `doc.Catalog().Dict("AcroForm").Delete("XFA")` and `doc.Catalog().Delete("NeedsRendering")`, if the file has a form |
+| Tagged content in a form XObject; tags of removed links, fields and attachments; tag titles | `tag.Remove(doc)`; the file loses its structure for screen readers |
+| Tooltip, choices and attached file of annotations kept with `WithKeepAnnotations` | Don't keep them: removing is the default |
+| Other widgets of a cleared field, also on other pages | Add a region over every widget of the field |
+| Scripts on bookmarks, even with `WithRemoveJavaScript` | `doc.Catalog().Delete("Outlines")`, which removes all bookmarks |
+| XMP values written with entities (`Smith &amp; Co`) | `doc.Catalog().Delete("Metadata")` |
+| A page's `/PieceInfo` and `/Metadata` | Delete both from each page's `Dict()` |
+| `/PieceInfo` of a form XObject | None tested |
+
+A damaged file whose page tree is lost can open with no pages. `redact.ApplyAnnotations` then does nothing and reports no
+error, so check the page count.
+
 ### Lay out a document
 
 ```go

@@ -5,6 +5,9 @@
 > [!IMPORTANT]
 > **Use 1.0.3 or later to check signatures.** In versions 1.0.0 to 1.0.2, `IsValid` can be true for a PDF that was changed after it was signed. Signing PDFs is not affected.
 
+> [!WARNING]
+> **Redaction: known problem in 1.0.0 to 1.0.3.** Text removed by `redact` can remain elsewhere in the saved file, including the XFA copy of a form (the IRS Form W-9 has one), tags and other widgets of a field. Read [what stays and how to remove it](docs/guide.md#what-redaction-leaves-in-the-file) before you publish a redacted file.
+
 **Read, edit, sign and create PDFs in pure Go.** One library opens and repairs files, extracts text in reading order,
 fills forms, signs, redacts, tags, converts to PDF/A and PDF/UA, and lays out new documents in code, with no cgo and no
 converters to install. Files are treated as untrusted: it is written not to panic or hang on any input, and what it

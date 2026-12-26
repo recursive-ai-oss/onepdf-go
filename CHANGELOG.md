@@ -6,6 +6,9 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [1.0.3]
 
+### Known issues
+- Redaction can leave removed text in the saved file, outside the page content: in the XFA copy of a form, in tags, in other widgets of a field and in some smaller places. This affects 1.0.0 to 1.0.3. The [guide](docs/guide.md#what-redaction-leaves-in-the-file) lists them, with ways around.
+
 ### Security
 - In 1.0.0 to 1.0.2, `sign.Verify` could still report a PDF as valid in some cases where what a signed page or form field shows was changed after signing. Update, and verify signed PDFs you have received again. Signing PDFs is not affected.
 
